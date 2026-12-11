@@ -1,0 +1,21 @@
+[project]
+name = "linkelf"
+version = "0.0.1"
+description = "High-speed link architecture workbench"
+license = {text = "BSD-3-Clause"}
+requires-python = ">=3.11,<3.14"
+dependencies = ["numpy>=2.0", "scipy>=1.13", "scikit-rf>=1.0"]
+
+[project.optional-dependencies]
+viz = ["matplotlib>=3.9"]  # linkelf.viz (plots); imported only when a plot is drawn
+mcp = ["mcp==2.3.0", "matplotlib>=3.9"]  # linkelf.mcp_server (the MCP server, linkelf-mcp; matplotlib for its plot tool, as viz)
+
+[project.scripts]
+linkelf-mcp = "linkelf.mcp_server.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/linkelf"]

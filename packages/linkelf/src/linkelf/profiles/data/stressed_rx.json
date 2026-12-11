@@ -1,0 +1,3247 @@
+{
+ "_doc": "Stressed receiver profiles (linkelf.profiles.stressed_rx): one per receive-table column of IEEE 802.3's single-mode PAM4 PMDs, named as the TDECQ profile of the same column, with the receive table's values (Q6), the conditions of the stressed receiver conformance test signal (Q1) and the error ratio the test is judged against: a BER for IEEE Std 802.3-2022 Clauses 121, 124, 140 and 151 (Q7), the block error ratio of an error ratio profile for P802.3dj D3.3 Clauses 180 to 183. Values carry their source, paraphrased: nothing is quoted. P802.3dj D3.3 is an unapproved draft (status 'draft'). 'choices' fill what the clauses leave open; each says it is LinkElf's choice. 'notes' record what the text read here leaves open.",
+ "version": 2,
+ "choices": {
+  "samples_per_ui": {
+   "value": 32,
+   "unit": "samples",
+   "source": "LinkElf's choice, not the standard's: the SECQ captures' resolution (run_tdecq warns below 32 per UI, where TDECQ's windows cannot move by 0.05 UI)"
+  },
+  "si_frequency_default_hz": {
+   "value": 1037100000.0,
+   "unit": "Hz",
+   "source": "LinkElf's choice, not the standard's: inside 100 MHz to 2 GHz (IEEE Std 802.3-2022 121.8.10.1) and above 200 MHz (P802.3dj D3.3 180.9.15), so it meets either reading of the draft's range; no small-integer ratio to the signaling rate, the SJ or the pattern's rate"
+  },
+  "sj_default_hz": {
+   "value": 50000000.0,
+   "unit": "Hz",
+   "source": "LinkElf's choice, not the standard's: the low end of the calibration window of IEEE Std 802.3-2022 121.8.10.2 (50 MHz to 10 times the loop bandwidth), above every reference CRU corner, where the mask is 0.05 UI"
+  },
+  "noise_band_baud": {
+   "value": 1.0,
+   "unit": "times the signaling rate",
+   "source": "LinkElf's choice, not the standard's: the Gaussian noise generator is white up to the signaling rate, the band of the RIN measurement of IEEE Std 802.3-2022 121.8.8 c)"
+  },
+  "lpf_order": {
+   "value": 4,
+   "unit": "",
+   "source": "LinkElf's choice, not the standard's: the low-pass filter that makes the ISI (121.8.10.1) is a fourth-order Bessel-Thomson response, linear in phase as 121.8.10.1 asks of the signal path"
+  },
+  "rin_margin_db": {
+   "value": 0.5,
+   "unit": "dB",
+   "source": "LinkElf's choice, not the standard's: the noise is set so that RIN_xOMA (noise on, SJ and SI off) is this far under the table's limit"
+  },
+  "secq_tolerance_db": {
+   "value": 0.05,
+   "unit": "dB",
+   "source": "LinkElf's choice, not the standard's: the calibrated SECQ is within this of the table's value"
+  },
+  "er_tolerance_db": {
+   "value": 0.05,
+   "unit": "dB",
+   "source": "LinkElf's choice, not the standard's: the extinction ratio is set to the table's minimum within this (121.8.10.2: approximately the minimum; the drafts: as the transmit table gives it)"
+  },
+  "transition_tolerance_ps": {
+   "value": 0.2,
+   "unit": "ps",
+   "source": "LinkElf's choice, not the standard's: the low-pass filter is set so that the transition time is at most the table's limit and within this of it"
+  },
+  "confidence": {
+   "value": 0.99,
+   "unit": "",
+   "source": "LinkElf's choice, not the standard's: the confidence at which a run proves a pass or a fail (linkelf.core.analysis.error_ratio.judge_bins)"
+  },
+  "rin_filter_order": {
+   "value": 4,
+   "unit": "",
+   "source": "LinkElf's choice, not the standard's: the low-pass filter of the RIN measuring system of IEEE Std 802.3-2022 52.9.6 (whose upper -3 dB the 2022 clauses put at about the signaling rate) is a fourth-order Bessel-Thomson response, the shape of the reference receivers"
+  }
+ },
+ "profiles": [
+  {
+   "name": "802.3-2022-121-200GBASE-DR4",
+   "title": "200GBASE-DR4",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "121",
+   "pmds": [
+    "200GBASE-DR4"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-121-200GBASE-DR4",
+   "values": {
+    "baud_gbd": {
+     "value": 26.5625,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 121.7.1, Table 121-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 3,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -8.1,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 2.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7 (no such row)"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "equation",
+      "equation": "(121-13)",
+      "expression": "RS = max(-6.1, SECQ - 7.5)",
+      "variable": "SECQ of the transmitter used for the measurement",
+      "constant_dbm": -6.1,
+      "offset_db": -7.5,
+      "knee_db": 1.4,
+      "defined_up_to_db": 3.2,
+      "normative": false,
+      "strength": "should (optional parameter; stressed receiver sensitivity is the normative requirement)",
+      "ecq_max_db": 3.2
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.8.9, Equation (121-13) (read from the rendered page); Table 121-7 footnote c; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -4.3,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7, footnote d"
+    },
+    "secq_db": {
+     "value": 3.2,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7, footnote e"
+    },
+    "secq_less_ceq_max_db": {
+     "value": 3.2,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7, footnote f (Ceq per 121.8.5.3)"
+    },
+    "aggressor_oma_dbm": {
+     "value": 2.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 121.7.2, Table 121-7"
+    },
+    "aggressor_note": {
+     "value": "Each of the other three parallel lanes is driven at the aggressor OMA while the lane under test is at the SRS OMA.",
+     "source": "IEEE Std 802.3-2022 121.8.10.2, last paragraph"
+    },
+    "srs_method": {
+     "value": "121.8.10 (base method: 121.8.10.1 to 121.8.10.4)",
+     "source": "IEEE Std 802.3-2022 121.8.10"
+    },
+    "srs_exceptions": {
+     "value": [],
+     "source": "IEEE Std 802.3-2022 121.8.10: the base method itself, with no exceptions"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 34,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 121.7.1, Table 121-6 via IEEE Std 802.3-2022 121.8.10.2"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -132,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 121.7.1, Table 121-6 (RIN21.4OMA) via IEEE Std 802.3-2022 121.8.10.2"
+    },
+    "srs_rin_orl_db": {
+     "value": 21.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 121.7.1, Table 121-6; IEEE Std 802.3-2022 121.8.8 a)"
+    },
+    "srs_rin_strength": {
+     "value": "is no greater than (stated as an iteration condition, no modal verb)",
+     "source": "IEEE Std 802.3-2022 121.8.10.2"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 121.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 121.8.10.4, Table 121-12 (40 kHz to 4 MHz: 2e5 Hz / f UI pk-pk; 4 MHz to 10 LB: 0.05 UI)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 121.7.1, Table 121-6"
+    },
+    "srs_er_rule": {
+     "value": "approximately the minimum of the transmit table (step 2 and an iteration condition)",
+     "source": "IEEE Std 802.3-2022 121.8.10.2"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "no numeric limit named for the stressed signal; 121.8.10.1 only asks overshoot/undershoot of the signal path to be negligible"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not named"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle (pattern 5)"
+     ],
+     "source": "IEEE Std 802.3-2022 121.8.1, Tables 121-9 and 121-10; 121.8.10.2"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 121.8.1, Tables 121-9 and 121-10; 121.8.10.2"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 121.8.1, Tables 121-9 and 121-10; 121.8.10.2: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 121.1.1 (BER after Clause 120 processing; frame loss ratio below 1.7e-12 for 64-octet frames assumed random errors)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 121.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 121: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 121.8.8 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) to d): the return loss x, the other lanes below -30 dBm, the measuring system's upper -3 dB at about the signaling rate, the test pattern of Table 121-10"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 121.8.8: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 121.8.9: receiver sensitivity is optional and defined for a transmitter with SECQ up to 3.2 dB; the text names no conformance signal beyond that (a transmitter, its OMA set by an attenuator, is LinkElf's reading)"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 121: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "LinkElf's choice, not the standard's: Table 121-10 has no row for the optional receiver sensitivity; the stressed receiver test's pattern"
+    }
+   },
+   "notes": [
+    "Equation (121-13) read from the rendered page: RS = max(-6.1, SECQ - 7.5) dBm; the knee is at SECQ = 1.4 dB and RS(3.2) = -4.3 dBm equals the SRS limit.",
+    "Table 121-7 has no row for the difference in receive power between lanes.",
+    "The ER of the E/O converter is the only one of the iterated knobs with a target (about the minimum); the others are bounded only through SECQ, transition time, RIN and SECQ - 10log10(Ceq).",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "802.3-2022-124-400GBASE-DR4",
+   "title": "400GBASE-DR4",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "124",
+   "pmds": [
+    "400GBASE-DR4"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-124-400GBASE-DR4",
+   "values": {
+    "baud_gbd": {
+     "value": 53.125,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 124.7.1, Table 124-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -5.9,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7 (no such row)"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "equation",
+      "equation": "(124-1)",
+      "expression": "RS = max(-3.9, SECQ - 5.3)",
+      "variable": "SECQ of the transmitter used for the measurement",
+      "constant_dbm": -3.9,
+      "offset_db": -5.3,
+      "knee_db": 1.4,
+      "defined_up_to_db": 3.4,
+      "normative": false,
+      "strength": "should (optional parameter; stressed receiver sensitivity is the normative requirement)",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.8.9, Equation (124-1) (read from the rendered page); Table 124-7 footnote c; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -1.9,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7, footnote d"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7, footnote e"
+    },
+    "secq_less_ceq_max_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7, footnote f"
+    },
+    "aggressor_oma_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 124.7.2, Table 124-7"
+    },
+    "aggressor_note": {
+     "value": "Other three parallel lanes at the aggressor OMA (via 121.8.10.2's last paragraph).",
+     "source": "IEEE Std 802.3-2022 124.8.10, 121.8.10.2"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 124.8.10",
+     "source": "IEEE Std 802.3-2022 124.8.10"
+    },
+    "srs_exceptions": {
+     "value": [
+      "SECQ is measured with the 124.8.5 TDECQ method, without the test fiber.",
+      "The stressed signal's transition time must not exceed the Table 124-6 limit.",
+      "With the noise generator on and SJ and SI off, the source's RIN21.4OMA should not exceed the Table 124-6 limit.",
+      "Signaling rate and E/O extinction ratio are as in Table 124-6, using the Table 124-10 patterns.",
+      "The SRS OMA, SECQ, SECQ - 10log10(Ceq) and aggressor OMA values are those of Table 124-7."
+     ],
+     "source": "IEEE Std 802.3-2022 124.8.10"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 17,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 124.7.1, Table 124-6 via IEEE Std 802.3-2022 124.8.10"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -136,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 124.7.1, Table 124-6 (RIN21.4OMA) via IEEE Std 802.3-2022 124.8.10"
+    },
+    "srs_rin_orl_db": {
+     "value": 21.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 124.7.1, Table 124-6; IEEE Std 802.3-2022 124.8.8 a)"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE Std 802.3-2022 124.8.10"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 121.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 121.8.10.4, Table 121-12 (40 kHz to 4 MHz: 2e5 Hz / f UI pk-pk; 4 MHz to 10 LB: 0.05 UI)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 124.7.1, Table 124-6"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE Std 802.3-2022 124.8.10"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "not named by 124.8.10"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not named by 124.8.10"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle (pattern 5)"
+     ],
+     "source": "IEEE Std 802.3-2022 124.8.1, Tables 124-9 and 124-10"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 124.8.1, Tables 124-9 and 124-10"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 124.8.1, Tables 124-9 and 124-10: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 124.1.1: BER below 2.4e-4 when processed according to Clause 120, provided the errors are random enough for a frame loss ratio below 1.7e-12 for 64-octet frames after Clauses 120 and 119 (read in IEEE802.3-2022_Clause124_p4986-4987)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 124.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 124: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 124.8.8 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) to d): the return loss x, the other lanes below -30 dBm, the measuring system's upper -3 dB at about the signaling rate, the test pattern of Table 124-10"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 124.8.8: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 124.8.9: optional, defined for a transmitter with SECQ up to 3.4 dB; the text names no conformance signal beyond that (a transmitter, its OMA set by an attenuator, is LinkElf's reading)"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 124: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "LinkElf's choice, not the standard's: Table 124-10 has no row for the optional receiver sensitivity; the stressed receiver test's pattern"
+    }
+   },
+   "notes": [
+    "Equation (124-1) read from the rendered page: RS = max(-3.9, SECQ - 5.3) dBm, knee 1.4 dB, RS(3.4) = -1.9 = SRS.",
+    "124.8.10 sets the ER as the transmit table gives it (Table 124-6) in place of step 2 of 121.8.10.2; whether 121.8.10.2's condition of an ER near the minimum still binds is not stated (LinkElf sets it at the minimum, which meets both).",
+    "124.1.1 read: 2.4e-4, as stored.",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "802.3-2022-140-100GBASE-DR",
+   "title": "100GBASE-DR",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "140",
+   "pmds": [
+    "100GBASE-DR"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-140-100GBASE-DR",
+   "values": {
+    "baud_gbd": {
+     "value": 53.125,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -5.9,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "single-lane PMD"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "equation",
+      "equation": "(140-1)",
+      "expression": "RS = max(-3.9, SECQ - 5.3)",
+      "variable": "SECQ of the transmitter used for the measurement",
+      "constant_dbm": -3.9,
+      "offset_db": -5.3,
+      "knee_db": 1.4,
+      "defined_up_to_db": 3.4,
+      "normative": false,
+      "strength": "should (optional parameter; stressed receiver sensitivity is the normative requirement)",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.7.12.1, Equation (140-1) (read from the rendered page); Table 140-7 footnote c; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -1.9,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote d"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote e"
+    },
+    "secq_less_ceq_max_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote f"
+    },
+    "aggressor_oma_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "Table 140-7 has no aggressor row"
+    },
+    "aggressor_note": {
+     "value": "Single-lane PMD; no aggressor condition is given.",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 140.7.13",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_exceptions": {
+     "value": [
+      "SECQ is measured with the 140.7.5 TDECQ method, without the test fiber.",
+      "The stressed signal's transition time must not exceed the Table 140-6 limit.",
+      "With the noise generator on and SJ and SI off, the source's RINxOMA (x = the PMD's optical return loss tolerance in Table 140-6) should not exceed the Table 140-6 limit.",
+      "Figure 139-7 is the example setup; equivalent setups are allowed.",
+      "Signaling rate and E/O extinction ratio are as in Table 140-6, using the Table 140-10 patterns.",
+      "FR1 and LR1 only: the stressed signal's over/under-shoot and transmitter power excursion stay within the Table 140-6 limits.",
+      "The SRS OMA, SECQ and (DR only) SECQ - 10log10(Ceq) values are those of Table 140-7."
+     ],
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 17,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -136,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 (RINxOMA) via IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_rin_orl_db": {
+     "value": 15.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 (optical return loss tolerance, the x of RINxOMA); IEEE Std 802.3-2022 140.7.11 a)"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 121.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 121.8.10.4, Table 121-12 (40 kHz to 4 MHz: 2e5 Hz / f UI pk-pk; 4 MHz to 10 LB: 0.05 UI)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "not applicable to 100GBASE-DR (exception is for FR1 and LR1)"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not applicable to 100GBASE-DR"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle encoded by RS-FEC (pattern 5, 82.2.11 and Clause 91)"
+     ],
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 140.1.1: BER below 2.4e-4 when processed by the PMA (Clause 135), provided the errors are random enough for a frame loss ratio below 9.2e-13 for 64-octet frames after the FEC (Clause 91) and PCS (Clause 82); if they are not, the BER that gives that frame loss ratio (read in IEEE802.3-2022_Clause140_p5419-5420)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 140.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 140: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 140.7.11 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) and b): the return loss x (the ORL tolerance of Table 140-6), the measuring system's upper -3 dB at about the signaling rate"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 140.7.11: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 140.7.12.1: optional for 100GBASE-DR, defined for a transmitter with SECQ up to 3.4 dB (a transmitter, its OMA set by an attenuator, is LinkElf's reading)"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 140: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 140.7.1, Table 140-10 (receiver sensitivity: pattern 3 or 5): the first"
+    }
+   },
+   "notes": [
+    "Table 140-7 groups DR, FR1 and LR1 in one table with one column each; the receive table matches these three profile names.",
+    "140.7.13 names Figure 139-7 (Clause 139, 50GBASE-FR/LR) as the example setup, not Figure 121-8.",
+    "DR's receiver sensitivity is optional (a recommendation), defined against the SECQ of the transmitter; FR1 and LR1's is normative and depends on the TECQ of the test source (140.7.12.2).",
+    "140.1.1 read: 2.4e-4, as stored.",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "802.3-2022-140-100GBASE-FR1",
+   "title": "100GBASE-FR1",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "140",
+   "pmds": [
+    "100GBASE-FR1"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-140-100GBASE-FR1",
+   "values": {
+    "baud_gbd": {
+     "value": 53.125,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -7.1,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "single-lane PMD"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 1.4,
+      "constant_dbm": -4.5,
+      "offset_db": -5.9,
+      "below_knee": "-4.5 dBm",
+      "from_knee": "-5.9 + TECQ dBm",
+      "upper_limit": 3.4,
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7; 140.7.12.2; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -2.5,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote d"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote e"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7 (dash for FR1 and LR1)"
+    },
+    "aggressor_oma_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "Table 140-7 has no aggressor row"
+    },
+    "aggressor_note": {
+     "value": "Single-lane PMD; no aggressor condition is given.",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 140.7.13",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_exceptions": {
+     "value": [
+      "SECQ is measured with the 140.7.5 TDECQ method, without the test fiber.",
+      "The stressed signal's transition time must not exceed the Table 140-6 limit.",
+      "With the noise generator on and SJ and SI off, the source's RINxOMA (x = the PMD's optical return loss tolerance in Table 140-6) should not exceed the Table 140-6 limit.",
+      "Figure 139-7 is the example setup; equivalent setups are allowed.",
+      "Signaling rate and E/O extinction ratio are as in Table 140-6, using the Table 140-10 patterns.",
+      "FR1 and LR1 only: the stressed signal's over/under-shoot and transmitter power excursion stay within the Table 140-6 limits.",
+      "The SRS OMA, SECQ and (DR only) SECQ - 10log10(Ceq) values are those of Table 140-7."
+     ],
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 17,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -136,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 (RINxOMA) via IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_rin_orl_db": {
+     "value": 17.1,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 (optical return loss tolerance, the x of RINxOMA); IEEE Std 802.3-2022 140.7.11 a)"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 121.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 121.8.10.4, Table 121-12 (40 kHz to 4 MHz: 2e5 Hz / f UI pk-pk; 4 MHz to 10 LB: 0.05 UI)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 22,
+     "unit": "%",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13 (FR1 and LR1 only)"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13 (FR1 and LR1 only)"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle encoded by RS-FEC (pattern 5, 82.2.11 and Clause 91)"
+     ],
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 140.1.1: BER below 2.4e-4 when processed by the PMA (Clause 135), provided the errors are random enough for a frame loss ratio below 9.2e-13 for 64-octet frames after the FEC (Clause 91) and PCS (Clause 82); if they are not, the BER that gives that frame loss ratio (read in IEEE802.3-2022_Clause140_p5419-5420)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 140.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 140: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 140.7.11 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) and b): the return loss x (the ORL tolerance of Table 140-6), the measuring system's upper -3 dB at about the signaling rate"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 140.7.11: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 140.7.12.2: the conformance test signal at TP3 meets the requirements of a 100GBASE-FR1 or 100GBASE-LR1 transmitter followed by an attenuator; its TECQ measured by 140.7.5 without the test fiber sets the limit"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 140: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 140.7.1, Table 140-10 (receiver sensitivity: pattern 3 or 5): the first"
+    }
+   },
+   "notes": [
+    "Table 140-7 groups DR, FR1 and LR1 in one table with one column each; the receive table matches these three profile names.",
+    "140.7.13 names Figure 139-7 (Clause 139, 50GBASE-FR/LR) as the example setup, not Figure 121-8.",
+    "140.1.1 read: 2.4e-4, as stored.",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "802.3-2022-140-100GBASE-LR1",
+   "title": "100GBASE-LR1",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "140",
+   "pmds": [
+    "100GBASE-LR1"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-140-100GBASE-LR1",
+   "values": {
+    "baud_gbd": {
+     "value": 53.125,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 5.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -8.2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "single-lane PMD"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 1.4,
+      "constant_dbm": -6.1,
+      "offset_db": -7.5,
+      "below_knee": "-6.1 dBm",
+      "from_knee": "-7.5 + TECQ dBm",
+      "upper_limit": 3.4,
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7; 140.7.12.2; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -4.1,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote d"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7, footnote e"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7 (dash for FR1 and LR1)"
+    },
+    "aggressor_oma_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "Table 140-7 has no aggressor row"
+    },
+    "aggressor_note": {
+     "value": "Single-lane PMD; no aggressor condition is given.",
+     "source": "IEEE Std 802.3-2022 140.6.2, Table 140-7"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 140.7.13",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_exceptions": {
+     "value": [
+      "SECQ is measured with the 140.7.5 TDECQ method, without the test fiber.",
+      "The stressed signal's transition time must not exceed the Table 140-6 limit.",
+      "With the noise generator on and SJ and SI off, the source's RINxOMA (x = the PMD's optical return loss tolerance in Table 140-6) should not exceed the Table 140-6 limit.",
+      "Figure 139-7 is the example setup; equivalent setups are allowed.",
+      "Signaling rate and E/O extinction ratio are as in Table 140-6, using the Table 140-10 patterns.",
+      "FR1 and LR1 only: the stressed signal's over/under-shoot and transmitter power excursion stay within the Table 140-6 limits.",
+      "The SRS OMA, SECQ and (DR only) SECQ - 10log10(Ceq) values are those of Table 140-7."
+     ],
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 17,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -136,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 (RINxOMA) via IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_rin_orl_db": {
+     "value": 15.6,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 (optical return loss tolerance, the x of RINxOMA); IEEE Std 802.3-2022 140.7.11 a)"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 121.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 121.8.10.4, Table 121-12 (40 kHz to 4 MHz: 2e5 Hz / f UI pk-pk; 4 MHz to 10 LB: 0.05 UI)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE Std 802.3-2022 140.7.13"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 22,
+     "unit": "%",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13 (FR1 and LR1 only)"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 2.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 140.6.1, Table 140-6 via IEEE Std 802.3-2022 140.7.13 (FR1 and LR1 only)"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle encoded by RS-FEC (pattern 5, 82.2.11 and Clause 91)"
+     ],
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 140.7.1, Tables 140-9 and 140-10: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 140.1.1: BER below 2.4e-4 when processed by the PMA (Clause 135), provided the errors are random enough for a frame loss ratio below 9.2e-13 for 64-octet frames after the FEC (Clause 91) and PCS (Clause 82); if they are not, the BER that gives that frame loss ratio (read in IEEE802.3-2022_Clause140_p5419-5420)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 140.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 140: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 140.7.11 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) and b): the return loss x (the ORL tolerance of Table 140-6), the measuring system's upper -3 dB at about the signaling rate"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 140.7.11: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 140.7.12.2: the conformance test signal at TP3 meets the requirements of a 100GBASE-FR1 or 100GBASE-LR1 transmitter followed by an attenuator; its TECQ measured by 140.7.5 without the test fiber sets the limit"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 140: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 140.7.1, Table 140-10 (receiver sensitivity: pattern 3 or 5): the first"
+    }
+   },
+   "notes": [
+    "Table 140-7 groups DR, FR1 and LR1 in one table with one column each; the receive table matches these three profile names.",
+    "140.7.13 names Figure 139-7 (Clause 139, 50GBASE-FR/LR) as the example setup, not Figure 121-8.",
+    "140.1.1 read: 2.4e-4, as stored.",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "802.3-2022-151-400GBASE-FR4",
+   "title": "400GBASE-FR4",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "151",
+   "pmds": [
+    "400GBASE-FR4"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-151-400GBASE-FR4",
+   "values": {
+    "baud_gbd": {
+     "value": 53.125,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7"
+    },
+    "damage_threshold_dbm": {
+     "value": 5.4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4.4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -7.2,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 3.7,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "lane_oma_difference_max_db": {
+     "value": 4.1,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 1.4,
+      "constant_dbm": -4.6,
+      "offset_db": -6.0,
+      "below_knee": "-4.6 dBm",
+      "from_knee": "-6.0 + TECQ dBm",
+      "upper_limit": 3.4,
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8; 151.8.12; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -2.6,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8 (no such row)"
+    },
+    "aggressor_oma_dbm": {
+     "value": 1.4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "aggressor_note": {
+     "value": "Aggressors are the other three CWDM wavelengths, multiplexed onto the same fiber with the lane under test (Figure 122-8).",
+     "source": "IEEE Std 802.3-2022 122.8.10.1, Figure 122-8; 151.8.13"
+    },
+    "srs_method": {
+     "value": "122.8.10 (itself 121.8.10.2 with WDM exceptions) with the exceptions of 151.8.13",
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_exceptions": {
+     "value": [
+      "SECQ is measured with the 151.8.5 TDECQ method, without the test fiber.",
+      "The stressed signal's transition time must not exceed the Table 151-7 limit.",
+      "With the noise generator on and SJ and SI off, the source's RINxOMA (x = the optical return loss tolerance in Table 151-7) shall not exceed the Table 151-7 limit.",
+      "Figure 122-8 is the example setup; equivalent setups are allowed.",
+      "Signaling rate and E/O extinction ratio are as in Table 151-7.",
+      "The stressed signal's over/under-shoot and transmitter power excursion stay within the Table 151-7 limits.",
+      "The SRS OMA, SECQ and aggressor OMA values are those of Table 151-8 (no SECQ - 10log10(Ceq) value is listed)."
+     ],
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 17,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 via IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -136,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 (RIN17.1OMA) via IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_rin_orl_db": {
+     "value": 17.1,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7; IEEE Std 802.3-2022 151.8.11 a)"
+    },
+    "srs_rin_strength": {
+     "value": "shall",
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 122.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 122.8.10.1 (SJ per 121.8.10.4, Table 121-12)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 22,
+     "unit": "%",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 via IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 1.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 via IEEE Std 802.3-2022 151.8.13"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle (pattern 5)"
+     ],
+     "source": "IEEE Std 802.3-2022 151.8.1, Tables 151-10 and 151-11"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 151.8.1, Tables 151-10 and 151-11"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 151.8.1, Tables 151-10 and 151-11: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 151.1.1: BER below 2.4e-4 when processed according to Clause 120, provided the errors are random enough for a frame loss ratio below 1.7e-12 for 64-octet frames after Clauses 120 and 119 (read in IEEE802.3-2022_Clause151_p6093-6094)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 151.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 151: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 151.8.11 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) to d): the return loss x, the other lanes below -30 dBm or separated by a filter, the measuring system's upper -3 dB at about the signaling rate, the test pattern of Table 151-11"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 151.8.11: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 151.8.12: the conformance test signal at TP3 meets the requirements of a 400GBASE-FR4 or 400GBASE-LR4-6 transmitter followed by an attenuator; its TECQ measured by 151.8.5 without the test fiber sets the limit"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 151: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 151.8.1, Table 151-11 (receiver sensitivity: pattern 3 or 5): the first"
+    }
+   },
+   "notes": [
+    "151.8.13 reuses 122.8.10 but its exception list does not carry the SECQ - 10log10(Ceq) bound of 121.8.10.2/122.8.10.2, and Table 151-8 has no such row: no Ceq bound is applied here (inferred).",
+    "151.1.1 read: 2.4e-4, as stored.",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "802.3-2022-151-400GBASE-LR4-6",
+   "title": "400GBASE-LR4-6",
+   "document": "IEEE Std 802.3-2022",
+   "clause": "151",
+   "pmds": [
+    "400GBASE-LR4-6"
+   ],
+   "status": "published",
+   "family": "ber",
+   "tdecq_profile": "802.3-2022-151-400GBASE-LR4-6",
+   "values": {
+    "baud_gbd": {
+     "value": 53.125,
+     "unit": "GBd",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7"
+    },
+    "damage_threshold_dbm": {
+     "value": 6.1,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 5.1,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -9,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "lane_oma_difference_max_db": {
+     "value": 4.3,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 1.4,
+      "constant_dbm": -6.8,
+      "offset_db": -8.2,
+      "below_knee": "-6.8 dBm",
+      "from_knee": "-8.2 + TECQ dBm",
+      "upper_limit": 3.4,
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8; 151.8.12; ecq_max_db: the top of the range the limit is defined for"
+    },
+    "srs_oma_max_dbm": {
+     "value": -4.8,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8 (no such row)"
+    },
+    "aggressor_oma_dbm": {
+     "value": -0.4,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.2, Table 151-8"
+    },
+    "aggressor_note": {
+     "value": "Aggressors are the other three CWDM wavelengths, multiplexed onto the same fiber with the lane under test (Figure 122-8).",
+     "source": "IEEE Std 802.3-2022 122.8.10.1, Figure 122-8; 151.8.13"
+    },
+    "srs_method": {
+     "value": "122.8.10 (itself 121.8.10.2 with WDM exceptions) with the exceptions of 151.8.13",
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_exceptions": {
+     "value": [
+      "SECQ is measured with the 151.8.5 TDECQ method, without the test fiber.",
+      "The stressed signal's transition time must not exceed the Table 151-7 limit.",
+      "With the noise generator on and SJ and SI off, the source's RINxOMA (x = the optical return loss tolerance in Table 151-7) shall not exceed the Table 151-7 limit.",
+      "Figure 122-8 is the example setup; equivalent setups are allowed.",
+      "Signaling rate and E/O extinction ratio are as in Table 151-7.",
+      "The stressed signal's over/under-shoot and transmitter power excursion stay within the Table 151-7 limits.",
+      "The SRS OMA, SECQ and aggressor OMA values are those of Table 151-8 (no SECQ - 10log10(Ceq) value is listed)."
+     ],
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 17,
+     "unit": "ps",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 via IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -136,
+     "unit": "dB/Hz",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 (RIN15.6OMA) via IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_rin_orl_db": {
+     "value": 15.6,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7; IEEE Std 802.3-2022 151.8.11 a)"
+    },
+    "srs_rin_strength": {
+     "value": "shall",
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "si_frequency_hz": {
+     "value": [
+      100000000.0,
+      2000000000.0
+     ],
+     "unit": "Hz",
+     "source": "IEEE Std 802.3-2022 122.8.10.1"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE Std 802.3-2022 122.8.10.1 (SJ per 121.8.10.4, Table 121-12)"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 22,
+     "unit": "%",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 via IEEE Std 802.3-2022 151.8.13"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 2.5,
+     "unit": "dBm",
+     "source": "IEEE Std 802.3-2022 151.7.1, Table 151-7 via IEEE Std 802.3-2022 151.8.13"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3)",
+      "scrambled idle (pattern 5)"
+     ],
+     "source": "IEEE Std 802.3-2022 151.8.1, Tables 151-10 and 151-11"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE Std 802.3-2022 151.8.1, Tables 151-10 and 151-11"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 151.8.1, Tables 151-10 and 151-11: the first pattern the table lists for the test"
+    },
+    "ber_target": {
+     "value": 0.00024,
+     "source": "IEEE Std 802.3-2022 151.1.1: BER below 2.4e-4 when processed according to Clause 120, provided the errors are random enough for a frame loss ratio below 1.7e-12 for 64-octet frames after Clauses 120 and 119 (read in IEEE802.3-2022_Clause151_p6093-6094)"
+    },
+    "ber_target_verified": {
+     "value": true,
+     "source": "IEEE Std 802.3-2022 151.1.1, read locally"
+    },
+    "precoding": {
+     "value": "none",
+     "source": "IEEE Std 802.3-2022 Clause 151: its stressed receiver test names no precoding"
+    },
+    "rin_method": {
+     "value": "52.9.6",
+     "source": "IEEE Std 802.3-2022 151.8.11 defines RIN by the method of 52.9.6 (Equation (52-1): the noise power with the modulation off over the square wave's electrical power and the measuring system's noise bandwidth) with its exceptions a) to d): the return loss x, the other lanes below -30 dBm or separated by a filter, the measuring system's upper -3 dB at about the signaling rate, the test pattern of Table 151-11"
+    },
+    "rin_filter_bw_baud": {
+     "value": 1.0,
+     "unit": "times the signaling rate",
+     "source": "IEEE Std 802.3-2022 151.8.11: the upper -3 dB limit of the measurement apparatus is about the signaling rate"
+    },
+    "sensitivity_signal": {
+     "value": "transmitter_and_attenuator",
+     "source": "IEEE Std 802.3-2022 151.8.12: the conformance test signal at TP3 meets the requirements of a 400GBASE-FR4 or 400GBASE-LR4-6 transmitter followed by an attenuator; its TECQ measured by 151.8.5 without the test fiber sets the limit"
+    },
+    "lrs_exceptions": {
+     "value": null,
+     "source": "IEEE Std 802.3-2022 Clause 151: no low-stressed receiver sensitivity signal (the drafts' Table 180-18 has no 2022 counterpart)"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE Std 802.3-2022 151.8.1, Table 151-11 (receiver sensitivity: pattern 3 or 5): the first"
+    }
+   },
+   "notes": [
+    "151.8.13 reuses 122.8.10 but its exception list does not carry the SECQ - 10log10(Ceq) bound of 121.8.10.2/122.8.10.2, and Table 151-8 has no such row: no Ceq bound is applied here (inferred).",
+    "151.1.1 read: 2.4e-4, as stored.",
+    "RIN by 52.9.6: the noise with the modulation off, over the measuring system's noise bandwidth (its upper -3 dB at about the signaling rate), against the square wave's electrical power)."
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-180-DR1",
+   "title": "200GBASE-DR1",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "180",
+   "pmds": [
+    "200GBASE-DR1"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-180-DR1",
+   "values": {
+    "baud_gbd": {
+     "value": 106.25,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -6.1,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 0.9,
+      "constant_dbm": -3.4,
+      "offset_db": -4.3,
+      "below_knee": "-3.4 dBm",
+      "from_knee": "-4.3 + TECQ dBm",
+      "upper_limit": "SECQ (3.4 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8; 180.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -0.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "aggressor_oma_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote e"
+    },
+    "aggressor_note": {
+     "value": "No aggressors are needed for 200GBASE-DR1 in a single-lane device; the 4.2 dBm row applies otherwise (e.g. several DR1 lanes in one module).",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote e"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 180.9.15",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "180.9.6",
+      "Table 180-7",
+      "Table 180-7; 180.9.13; 52.9.6",
+      "180.9.15",
+      "Table 180-7; Table 180-14",
+      "Table 180-8",
+      "180.2; 174A.9.5; 174A.9.6; Table 180-19; Table 180-20; 174A.9.7",
+      "180.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 8,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7 via IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "srs_rin_orl_db": {
+     "value": 15.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "not named by 180.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not named by 180.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3, with precoding added as necessary)"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.9.1, Tables 180-13 (footnote a) and 180-14"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 180.9.1, Tables 180-13 (footnote a) and 180-14"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE P802.3dj D3.3 180.9.1, Tables 180-13 (footnote a) and 180-14"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-180-DR",
+     "source": "IEEE P802.3dj D3.3 180.2; IEEE P802.3dj D3.3 180.9.14, 180.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "200GBASE-DR1"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.9.14, 180.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 180.9.15; Table 180-13 footnote a"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 180.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 180.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE P802.3dj D3.3 180.9.1, Table 180-14"
+    }
+   },
+   "notes": [
+    "Table 180-8; Table 180-19",
+    "Footnote c of Table 180-8; 180.8; 180.9.15",
+    "SI frequency: 180.9.15; 121.8.10.1",
+    "180.9.15; Table 180-8; 121.8.10.2",
+    "121.8.10.2; Table 180-13",
+    "DR1's transmit column has RIN15.5OMA -139 dB/Hz and ORL tolerance 15.5 dB.",
+    "The receiver sensitivity's conformance signal: 180.9.14; Table 180-18"
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-180-DR2-DR4-DR8",
+   "title": "400GBASE-DR2, 800GBASE-DR4, 1.6TBASE-DR8",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "180",
+   "pmds": [
+    "400GBASE-DR2",
+    "800GBASE-DR4",
+    "1.6TBASE-DR8"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-180-DR2-DR4-DR8",
+   "values": {
+    "baud_gbd": {
+     "value": 106.25,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -6.1,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 0.9,
+      "constant_dbm": -3.4,
+      "offset_db": -4.3,
+      "below_knee": "-3.4 dBm",
+      "from_knee": "-4.3 + TECQ dBm",
+      "upper_limit": "SECQ (3.4 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8; 180.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -0.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8"
+    },
+    "aggressor_oma_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote e"
+    },
+    "aggressor_note": {
+     "value": "Every other parallel lane at 4.2 dBm OMA while the lane under test is at the SRS OMA.",
+     "source": "IEEE P802.3dj D3.3 180.7.2, Table 180-8, footnote e"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 180.9.15",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "180.9.6",
+      "Table 180-7",
+      "Table 180-7; 180.9.13; 52.9.6",
+      "180.9.15",
+      "Table 180-7; Table 180-14",
+      "Table 180-8",
+      "180.2; 174A.9.5; 174A.9.6; Table 180-19; Table 180-20; 174A.9.7",
+      "180.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 8,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7 via IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "srs_rin_orl_db": {
+     "value": 21.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 180.7.1, Table 180-7"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 180.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "not named by 180.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not named by 180.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3, with precoding added as necessary)"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.9.1, Tables 180-13 (footnote a) and 180-14"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 180.9.1, Tables 180-13 (footnote a) and 180-14"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE P802.3dj D3.3 180.9.1, Tables 180-13 (footnote a) and 180-14"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-180-DR",
+     "source": "IEEE P802.3dj D3.3 180.2; IEEE P802.3dj D3.3 180.9.14, 180.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "400GBASE-DR2",
+      "800GBASE-DR4",
+      "1.6TBASE-DR8"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 180.9.14, 180.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 180.9.15; Table 180-13 footnote a"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 180.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 180.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE P802.3dj D3.3 180.9.1, Table 180-14"
+    }
+   },
+   "notes": [
+    "Table 180-8; Table 180-19",
+    "Footnote c of Table 180-8; 180.8; 180.9.15",
+    "SI frequency: 180.9.15; 121.8.10.1",
+    "180.9.15; Table 180-8; 121.8.10.2",
+    "121.8.10.2; Table 180-13",
+    "Table 180-20",
+    "The receiver sensitivity's conformance signal: 180.9.14; Table 180-18"
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-181-FR4-500",
+   "title": "800GBASE-FR4-500",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "181",
+   "pmds": [
+    "800GBASE-FR4-500"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-181-FR4-500",
+   "values": {
+    "baud_gbd": {
+     "value": 106.25,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5"
+    },
+    "damage_threshold_dbm": {
+     "value": 5.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -5.6,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.8,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6"
+    },
+    "lane_oma_difference_max_db": {
+     "value": 4.1,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 0.9,
+      "constant_dbm": -3.2,
+      "offset_db": -4.1,
+      "below_knee": "-3.2 dBm",
+      "from_knee": "-4.1 + TECQ dBm",
+      "upper_limit": "SECQ (3.4 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6; 181.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -0.7,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6"
+    },
+    "aggressor_oma_dbm": {
+     "value": 1.3,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.2, Table 181-6"
+    },
+    "aggressor_note": {
+     "value": "Aggressors are the other three CWDM wavelengths multiplexed with the lane under test (122.8.10 setup, Figure 122-8).",
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_method": {
+     "value": "122.8.10 with the exceptions of 181.9.15",
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "181.9.6",
+      "Table 181-5",
+      "Table 181-5",
+      "Figure 122-8 is the example setup; equivalent setups are allowed.",
+      "181.9.15",
+      "Table 181-5",
+      "Table 181-5",
+      "Table 181-6",
+      "181.2; 174A.9.5; 174A.9.6; Table 180-19; Table 180-20; 174A.9.7",
+      "181.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 8,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5 via IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5"
+    },
+    "srs_rin_orl_db": {
+     "value": 17.1,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5; IEEE P802.3dj D3.3 181.9.13"
+    },
+    "srs_rin_strength": {
+     "value": "shall",
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "sj_table": {
+     "value": "Table 121-12",
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 27,
+     "unit": "%",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5 via IEEE P802.3dj D3.3 181.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 3.5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 181.7.1, Table 181-5 via IEEE P802.3dj D3.3 181.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 (SJ frequency during calibration, LB as defined with the SJ table)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31Q (pattern 3, with precoding added as necessary)"
+     ],
+     "source": "IEEE P802.3dj D3.3 181.9.1, Tables 181-11 (footnote a) and 181-12"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 181.9.1, Tables 181-11 (footnote a) and 181-12"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE P802.3dj D3.3 181.9.1, Tables 181-11 (footnote a) and 181-12"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-181-FR4-500",
+     "source": "IEEE P802.3dj D3.3 181.2; IEEE P802.3dj D3.3 181.9.14, 181.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "800GBASE-FR4-500"
+     ],
+     "source": "IEEE P802.3dj D3.3 181.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 181.9.14, 181.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 181.9.15; Table 181-11 footnote a"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 181.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 181.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31Q",
+     "source": "IEEE P802.3dj D3.3 181.9.1, Table 181-12"
+    }
+   },
+   "notes": [
+    "Footnote c of Table 181-6; 181.8; 181.9.15",
+    "SI frequency: only a lower bound of 200 MHz is stated; whether 2 GHz still caps it (from 122.8.10.1) is not stated (hi left null).",
+    "No SECQ - 10log10(Ceq) bound: Table 181-6",
+    "181.9.15; 122.8.10; Clause 122; Tables 181-5 and 181-6",
+    "The receiver sensitivity's conformance signal: 181.9.14; Table 180-18"
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-182-DR1-2",
+   "title": "200GBASE-DR1-2",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "182",
+   "pmds": [
+    "200GBASE-DR1-2"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-182-DR1-2",
+   "values": {
+    "baud_gbd": {
+     "value": 113.4375,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -7.1,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 0.9,
+      "constant_dbm": -4.4,
+      "offset_db": -5.3,
+      "below_knee": "-4.4 dBm",
+      "from_knee": "-5.3 + TECQ dBm",
+      "upper_limit": "SECQ (3.4 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8; 182.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -1.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "aggressor_oma_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote e"
+    },
+    "aggressor_note": {
+     "value": "No aggressors are needed for 200GBASE-DR1-2 in a single-lane device; the 4.2 dBm row applies otherwise.",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote e"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 182.9.15",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "182.9.6",
+      "Table 182-7",
+      "Table 182-7",
+      "182.9.15",
+      "Table 182-7; Table 182-14",
+      "Sinusoidal jitter follows 182.9.15.1; Table 182-17; Table 121-12",
+      "Table 182-8",
+      "182.2; 174A.9.5; 174A.9.6; Table 182-16; Table 180-20; 174A.9.7",
+      "182.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 8,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7 via IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "srs_rin_orl_db": {
+     "value": 17.1,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "sj_table": {
+     "value": "Table 182-17",
+     "source": "IEEE P802.3dj D3.3 182.9.15.1, Table 182-17"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "not named by 182.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not named by 182.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 via IEEE P802.3dj D3.3 182.9.15 (Table 182-17)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31 encoded by the Inner FEC (pattern 8, 177.6.1.1)"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.9.1, Tables 182-13 and 182-14"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 182.9.1, Tables 182-13 and 182-14"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 182.9.1, Tables 182-13 and 182-14"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-182-DR-2",
+     "source": "IEEE P802.3dj D3.3 182.2; IEEE P802.3dj D3.3 182.9.14, 182.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "200GBASE-DR1-2"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.9.14, 182.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 182.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 182.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 182.9.1, Table 182-14"
+    }
+   },
+   "notes": [
+    "Table 182-8",
+    "Footnote c of Table 182-8; 182.8; 182.9.15",
+    "SI frequency: only a lower bound of 200 MHz is stated; whether 2 GHz still caps it is not stated (hi left null).",
+    "No SECQ - 10log10(Ceq) bound: Table 182-8",
+    "121.8.10.2; Table 182-17",
+    "182.9.14",
+    "DR1-2's transmit column has RIN17.1OMA -139 dB/Hz and ORL tolerance 17.1 dB.",
+    "The receiver sensitivity's conformance signal: 182.9.14; Table 180-18"
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-182-DR2-DR4-DR8-2",
+   "title": "400GBASE-DR2-2, 800GBASE-DR4-2, 1.6TBASE-DR8-2",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "182",
+   "pmds": [
+    "400GBASE-DR2-2",
+    "800GBASE-DR4-2",
+    "1.6TBASE-DR8-2"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-182-DR2-DR4-DR8-2",
+   "values": {
+    "baud_gbd": {
+     "value": 113.4375,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "damage_threshold_dbm": {
+     "value": 5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -7.1,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "lane_oma_difference_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 0.9,
+      "constant_dbm": -4.4,
+      "offset_db": -5.3,
+      "below_knee": "-4.4 dBm",
+      "from_knee": "-5.3 + TECQ dBm",
+      "upper_limit": "SECQ (3.4 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8; 182.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -1.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8"
+    },
+    "aggressor_oma_dbm": {
+     "value": 4.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote e"
+    },
+    "aggressor_note": {
+     "value": "Every other parallel lane at 4.2 dBm OMA while the lane under test is at the SRS OMA.",
+     "source": "IEEE P802.3dj D3.3 182.7.2, Table 182-8, footnote e"
+    },
+    "srs_method": {
+     "value": "121.8.10 with the exceptions of 182.9.15",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "182.9.6",
+      "Table 182-7",
+      "Table 182-7",
+      "182.9.15",
+      "Table 182-7; Table 182-14",
+      "Sinusoidal jitter follows 182.9.15.1; Table 182-17; Table 121-12",
+      "Table 182-8",
+      "182.2; 174A.9.5; 174A.9.6; Table 182-16; Table 180-20; 174A.9.7",
+      "182.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 8,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7 via IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "srs_rin_orl_db": {
+     "value": 21.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "srs_rin_strength": {
+     "value": "should",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "sj_table": {
+     "value": "Table 182-17",
+     "source": "IEEE P802.3dj D3.3 182.9.15.1, Table 182-17"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 182.7.1, Table 182-7"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": null,
+     "unit": "%",
+     "source": "not named by 182.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": null,
+     "unit": "dBm",
+     "source": "not named by 182.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 via IEEE P802.3dj D3.3 182.9.15 (Table 182-17)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31 encoded by the Inner FEC (pattern 8, 177.6.1.1)"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.9.1, Tables 182-13 and 182-14"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 182.9.1, Tables 182-13 and 182-14"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 182.9.1, Tables 182-13 and 182-14"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-182-DR-2",
+     "source": "IEEE P802.3dj D3.3 182.2; IEEE P802.3dj D3.3 182.9.14, 182.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "400GBASE-DR2-2",
+      "800GBASE-DR4-2",
+      "1.6TBASE-DR8-2"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 182.9.14, 182.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 182.9.15"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 182.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 182.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 182.9.1, Table 182-14"
+    }
+   },
+   "notes": [
+    "Table 182-8",
+    "Footnote c of Table 182-8; 182.8; 182.9.15",
+    "SI frequency: only a lower bound of 200 MHz is stated; whether 2 GHz still caps it is not stated (hi left null).",
+    "No SECQ - 10log10(Ceq) bound: Table 182-8",
+    "121.8.10.2; Table 182-17",
+    "182.9.14",
+    "Table 180-20",
+    "The receiver sensitivity's conformance signal: 182.9.14; Table 180-18"
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-183-FR4",
+   "title": "800GBASE-FR4",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "183",
+   "pmds": [
+    "800GBASE-FR4"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-183-FR4",
+   "values": {
+    "baud_gbd": {
+     "value": 113.4375,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 5.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 4.9,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -6.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 4.8,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": 4.1,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 0.9,
+      "constant_dbm": -3.7,
+      "offset_db": -4.6,
+      "below_knee": "-3.7 dBm",
+      "from_knee": "-4.6 + TECQ dBm",
+      "upper_limit": "SECQ (3.4 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.4
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7; 183.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -1.2,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote c"
+    },
+    "secq_db": {
+     "value": 3.4,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "aggressor_oma_dbm": {
+     "value": 0.8,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "aggressor_note": {
+     "value": "Aggressors are the other three WDM lanes multiplexed with the lane under test (122.8.10 setup, Figure 122-8).",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_method": {
+     "value": "122.8.10 with the exceptions of 183.9.15",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "183.9.6",
+      "Table 183-6",
+      "Table 183-6",
+      "Figure 122-8 is the example setup; equivalent setups are allowed.",
+      "183.9.15",
+      "Table 183-6",
+      "Table 183-6",
+      "Sinusoidal jitter follows 183.9.15.1; Table 182-17",
+      "Table 183-7",
+      "183.2; 174A.9.5; 174A.9.6; Table 182-16; Table 180-20; 174A.9.7",
+      "183.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 8,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6 via IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6"
+    },
+    "srs_rin_orl_db": {
+     "value": 17.1,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6; IEEE P802.3dj D3.3 183.9.13"
+    },
+    "srs_rin_strength": {
+     "value": "shall",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "sj_table": {
+     "value": "Table 182-17",
+     "source": "IEEE P802.3dj D3.3 183.9.15.1"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 27,
+     "unit": "%",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6 via IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 3.5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6 via IEEE P802.3dj D3.3 183.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 via 122.8.10 and IEEE P802.3dj D3.3 183.9.15 (Table 182-17)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31 encoded by the 800GBASE-R Inner FEC (pattern 8, 177.6.1.1)"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.9.1, Tables 183-13 and 183-14"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 183.9.1, Tables 183-13 and 183-14"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 183.9.1, Tables 183-13 and 183-14"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-183-FR4-LR4",
+     "source": "IEEE P802.3dj D3.3 183.2; IEEE P802.3dj D3.3 183.9.14, 183.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "800GBASE-FR4"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.9.14, 183.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 183.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 183.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 183.9.1, Table 183-14"
+    }
+   },
+   "notes": [
+    "Footnote c of Table 183-7; 183.8; 183.9.15",
+    "183.9.15",
+    "SI frequency: only a lower bound of 200 MHz is stated (hi left null).",
+    "No SECQ - 10log10(Ceq) bound (inferred not applicable).",
+    "121.8.10.2; 122.8.10; Table 182-17",
+    "The receiver sensitivity's conformance signal: 183.9.14; Table 180-18"
+   ]
+  },
+  {
+   "name": "P802.3dj-D3.3-183-LR4",
+   "title": "800GBASE-LR4",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "183",
+   "pmds": [
+    "800GBASE-LR4"
+   ],
+   "status": "draft",
+   "family": "bler",
+   "tdecq_profile": "P802.3dj-D3.3-183-LR4",
+   "values": {
+    "baud_gbd": {
+     "value": 113.4375,
+     "unit": "GBd",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6"
+    },
+    "damage_threshold_dbm": {
+     "value": 6.5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote a"
+    },
+    "average_receive_power_max_dbm": {
+     "value": 5.5,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "average_receive_power_min_dbm": {
+     "value": -7.4,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote b"
+    },
+    "receive_oma_max_dbm": {
+     "value": 5.7,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "lane_oma_difference_max_db": {
+     "value": 3.3,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "receiver_reflectance_max_db": {
+     "value": -26,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "rx_sensitivity_oma_max": {
+     "value": {
+      "form": "two_piece_tecq",
+      "variable": "TECQ of the conformance test signal (measured without the test fiber)",
+      "knee_db": 1.4,
+      "constant_dbm": -5.5,
+      "offset_db": -6.9,
+      "below_knee": "-5.5 dBm",
+      "from_knee": "-6.9 + TECQ dBm",
+      "upper_limit": "SECQ (3.9 dB)",
+      "normative": true,
+      "strength": "shall",
+      "ecq_max_db": 3.9
+     },
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7; 183.9.14"
+    },
+    "srs_oma_max_dbm": {
+     "value": -3.0,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote c"
+    },
+    "secq_db": {
+     "value": 3.9,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7, footnote d"
+    },
+    "secq_less_ceq_max_db": {
+     "value": null,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "aggressor_oma_dbm": {
+     "value": 0.3,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.2, Table 183-7"
+    },
+    "aggressor_note": {
+     "value": "Aggressors are the other three WDM lanes multiplexed with the lane under test (122.8.10 setup, Figure 122-8).",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_method": {
+     "value": "122.8.10 with the exceptions of 183.9.15",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_exceptions": {
+     "value": [
+      "183.9.6",
+      "Table 183-6",
+      "Table 183-6",
+      "Figure 122-8 is the example setup; equivalent setups are allowed.",
+      "183.9.15",
+      "Table 183-6",
+      "Table 183-6",
+      "Sinusoidal jitter follows 183.9.15.1; Table 182-17",
+      "Table 183-7",
+      "183.2; 174A.9.5; 174A.9.6; Table 182-16; Table 180-20; 174A.9.7",
+      "183.9.15"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_transition_time_max_ps": {
+     "value": 13,
+     "unit": "ps",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6 via IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_rin_max_db_per_hz": {
+     "value": -139,
+     "unit": "dB/Hz",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6"
+    },
+    "srs_rin_orl_db": {
+     "value": 15.6,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6; IEEE P802.3dj D3.3 183.9.13"
+    },
+    "srs_rin_strength": {
+     "value": "shall",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "si_frequency_hz": {
+     "value": [
+      200000000.0,
+      null
+     ],
+     "unit": "Hz",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "sj_table": {
+     "value": "Table 182-17",
+     "source": "IEEE P802.3dj D3.3 183.9.15.1"
+    },
+    "srs_er_min_db": {
+     "value": 3.5,
+     "unit": "dB",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6"
+    },
+    "srs_er_rule": {
+     "value": "as given in the transmit table (a minimum of 3.5 dB)",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_overshoot_max_pct": {
+     "value": 27,
+     "unit": "%",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6 via IEEE P802.3dj D3.3 183.9.15"
+    },
+    "srs_power_excursion_max_dbm": {
+     "value": 4.4,
+     "unit": "dBm",
+     "source": "IEEE P802.3dj D3.3 183.7.1, Table 183-6 via IEEE P802.3dj D3.3 183.9.15"
+    },
+    "sj_calibration_hz": {
+     "value": {
+      "low_hz": 50000000.0,
+      "high_lb_multiple": 10
+     },
+     "unit": "Hz, and times the receiver's loop bandwidth",
+     "source": "IEEE Std 802.3-2022 121.8.10.2 via 122.8.10 and IEEE P802.3dj D3.3 183.9.15 (Table 182-17)"
+    },
+    "srs_test_patterns": {
+     "value": [
+      "PRBS31 encoded by the 800GBASE-R Inner FEC (pattern 8, 177.6.1.1)"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.9.1, Tables 183-13 and 183-14"
+    },
+    "srs_calibration_pattern": {
+     "value": "SSPRQ",
+     "source": "IEEE P802.3dj D3.3 183.9.1, Tables 183-13 and 183-14"
+    },
+    "srs_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 183.9.1, Tables 183-13 and 183-14"
+    },
+    "error_ratio_profile": {
+     "value": "P802.3dj-D3.3-183-FR4-LR4",
+     "source": "IEEE P802.3dj D3.3 183.2; IEEE P802.3dj D3.3 183.9.14, 183.9.15"
+    },
+    "error_ratio_pmds": {
+     "value": [
+      "800GBASE-LR4"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.2"
+    },
+    "error_ratio_methods": {
+     "value": [
+      "174A.9.5",
+      "174A.9.6"
+     ],
+     "source": "IEEE P802.3dj D3.3 183.9.14, 183.9.15"
+    },
+    "precoding": {
+     "value": "on_request",
+     "source": "IEEE P802.3dj D3.3 183.9.15"
+    },
+    "rin_method": {
+     "value": "equation_180_21",
+     "source": "IEEE P802.3dj D3.3 Equation (180-21), 180.9.13"
+    },
+    "sensitivity_signal": {
+     "value": "lrs",
+     "source": "IEEE P802.3dj D3.3 183.9.14"
+    },
+    "lrs_exceptions": {
+     "value": {
+      "tecq_min_db": 1.4,
+      "tecq_max_db": 1.8,
+      "overshoot_undershoot_max_pct": 10,
+      "extinction_ratio_min_db": 4.5,
+      "extinction_ratio_max_db": 5.5,
+      "transition_time_min_ps": 4.5,
+      "transition_time_max_ps": 6.5,
+      "orl_tolerance_max_db": 15.5,
+      "aggressor_average_launch_power_max_dbm": -15
+     },
+     "unit": "dB, %, ps, dBm",
+     "source": "IEEE P802.3dj D3.3 183.9.14, Table 180-18"
+    },
+    "sensitivity_test_pattern": {
+     "value": "PRBS31 through the Inner FEC",
+     "source": "IEEE P802.3dj D3.3 183.9.1, Table 183-14"
+    }
+   },
+   "notes": [
+    "Footnote c of Table 183-7; 183.8; 183.9.15",
+    "183.9.15",
+    "SI frequency: only a lower bound of 200 MHz is stated (hi left null).",
+    "No SECQ - 10log10(Ceq) bound (inferred not applicable).",
+    "121.8.10.2; 122.8.10; Table 182-17",
+    "LR4 differs from FR4 in its knee (1.4 dB, not 0.9), SECQ 3.9 dB, transition time 13 ps and ORL tolerance 15.6 dB.",
+    "The receiver sensitivity's conformance signal: 183.9.14; Table 180-18"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,244 @@
+{
+  "_doc": "Error ratio allocations of IEEE P802.3dj D3.3 Annex 174A and the error ratio parameters of the 200 Gb/s per lane PMD clauses (linkelf.profiles.error_ratio). 'paths' holds each path's allocation as 174A.4 to 174A.8 state it: the frame loss ratio for 64-octet MAC frames with minimum interpacket gap, and where stated the codeword (or CRC) error ratio it is equivalent to and the BER at the FEC's input that gives it under uncorrelated errors (BERtotal). 'masks' holds the receiver error masks the clauses print (Hmax(1) to Hmax(16) for p = 1, 2, 4 and 8), as data beside the method that computes them (linkelf.core.analysis.error_ratio.hmax). 'profiles' holds, per error ratio table, the PMDs with their number of physical lanes p, the BLER limit, BERtotal, BERmax, BERadded of the PMA methods (174A.9) and of the PCS method (174A.11), the mask table and the methods the clause allows. Values carry their source (document, subclause, table), paraphrased: nothing is quoted. P802.3dj D3.3 is an unapproved draft (status 'draft'); a change of the draft changes these values, not the code.",
+  "version": 1,
+  "document": "IEEE P802.3dj D3.3",
+  "paths": {
+    "mac_to_mac": {
+      "title": "MAC-to-MAC path",
+      "subclause": "174A.4",
+      "values": {
+        "frame_loss_ratio": {"value": 6.2e-11, "source": "IEEE P802.3dj D3.3 174A.2 and 174A.4"},
+        "mac_ber": {"value": 1e-13, "source": "IEEE P802.3dj D3.3 174A.2"}
+      }
+    },
+    "xmii_extender": {
+      "title": "xMII Extender (XS-to-XS path)",
+      "subclause": "174A.5",
+      "values": {
+        "frame_loss_ratio": {"value": 1e-12, "source": "IEEE P802.3dj D3.3 174A.5"},
+        "codeword_error_ratio": {"value": 2.4e-13, "source": "IEEE P802.3dj D3.3 174A.5"},
+        "ber_total": {"value": 2.21e-4, "source": "IEEE P802.3dj D3.3 174A.5"}
+      }
+    },
+    "pcs_to_pcs": {
+      "title": "PCS-to-PCS path",
+      "subclause": "174A.6",
+      "values": {
+        "frame_loss_ratio": {"value": 6e-11, "source": "IEEE P802.3dj D3.3 174A.6"},
+        "codeword_error_ratio": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 174A.6"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 174A.6"}
+      }
+    },
+    "fec_to_fec": {
+      "title": "FEC-to-FEC path",
+      "subclause": "174A.7",
+      "values": {
+        "frame_loss_ratio": {"value": 5.8e-11, "source": "IEEE P802.3dj D3.3 174A.7"},
+        "crc_error_ratio": {"value": 5.7e-11, "source": "IEEE P802.3dj D3.3 174A.7"},
+        "ber_total": {"value": 0.02, "source": "IEEE P802.3dj D3.3 174A.7"}
+      }
+    },
+    "pcs_to_fec": {
+      "title": "PCS-to-FEC path",
+      "subclause": "174A.8",
+      "values": {
+        "frame_loss_ratio": {"value": 1e-12, "source": "IEEE P802.3dj D3.3 174A.8"},
+        "codeword_error_ratio": {"value": 2.4e-13, "source": "IEEE P802.3dj D3.3 174A.8"},
+        "ber_total": {"value": 2.21e-4, "source": "IEEE P802.3dj D3.3 174A.8"}
+      }
+    }
+  },
+  "masks": {
+    "178-11": {
+      "source": "IEEE P802.3dj D3.3 178.9.3.3, Table 178-11",
+      "by_p": {
+        "1": [3.3e-1, 2.5e-1, 1.3e-1, 4.7e-2, 1.4e-2, 3.5e-3, 7.4e-4, 1.4e-4, 2.3e-5, 3.4e-6, 4.5e-7, 5.5e-8, 6.3e-9, 6.6e-10, 6.4e-11, 5.9e-12],
+        "2": [3.5e-1, 1.3e-1, 3.3e-2, 6.2e-3, 9.1e-4, 1.1e-4, 1.2e-5, 1.1e-6, 8.8e-8, 6.4e-9, 4.2e-10, 2.5e-11, 1.4e-12, 7.2e-14, 3.4e-15, 1.5e-16],
+        "4": [2.6e-1, 4.8e-2, 6e-3, 5.5e-4, 4e-5, 2.4e-6, 1.2e-7, 5.5e-9, 2.2e-10, 7.6e-12, 2.4e-13, 7e-15, 1.8e-16, 4.5e-18, 1e-19, 2.1e-21],
+        "8": [1.6e-1, 1.4e-2, 8.8e-4, 3.9e-5, 1.4e-6, 4.1e-8, 9.9e-10, 2.1e-11, 3.9e-13, 6.3e-15, 9.2e-17, 1.2e-18, 1.4e-20, 1.6e-22, 1.6e-24, 1.4e-26]
+      }
+    },
+    "179-14": {
+      "source": "IEEE P802.3dj D3.3 179.9.5.2, Table 179-14",
+      "by_p": {
+        "1": [3.3e-1, 2.5e-1, 1.3e-1, 4.7e-2, 1.4e-2, 3.5e-3, 7.4e-4, 1.4e-4, 2.3e-5, 3.4e-6, 4.5e-7, 5.5e-8, 6.3e-9, 6.6e-10, 6.4e-11, 5.9e-12],
+        "2": [3.5e-1, 1.3e-1, 3.3e-2, 6.2e-3, 9.1e-4, 1.1e-4, 1.2e-5, 1.1e-6, 8.8e-8, 6.4e-9, 4.2e-10, 2.5e-11, 1.4e-12, 7.2e-14, 3.4e-15, 1.5e-16],
+        "4": [2.6e-1, 4.8e-2, 6e-3, 5.5e-4, 4e-5, 2.4e-6, 1.2e-7, 5.5e-9, 2.2e-10, 7.6e-12, 2.4e-13, 7e-15, 1.8e-16, 4.5e-18, 1e-19, 2.1e-21],
+        "8": [1.6e-1, 1.4e-2, 8.8e-4, 3.9e-5, 1.4e-6, 4.1e-8, 9.9e-10, 2.1e-11, 3.9e-13, 6.3e-15, 9.2e-17, 1.2e-18, 1.4e-20, 1.6e-22, 1.6e-24, 1.4e-26]
+      }
+    },
+    "180-20": {
+      "source": "IEEE P802.3dj D3.3 180.9.14 and 180.9.15, Table 180-20",
+      "by_p": {
+        "1": [3.6e-1, 2.2e-1, 9.2e-2, 2.8e-2, 7e-3, 1.4e-3, 2.5e-4, 3.9e-5, 5.3e-6, 6.4e-7, 7.1e-8, 7.2e-9, 6.8e-10, 5.9e-11, 4.7e-12, 3.6e-13],
+        "2": [3.3e-1, 1e-1, 2.1e-2, 3.3e-3, 4e-4, 4.1e-5, 3.5e-6, 2.7e-7, 1.8e-8, 1.1e-9, 5.8e-11, 2.9e-12, 1.3e-13, 5.6e-15, 2.2e-16, 8.1e-18],
+        "4": [2.3e-1, 3.5e-2, 3.6e-3, 2.7e-4, 1.6e-5, 8.2e-7, 3.5e-8, 1.3e-9, 4.2e-11, 1.2e-12, 3.2e-14, 7.5e-16, 1.6e-17, 3.3e-19, 6.1e-21, 1e-22],
+        "8": [1.3e-1, 1e-2, 5.1e-4, 1.9e-5, 5.5e-7, 1.3e-8, 2.7e-10, 4.7e-12, 7.1e-14, 9.6e-16, 1.2e-17, 1.3e-19, 1.2e-21, 1.1e-23, 9.1e-26, 6.9e-28]
+      }
+    },
+    "176C-6": {
+      "source": "IEEE P802.3dj D3.3 176C.6.4.4, Table 176C-6",
+      "by_p": {
+        "1": [4.2e-2, 9.1e-4, 1.3e-5, 1.4e-7, 1.2e-9, 8.8e-12, 5.4e-14, 2.9e-16, 1.4e-18, 5.9e-21, 2.3e-23, 8.2e-26, 2.7e-28, 8.1e-31, 2.3e-33, 6.1e-36],
+        "2": [2.1e-2, 2.3e-4, 1.7e-6, 8.9e-9, 3.8e-11, 1.4e-13, 4.2e-16, 1.1e-18, 2.6e-21, 5.4e-24, 1.0e-26, 1.8e-29, 2.9e-32, 4.3e-35, 5.9e-38, 7.5e-41],
+        "4": [1.1e-2, 5.8e-5, 2.1e-7, 5.5e-10, 1.2e-12, 2e-15, 3e-18, 3.9e-21, 4.4e-24, 4.5e-27, 4.1e-30, 3.4e-33, 2.6e-36, 1.9e-39, 1.2e-42, 7.3e-46],
+        "8": [5.4e-3, 1.5e-5, 2.6e-8, 3.3e-11, 3.4e-14, 2.9e-17, 2e-20, 1.2e-23, 6.6e-27, 3.1e-30, 1.3e-33, 5e-37, 1.7e-40, 5.4e-44, 1.6e-47, 4.1e-51]
+      }
+    },
+    "176D-11": {
+      "source": "IEEE P802.3dj D3.3 176D.8.11, Table 176D-11",
+      "by_p": {
+        "1": [1.1e-1, 7.5e-3, 3.2e-4, 1.1e-5, 2.7e-7, 5.9e-9, 1.1e-10, 1.7e-12, 2.5e-14, 3.2e-16, 3.7e-18, 4e-20, 3.9e-22, 3.6e-24, 3e-26, 2.4e-28],
+        "2": [6.1e-2, 2e-3, 4.3e-5, 6.9e-7, 8.9e-9, 9.5e-11, 8.7e-13, 6.9e-15, 4.9e-17, 3.1e-19, 1.8e-21, 9.2e-24, 4.4e-26, 2e-28, 8.1e-31, 3.1e-33],
+        "4": [3.2e-2, 5.1e-4, 5.5e-6, 4.4e-8, 2.8e-10, 1.5e-12, 6.5e-15, 2.5e-17, 8.6e-20, 2.6e-22, 7.2e-25, 1.8e-27, 4.1e-30, 8.7e-33, 1.7e-35, 3.1e-38],
+        "8": [1.6e-2, 1.3e-4, 6.8e-7, 2.7e-9, 8.2e-12, 2.1e-14, 4.4e-17, 8e-20, 1.3e-22, 1.8e-25, 2.3e-28, 2.6e-31, 2.7e-34, 2.6e-37, 2.2e-40, 1.8e-43]
+      }
+    }
+  },
+  "profiles": [
+    {
+      "name": "P802.3dj-D3.3-178-KR",
+      "title": "200GBASE-KR1, 400GBASE-KR2, 800GBASE-KR4, 1.6TBASE-KR8",
+      "clause": "178",
+      "status": "draft",
+      "lanes": {"200GBASE-KR1": 1, "400GBASE-KR2": 2, "800GBASE-KR4": 4, "1.6TBASE-KR8": 8},
+      "lanes_source": "IEEE P802.3dj D3.3 178.9.3.3, Table 178-10",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 178.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 178.2 and Table 178-10"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 178-10"},
+        "ber_added": {"value": 1.6e-5, "source": "IEEE P802.3dj D3.3 178.2 and Table 178-10"},
+        "ber_added_pcs": {"value": 8e-6, "source": "IEEE P802.3dj D3.3 178.2"},
+        "ber_max": {"value": 2.761e-4, "source": "IEEE P802.3dj D3.3 Table 178-10"},
+        "mask_table": {"value": "178-11", "source": "IEEE P802.3dj D3.3 178.9.3.3"},
+        "methods": {"value": ["174A.9.5", "174A.9.6"], "source": "IEEE P802.3dj D3.3 178.9.3.3"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-179-CR",
+      "title": "200GBASE-CR1, 400GBASE-CR2, 800GBASE-CR4, 1.6TBASE-CR8",
+      "clause": "179",
+      "status": "draft",
+      "lanes": {"200GBASE-CR1": 1, "400GBASE-CR2": 2, "800GBASE-CR4": 4, "1.6TBASE-CR8": 8},
+      "lanes_source": "IEEE P802.3dj D3.3 179.9.5.2, Table 179-13",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 179.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 179.2 and Table 179-13"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 179-13"},
+        "ber_added": {"value": 1.6e-5, "source": "IEEE P802.3dj D3.3 179.2 and Table 179-13"},
+        "ber_added_pcs": {"value": 8e-6, "source": "IEEE P802.3dj D3.3 179.2"},
+        "ber_max": {"value": 2.76e-4, "source": "IEEE P802.3dj D3.3 Table 179-13"},
+        "mask_table": {"value": "179-14", "source": "IEEE P802.3dj D3.3 179.9.5.2"},
+        "methods": {"value": ["174A.9.5", "174A.9.7", "174A.9.6"], "source": "IEEE P802.3dj D3.3 179.9.5.2"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-180-DR",
+      "title": "200GBASE-DR1, 400GBASE-DR2, 800GBASE-DR4, 1.6TBASE-DR8",
+      "clause": "180",
+      "status": "draft",
+      "lanes": {"200GBASE-DR1": 1, "400GBASE-DR2": 2, "800GBASE-DR4": 4, "1.6TBASE-DR8": 8},
+      "lanes_source": "IEEE P802.3dj D3.3 Table 180-19",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 180.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 180.2 and Table 180-19"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 180-19"},
+        "ber_added": {"value": 6.4e-5, "source": "IEEE P802.3dj D3.3 180.2 and Table 180-19"},
+        "ber_added_pcs": {"value": 3.2e-5, "source": "IEEE P802.3dj D3.3 180.2"},
+        "ber_max": {"value": 2.281e-4, "source": "IEEE P802.3dj D3.3 Table 180-19"},
+        "mask_table": {"value": "180-20", "source": "IEEE P802.3dj D3.3 180.9.14 and 180.9.15"},
+        "methods": {"value": ["174A.9.5", "174A.9.6"], "source": "IEEE P802.3dj D3.3 180.9.14 and 180.9.15"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-181-FR4-500",
+      "title": "800GBASE-FR4-500",
+      "clause": "181",
+      "status": "draft",
+      "lanes": {"800GBASE-FR4-500": 4},
+      "lanes_source": "IEEE P802.3dj D3.3 181.9.14 and 181.9.15",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 181.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 181.2 (174A.6); Table 180-19 by 181.9.14"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 180-19"},
+        "ber_added": {"value": 6.4e-5, "source": "IEEE P802.3dj D3.3 181.2 and Table 180-19"},
+        "ber_added_pcs": {"value": 3.2e-5, "source": "IEEE P802.3dj D3.3 181.2"},
+        "ber_max": {"value": 2.281e-4, "source": "IEEE P802.3dj D3.3 Table 180-19"},
+        "mask_table": {"value": "180-20", "source": "IEEE P802.3dj D3.3 181.9.14 and 181.9.15"},
+        "methods": {"value": ["174A.9.5", "174A.9.6"], "source": "IEEE P802.3dj D3.3 181.9.14 and 181.9.15"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-182-DR-2",
+      "title": "200GBASE-DR1-2, 400GBASE-DR2-2, 800GBASE-DR4-2, 1.6TBASE-DR8-2",
+      "clause": "182",
+      "status": "draft",
+      "lanes": {"200GBASE-DR1-2": 1, "400GBASE-DR2-2": 2, "800GBASE-DR4-2": 4, "1.6TBASE-DR8-2": 8},
+      "lanes_source": "IEEE P802.3dj D3.3 Table 182-16",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 182.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 182.2 and Table 182-16"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 182-16"},
+        "ber_added": {"value": 6.4e-5, "source": "IEEE P802.3dj D3.3 182.2 and Table 182-16"},
+        "ber_added_pcs": {"value": 3.2e-5, "source": "IEEE P802.3dj D3.3 182.2"},
+        "ber_max": {"value": 2.281e-4, "source": "IEEE P802.3dj D3.3 Table 182-16"},
+        "mask_table": {"value": "180-20", "source": "IEEE P802.3dj D3.3 182.9.14 and 182.9.15"},
+        "methods": {"value": ["174A.9.5", "174A.9.6"], "source": "IEEE P802.3dj D3.3 182.9.14 and 182.9.15"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-183-FR4-LR4",
+      "title": "800GBASE-FR4, 800GBASE-LR4",
+      "clause": "183",
+      "status": "draft",
+      "lanes": {"800GBASE-FR4": 4, "800GBASE-LR4": 4},
+      "lanes_source": "IEEE P802.3dj D3.3 183.9.14 and 183.9.15",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 183.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 183.2 (174A.6); Table 182-16 by 183.9.14"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 182-16"},
+        "ber_added": {"value": 6.4e-5, "source": "IEEE P802.3dj D3.3 183.2 and Table 182-16"},
+        "ber_added_pcs": {"value": 3.2e-5, "source": "IEEE P802.3dj D3.3 183.2"},
+        "ber_max": {"value": 2.281e-4, "source": "IEEE P802.3dj D3.3 Table 182-16"},
+        "mask_table": {"value": "180-20", "source": "IEEE P802.3dj D3.3 183.9.14 and 183.9.15"},
+        "methods": {"value": ["174A.9.5", "174A.9.6"], "source": "IEEE P802.3dj D3.3 183.9.14 and 183.9.15"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-176C-C2C",
+      "title": "200GAUI-1 C2C, 400GAUI-2 C2C, 800GAUI-4 C2C, 1.6TAUI-8 C2C",
+      "clause": "176C",
+      "status": "draft",
+      "lanes": {"200GAUI-1 C2C": 1, "400GAUI-2 C2C": 2, "800GAUI-4 C2C": 4, "1.6TAUI-8 C2C": 8},
+      "lanes_source": "IEEE P802.3dj D3.3 176C.6.4.4, Table 176C-5",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 176C.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 176C.2 and Table 176C-5"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 176C-5"},
+        "ber_added": {"value": 2.841e-4, "source": "IEEE P802.3dj D3.3 176C.2 and Table 176C-5"},
+        "ber_added_pcs": {"value": null, "source": "IEEE P802.3dj D3.3 176C.2"},
+        "ber_max": {"value": 8e-6, "source": "IEEE P802.3dj D3.3 Table 176C-5"},
+        "mask_table": {"value": "176C-6", "source": "IEEE P802.3dj D3.3 176C.6.4.4"},
+        "methods": {"value": ["174A.9.5", "174A.9.6"], "source": "IEEE P802.3dj D3.3 176C.6.4.4"}
+      }
+    },
+    {
+      "name": "P802.3dj-D3.3-176D-C2M",
+      "title": "200GAUI-1 C2M, 400GAUI-2 C2M, 800GAUI-4 C2M, 1.6TAUI-8 C2M (the host's and the module's receivers)",
+      "clause": "176D",
+      "status": "draft",
+      "lanes": {"200GAUI-1 C2M": 1, "400GAUI-2 C2M": 2, "800GAUI-4 C2M": 4, "1.6TAUI-8 C2M": 8},
+      "lanes_source": "IEEE P802.3dj D3.3 176D.8.11, Table 176D-10",
+      "values": {
+        "path": {"value": "pcs_to_pcs", "source": "IEEE P802.3dj D3.3 176D.2"},
+        "bler_limit": {"value": 1.45e-11, "source": "IEEE P802.3dj D3.3 176D.2 and Table 176D-10"},
+        "ber_total": {"value": 2.921e-4, "source": "IEEE P802.3dj D3.3 Table 176D-10"},
+        "ber_added": {"value": 2.681e-4, "source": "IEEE P802.3dj D3.3 176D.2 and Table 176D-10"},
+        "ber_added_pcs": {"value": null, "source": "IEEE P802.3dj D3.3 176D.2"},
+        "ber_max": {"value": 2.4e-5, "source": "IEEE P802.3dj D3.3 Table 176D-10"},
+        "mask_table": {"value": "176D-11", "source": "IEEE P802.3dj D3.3 176D.8.11"},
+        "methods": {"value": ["174A.9.5", "174A.9.7", "174A.9.6"], "source": "IEEE P802.3dj D3.3 176D.8.11"}
+      }
+    }
+  ]
+}

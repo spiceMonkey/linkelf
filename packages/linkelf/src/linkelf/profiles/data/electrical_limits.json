@@ -1,0 +1,2352 @@
+{
+ "_doc": "Electrical port and channel limits (linkelf.profiles.electrical_limits): per electrical PMD clause, the signaling rate ranges of the transmitter and the receiver, the effective return loss (ERL) of the transmitter, the receiver and the channel or cable assembly by Annex 93A.5 with each clause's parameter tables, test points, test fixture delay T_fx and limit, and the insertion-loss limits of the channel or cable assembly. Values carry their source (document, subclause, table), paraphrased: nothing is quoted. P802.3dj D3.3 is an unapproved draft (status 'draft'). An ERL entry: 'test_points' (one for a transmitter or receiver; both ends for a channel or cable assembly, port 1 the first), the ERL table's T_r (ns), beta_x (GHz), rho_x, N (UI), N_bx (UI) and tw, and from the clause's COM table f_b (GBd), f_r (times f_b), L, M and DER_0; 't_fx': rule 'table' (the value given) or 'fixture' (twice the test fixture's delay, less 'less_ns'); 'limit_db' (the minimum ERL); 'com_exemption_db' (where the clause lets a channel or cable assembly whose COM is greater than this skip the ERL limit). An insertion-loss row: kind 'at_frequency' (the measured loss at 'f_ghz', read between grid points linearly in dB), 'curve' (Equation pieces: a0 + a1 sqrt(f) + a2 f + a4 f^2 dB, f in GHz, each over its range) or 'fitted_at_frequency' (Annex 93A.3's fitted loss at 'f_ghz' over the 'fit' band); 'bound' max or min; 'normative' true for a requirement ('shall'), false for a recommendation ('should'). A 'test_fixture' (Clauses 163 and 178, the KR transmitter's fixture from TP0 to TP0v): its insertion-loss rows (at a frequency), its insertion loss deviation ('deviation': the largest magnitude 'max_db' over 'f_min_ghz' to 'f_max_ghz' by Annex 93A.4 with T_t, f_b and f_r, the fit's step 'max_step_ghz' or null for any uniform step, and 'reading', how the bound is read: null while it is open), its ERL entry at TP0v (as above), the parts of the subclause not judged with why ('not_judged') and its recommendations with no number.",
+ "version": 1,
+ "profiles": [
+  {
+   "name": "802.3ck-2022-162-CR",
+   "title": "100GBASE-CR1, 200GBASE-CR2, 400GBASE-CR4: host transmitter at TP2, receiver at TP3, cable assembly from TP1 to TP4",
+   "document": "IEEE Std 802.3ck-2022",
+   "clause": "162",
+   "interfaces": ["100GBASE-CR1", "200GBASE-CR2", "400GBASE-CR4"],
+   "status": "published",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 100.0,
+     "unit": "ohm",
+     "source": "IEEE Std 802.3ck-2022 162.9.3 (transmitter and receiver) and 162.11.1 (cable assembly): the differential reference impedance is 100 ohm"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {"nominal_gbd": 53.125, "tolerance_ppm": 50, "source": "IEEE Std 802.3ck-2022 162.9.4, Table 162-11", "condition": "Table 162-11, footnote a: the range holds for a PMD in the same package as the PCS; otherwise the rate is the one the adjacent PMA gives the PMD transmit function"},
+      "receiver": {"nominal_gbd": 53.125, "tolerance_ppm": 100, "source": "IEEE Std 802.3ck-2022 162.9.5.1, Table 162-15", "condition": "162.9.5.1: the receiver requirements of 162.9.5.2 to 162.9.5.4 hold at any signaling rate in the range"}
+     },
+     "source": "IEEE Std 802.3ck-2022 Tables 162-11 and 162-15"
+    },
+    "erl": {
+     "value": {
+      "transmitter": {
+       "subclause": "162.9.4.8",
+       "test_points": ["TP2"],
+       "t_r_ns": 0.01, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 800, "n_bx": 0, "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 162-14 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125, "f_r_baud": 0.75, "n_levels": 4, "samples_per_ui": 32, "der0": 0.0001,
+       "com_table": "IEEE Std 802.3ck-2022 Table 162-20 (f_b, f_r = 0.75 f_b, L, M, DER_0)",
+       "t_fx": {"rule": "fixture", "less_ns": 0.2, "source": "IEEE Std 802.3ck-2022 162.9.4.8: T_fx is twice the delay between the test fixture's test connector and its host-facing connection, less 0.2 ns (the TP2 or TP3 test fixture of 162B.2, by 162B.1)"},
+       "limit_db": 7.3, "limit_source": "IEEE Std 802.3ck-2022 162.9.4.8, Table 162-11 (minimum)",
+       "com_exemption_db": null
+      },
+      "receiver": {
+       "subclause": "162.9.5.5",
+       "test_points": ["TP3"],
+       "t_r_ns": 0.01, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 800, "n_bx": 0, "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 162-14 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125, "f_r_baud": 0.75, "n_levels": 4, "samples_per_ui": 32, "der0": 0.0001,
+       "com_table": "IEEE Std 802.3ck-2022 Table 162-20 (f_b, f_r = 0.75 f_b, L, M, DER_0)",
+       "t_fx": {"rule": "fixture", "less_ns": 0.2, "source": "IEEE Std 802.3ck-2022 162.9.5.5: T_fx is twice the delay between the test fixture's test connector and its host-facing connection, less 0.2 ns (the TP2 or TP3 test fixture of 162B.2, by 162B.1)"},
+       "limit_db": 7.3, "limit_source": "IEEE Std 802.3ck-2022 162.9.5.5, Table 162-15 (minimum)",
+       "com_exemption_db": null
+      },
+      "cable_assembly": {
+       "subclause": "162.11.3",
+       "test_points": ["TP1", "TP4"],
+       "t_r_ns": 0.01, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 4500, "n_bx": 0, "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 162-19 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125, "f_r_baud": 0.75, "n_levels": 4, "samples_per_ui": 32, "der0": 0.0001,
+       "com_table": "IEEE Std 802.3ck-2022 Table 162-20 (f_b, f_r = 0.75 f_b, L, M, DER_0)",
+       "t_fx": {"rule": "fixture", "less_ns": 0.2, "source": "IEEE Std 802.3ck-2022 162.11.3: T_fx is twice the delay between the test fixture's test connector and its cable-facing connection, less 0.2 ns (the cable assembly test fixture of 162B.3, by 162B.1)"},
+       "limit_db": 8.25, "limit_source": "IEEE Std 802.3ck-2022 162.11.3, Table 162-18 (minimum, at TP1 and at TP4)",
+       "com_exemption_db": 4.0, "exemption_source": "IEEE Std 802.3ck-2022 Table 162-18, footnote a, and 162.11.3: a cable assembly whose COM is greater than 4 dB need not meet the minimum ERL (the text binds those with a COM below 4 dB; the footnote leaves exactly 4 dB bound)"
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 162.9.4.8, 162.9.5.5 and 162.11.3, each by Annex 93A.5 (as amended by IEEE Std 802.3ck-2022)"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "cable_assembly",
+      "path": "TP1 to TP4",
+      "rows": [
+       {"name": "il_26p56_max", "kind": "at_frequency", "bound": "max", "f_ghz": 26.56, "value_db": 19.75, "normative": true, "source": "IEEE Std 802.3ck-2022 162.11.2, Table 162-18: the measured insertion loss at 26.56 GHz at most 19.75 dB"},
+       {"name": "il_26p56_min", "kind": "at_frequency", "bound": "min", "f_ghz": 26.56, "value_db": 11.0, "normative": true, "source": "IEEE Std 802.3ck-2022 Table 162-18 (162.11.2): the insertion loss at 26.56 GHz at least 11 dB (Equation (162-19) there, 11.02 dB unrounded)"},
+       {"name": "il_min_curve", "kind": "curve", "bound": "min", "segments": [{"f_ghz": [0.05, 26.56], "closed": [true, false], "coeffs": [0.0, 0.418, 0.177, 0.0059]}, {"f_ghz": [26.56, 40.0], "closed": [true, true], "coeffs": [0.0, 1.222, 0.138, 0.0015]}], "normative": true, "source": "IEEE Std 802.3ck-2022 162.11.2, Equation (162-19): the minimum cable assembly insertion loss from 0.05 GHz to 40 GHz"}
+      ],
+      "further": [
+       {"device": "host", "path": "TP0 to TP2 or TP3 to TP5 (the host, with the test fixture)",
+        "rows": [
+         {"name": "il_host_max_curve", "kind": "curve", "bound": "max", "segments": [{"f_ghz": [0.01, 50.0], "closed": [true, true], "coeffs": [0.0, 0.471, 0.1194, 0.002], "scale": 1.5658}], "normative": false, "source": "IEEE Std 802.3ck-2022 Annex 162A (informative), Equation (162A-3) and Figure 162A-2 (page 276), from 0.01 GHz to 50 GHz: the recommended maximum insertion loss from TP0 to TP2 or from TP3 to TP5 with the test fixture, 10.975 dB at 26.56 GHz (page 275); the subclause heading that holds it is on page 274"}
+        ]},
+       {"device": "channel", "path": "TP0 to TP5",
+        "rows": [
+         {"name": "il_channel_26p56_max", "kind": "at_frequency", "bound": "max", "f_ghz": 26.56, "value_db": 28.5, "normative": false, "source": "IEEE Std 802.3ck-2022 162A.5, Table 162A-1 (page 277): ILdd_Chmax, the maximum channel insertion loss from TP0 to TP5 at 26.56 GHz with the maximum-loss cable assembly, 28.5 dB, Equation (162A-4) at 26.56 GHz (informative); Equation (162A-4) is not built as a curve: its ILdd_Camax(f) is given only at 26.56 GHz (162.11.2, Table 162-18)"}
+        ]}
+      ]
+     },
+     "source": "IEEE Std 802.3ck-2022 162.11.2 and Table 162-18 (requirements); Annex 162A (informative): the host's and the channel's recommended losses"
+    },
+    "insertion_loss_budget": {
+     "value": {
+      "table": "Table 162A-1", "subclause": "162A.5", "page": 277, "file": "IEEE802.3ck-2022_Annex162A.pdf", "file_page": 3, "f_ghz": 26.56,
+      "columns": ["Parameter", "Value", "Units"],
+      "rows": [["ILdd_Chmax", "28.5", "dB"], ["ILdd_Camax", "19.75", "dB"], ["ILdd_Chmin", "19.75", "dB"], ["ILdd_Camin", "11.0", "dB"],
+               ["ILdd_MaxHost", "10.975", "dB"], ["ILdd_MTFref", "6.6", "dB"]],
+      "relations": [
+       {"equation": "(162A-4)", "result": "ILdd_Chmax", "terms": [["ILdd_Camax", 1], ["ILdd_MaxHost", 2], ["ILdd_MTFref", -2]], "f_ghz": [0.05, 40.0],
+        "source": "IEEE Std 802.3ck-2022 162A.5, Equation (162A-4) (page 277): the maximum channel loss, the maximum cable assembly loss and twice the maximum host loss less twice the mated test fixtures' reference loss"},
+       {"equation": "(162A-5)", "result": "ILdd_Chmin", "terms": [["ILdd_Camin", 1], ["ILdd_MaxHost", 2], ["ILdd_MTFref", -2]], "f_ghz": [0.05, 40.0],
+        "source": "IEEE Std 802.3ck-2022 162A.5, Equation (162A-5) (page 277): the channel loss with the minimum-loss cable assembly and the maximum-loss host, the minimum cable assembly loss (Equation (162-19)) and twice the maximum host loss less twice the mated test fixtures' reference loss"}
+      ],
+      "equations": {"ILdd_MaxHost": "(162A-3)", "ILdd_MTFref": "(162B-5)", "ILdd_Camin": "(162-19)"}
+     },
+     "source": "IEEE Std 802.3ck-2022 162A.5, Table 162A-1 (page 277): the insertion loss budget at 26.56 GHz, informative; Figures 162A-3 and 162A-4 illustrate it"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "162B.4",
+      "path": "the TP2 or TP3 test fixture (the HCB, 162B.2) mated with the cable assembly test fixture (the MCB, 162B.3): port 1 at the HCB's test connector, port 2 at the MCB's",
+      "test_point": "HCB and MCB test connectors",
+      "insertion_loss": [
+       {"name": "mated_il_max_curve", "kind": "curve", "bound": "max", "segments": [{"f_ghz": [0.01, 40.0], "closed": [true, false], "coeffs": [0.0, 1.185, -0.072, 0.007]}, {"f_ghz": [40.0, 50.0], "closed": [true, true], "coeffs": [-60.78, 0.0, 1.915, 0.0]}], "normative": true, "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-3): the mated test fixtures' measured insertion loss at most the maximum curve from 0.01 GHz to 50 GHz (two pieces, meeting at 40 GHz)"},
+       {"name": "mated_il_min_curve", "kind": "curve", "bound": "min", "segments": [{"f_ghz": [0.01, 50.0], "closed": [true, true], "coeffs": [0.0, 0.0656, 0.164, 0.0], "scale": 1.0225}], "normative": true, "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-4): the mated test fixtures' measured insertion loss at least the minimum curve from 0.01 GHz to 50 GHz"}
+      ],
+      "deviation": {
+       "max_db": 0.15, "f_min_ghz": 0.05, "f_max_ghz": 40.0, "max_step_ghz": 0.01,
+       "t_t_ns": 0.0085, "baud_gbd": 53.125, "f_r_baud": 0.75,
+       "source": "IEEE Std 802.3ck-2022 162B.4.1: FOM_ILD of the mated test fixtures by 93A.4 with f_b 53.125 GHz, T_t 8.5 ps and f_r 0.75 f_b, the fitted insertion loss and the deviation over 0.05 GHz to 40 GHz, at most 0.15 dB",
+       "fit_source": "IEEE Std 802.3ck-2022 162B.4.1 names the fit's f_min (0.05 GHz) and f_max (40 GHz) but not its largest frequency step (93A.3's delta f): LinkElf's reading, the maximum frequency step of Table 162-20 (0.01 GHz), as for Clause 163's fixture",
+       "reading": "fom_ild",
+       "reading_source": "IEEE Std 802.3ck-2022 162B.4.1 bounds FOM_ILD itself (Equation (93A-56) with the weights of Equation (93A-57)), not the deviation at each frequency: the text reads one way"
+      },
+      "erl": {
+       "subclause": "162B.4.2",
+       "test_points": ["HCB test connector", "MCB test connector"],
+       "t_r_ns": 0.01, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 400, "n_bx": 0, "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 162B-1 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw, DER_0)",
+       "baud_gbd": 53.125, "f_r_baud": 0.75, "n_levels": 4, "samples_per_ui": 32, "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 162-20 (f_b, f_r = 0.75 f_b, L, M: the values Table 162B-1 does not give, by 162B.4.2; DER_0 is Table 162B-1's 1e-5)",
+       "t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE Std 802.3ck-2022 Table 162B-1: T_fx is 0 ns; its NOTE: the mated fixtures' test connector and line are not time-gated, so the whole fixture is included"},
+       "limit_db": 10.3, "limit_source": "IEEE Std 802.3ck-2022 162B.4.2: the mated test fixtures' ERL at least 10.3 dB",
+       "ends_source": "LinkElf's reading: 162B.4.2 names no test point for the mated test fixtures' ERL; a requirement stated with no end holds wherever it is measured, so both test connectors are judged (162B.4.4 and 162B.4.5 measure the return losses at each test fixture test interface)",
+       "com_exemption_db": null
+      },
+      "references": [
+       {"board": "tp2_tp3", "name": "ILdd_tfref", "what": "the TP2 or TP3 test fixture's PCB reference insertion loss", "equation": "(162B-1)", "subclause": "162B.2.1", "segments": [{"f_ghz": [0.01, 50.0], "closed": [true, true], "coeffs": [0.001, 0.24, 0.046, 0.0], "scale": 1.02}], "at_ghz": 26.56, "stated_at_db": null, "source": "IEEE Std 802.3ck-2022 162B.2.1, Equation (162B-1), from 0.01 GHz to 50 GHz: the TP2 or TP3 test fixture's reference insertion loss; the effects of an actual fixture's difference from it are to be accounted for in the measurements (no limit)"},
+       {"board": "cable_assembly", "name": "ILdd_catf", "what": "the cable assembly test fixture's PCB and test point reference insertion loss", "equation": "(162B-2)", "subclause": "162B.3.1", "segments": [{"f_ghz": [0.01, 50.0], "closed": [true, true], "coeffs": [-0.00125, 0.12, 0.0575, 0.0], "scale": 1.073}], "at_ghz": 26.56, "stated_at_db": null, "source": "IEEE Std 802.3ck-2022 162B.3.1, Equation (162B-2), from 0.01 GHz to 50 GHz: the cable assembly test fixture's reference insertion loss; the effects of an actual fixture's difference from it are to be accounted for in the measurements (no limit)"},
+       {"board": "mated", "name": "ILdd_MTFref", "what": "the mated test fixtures' reference insertion loss", "equation": "(162B-5)", "subclause": "162B.4.1", "segments": [{"f_ghz": [0.01, 50.0], "closed": [true, true], "coeffs": [0.0, 0.8153, 0.0, 0.003405]}], "at_ghz": 26.56, "stated_at_db": 6.6, "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-5), from 0.01 GHz to 50 GHz: the mated test fixtures' reference insertion loss (between the limits of Equations (162B-3) and (162B-4); a reference, no limit)", "stated_source": "IEEE Std 802.3ck-2022 162B.1: the mated test fixtures' reference insertion loss is 6.6 dB at 26.56 GHz by Equation (162B-5) (6.604 dB unrounded)"}
+      ],
+      "uses": [
+       {"measurement": "the transmitter at TP2 (162.9.4)", "board": "tp2_tp3", "source": "IEEE Std 802.3ck-2022 162B.1, 162.9.4 and Table 162-8: the host's transmitter measurements at TP2 are made with the TP2 or TP3 test fixture of 162B.2"},
+       {"measurement": "the receiver at TP3 (162.9.5)", "board": "tp2_tp3", "source": "IEEE Std 802.3ck-2022 162B.1, 162.9.5 and Table 162-8: the host's receiver measurements and tests at TP3 are made with the TP2 or TP3 test fixture of 162B.2"},
+       {"measurement": "the cable assembly between TP1 and TP4 (162.11), a fixture at each end", "board": "cable_assembly", "source": "IEEE Std 802.3ck-2022 162B.1 and 162.11: the cable assembly measurements between TP1 and TP4 are made with the cable assembly test fixture of 162B.3 at both ends"},
+       {"measurement": "the C2M host at TP1a and TP4a (Annex 120G)", "board": "tp2_tp3", "source": "IEEE Std 802.3ck-2022 162B.1: the 100GAUI-1, 200GAUI-2 and 400GAUI-4 C2M hosts' measurements at TP1a or TP4a are made with the test fixture of 162B.2 (120G.5.4: the HCB)"}
+      ],
+      "not_judged": [
+       {"subclause": "162B.4.3", "what": "the mated test fixtures' common-mode to differential-mode insertion loss in both directions, at least Equation (162B-6)", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "ildc_db", "bound": "min", "equation": "(162B-6)", "segments": [{"f_ghz": [0.01, 20.0], "closed": [true, false], "coeffs": [30.0, 0.0, -0.75, 0.0]}, {"f_ghz": [20.0, 50.0], "closed": [true, true], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "note": "the slope is 21/28 dB per GHz"}},
+       {"subclause": "162B.4.4", "what": "the mated test fixtures' common-mode to common-mode return loss at each test fixture test interface, at least Equation (162B-7)", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rlcc_db", "bound": "min", "equation": "(162B-7)", "segments": [{"f_ghz": [0.01, 1.0], "closed": [true, false], "coeffs": [12.0, 0.0, -9.0, 0.0]}, {"f_ghz": [1.0, 4.0], "closed": [true, false], "coeffs": [3.0, 0.0, 0.0, 0.0]}, {"f_ghz": [4.0, 30.0], "closed": [true, false], "coeffs": [2.6, 0.0, 0.1, 0.0]}, {"f_ghz": [30.0, 50.0], "closed": [true, true], "coeffs": [9.5, 0.0, -0.13, 0.0]}]}},
+       {"subclause": "162B.4.5", "what": "the mated test fixtures' common-mode to differential-mode return loss at each test fixture test interface, at least Equation (162B-8)", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rldc_db", "bound": "min", "equation": "(162B-8)", "segments": [{"f_ghz": [0.01, 12.89], "closed": [true, false], "coeffs": [30.0, 0.0, -1.1636927851047323, 0.0]}, {"f_ghz": [12.89, 35.0], "closed": [true, false], "coeffs": [17.85, 0.0, -0.225, 0.0]}, {"f_ghz": [35.0, 50.0], "closed": [true, true], "coeffs": [10.0, 0.0, 0.0, 0.0]}], "note": "the first piece's slope is 30/25.78 dB per GHz"}},
+       {"subclause": "162B.4.6", "what": "the SFP112 mated test fixtures' integrated near-end crosstalk noise voltage, less than 1.6 mV (Table 162B-3), with the parameters of Table 162B-2", "why": "its method, IEEE Std 802.3-2022 110B.1.3.6, is not covered by LinkElf", "standing": "text needed",
+        "limit": {"quantity": "icn_next_mv", "bound": "max", "value": 1.6, "strict": true, "parameters": {"f_b_gbd": 53.125, "f_r_ghz": 39.84, "a_nt_mv": 600.0, "t_nt_ps": 8.5}, "measured": "NEXT_loss(f) over uniformly spaced frequencies from 50 MHz to 40 GHz, at most 10 MHz apart", "source": "IEEE Std 802.3ck-2022 162B.4.6, Tables 162B-2 and 162B-3"}},
+       {"subclause": "162B.4.6", "what": "the multi-lane mated test fixtures' integrated crosstalk noise voltages, MDFEXT less than 4.2 mV, MDNEXT less than 1.5 mV and in total less than 4.4 mV (Table 162B-5), with the parameters of Table 162B-4", "why": "its method, Equations (92-44) to (92-48) of IEEE Std 802.3-2022 Clause 92, is not covered by LinkElf", "standing": "text needed",
+        "limit": {"quantity": "icn_mv", "bound": "max", "value": {"mdfext": 4.2, "mdnext": 1.5, "total": 4.4}, "strict": true, "parameters": {"f_b_gbd": 53.125, "f_r_ghz": 39.84, "a_nt_mv": 600.0, "a_ft_mv": 600.0, "t_nt_ps": 8.5, "t_ft_ps": 8.5}, "measured": "MDNEXT_loss(f) and MDFEXT_loss(f) over uniformly spaced frequencies from 50 MHz to 40 GHz, at most 10 MHz apart", "source": "IEEE Std 802.3ck-2022 162B.4.6, Tables 162B-4 and 162B-5"}}
+      ],
+      "recommendations": []
+     },
+     "source": "IEEE Std 802.3ck-2022 Annex 162B: the test fixtures of 100GBASE-CR1, 200GBASE-CR2 and 400GBASE-CR4 (and of the 100GAUI-1, 200GAUI-2 and 400GAUI-4 C2M hosts), specified mated (162B.4; Equations (162B-1) to (162B-8), Tables 162B-1 to 162B-5)"
+    }
+   }
+  },
+  {
+   "name": "802.3ck-2022-163-KR",
+   "title": "100GBASE-KR1, 200GBASE-KR2, 400GBASE-KR4: transmitter at TP0v, receiver at TP5v, channel from TP0 to TP5",
+   "document": "IEEE Std 802.3ck-2022",
+   "clause": "163",
+   "interfaces": ["100GBASE-KR1", "200GBASE-KR2", "400GBASE-KR4"],
+   "status": "published",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 100.0,
+     "unit": "ohm",
+     "source": "IEEE Std 802.3ck-2022 163.9.1: the differential reference impedance is 100 ohm"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {"nominal_gbd": 53.125, "tolerance_ppm": 50, "source": "IEEE Std 802.3ck-2022 163.9.2, Table 163-5", "condition": "Table 163-5, footnote a: the range holds for a PMD in the same package as the PCS; otherwise the rate is the one the adjacent PMA gives the PMD transmit function"},
+      "receiver": {"nominal_gbd": 53.125, "tolerance_ppm": 100, "source": "IEEE Std 802.3ck-2022 163.9.3.1, Table 163-8", "condition": "163.9.3.1: the receiver requirements of 163.9.3.5 and 163.9.3.6 hold at any signaling rate in the range (its NOTE: a rate derived from an intermediate interface may be +-100 ppm)"}
+     },
+     "source": "IEEE Std 802.3ck-2022 Tables 163-5 and 163-8"
+    },
+    "erl": {
+     "value": {
+      "channel": {
+       "subclause": "163.10.3",
+       "test_points": ["TP0", "TP5"],
+       "t_r_ns": 0.01, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 3500, "n_bx": 21, "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 163-12 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw)",
+       "baud_gbd": 53.125, "f_r_baud": 0.75, "n_levels": 4, "samples_per_ui": 32, "der0": 0.0001,
+       "com_table": "IEEE Std 802.3ck-2022 Table 163-11 (f_b, f_r = 0.75 f_b, L, M, DER_0)",
+       "t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE Std 802.3ck-2022 Table 163-12: T_fx is 0 ns"},
+       "limit_db": 9.7, "limit_source": "IEEE Std 802.3ck-2022 163.10.3, Table 163-10 (minimum, at TP0 and at TP5)",
+       "com_exemption_db": null
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 163.10.3 by Annex 93A.5 (as amended by IEEE Std 802.3ck-2022); the KR transmitter and receiver are judged by their difference ERL at TP0v and TP5v (163.9.2.2, 163.9.3.3, Annex 163A: linkelf.profiles.tx_characterization)"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "TP0 to TP5",
+      "rows": [
+       {"name": "il_26p56_max", "kind": "at_frequency", "bound": "max", "f_ghz": 26.56, "value_db": 28.0, "normative": false, "source": "IEEE Std 802.3ck-2022 163.10.2, Table 163-10: a recommended maximum insertion loss of 28 dB at 26.56 GHz"},
+       {"name": "il_max_curve", "kind": "curve", "bound": "max", "segments": [{"f_ghz": [0.01, 26.5625], "closed": [true, true], "coeffs": [0.693, 2.161, 0.607, 0.0]}, {"f_ghz": [26.5625, 40.0], "closed": [false, true], "coeffs": [-19.12, 0.0, 1.773, 0.0]}], "normative": false, "source": "IEEE Std 802.3ck-2022 163.10.2, Equation (163-5): the recommended channel insertion loss from 0.01 GHz to 40 GHz (the subclause is a recommendation)"}
+      ]
+     },
+     "source": "IEEE Std 802.3ck-2022 163.10.2 (recommended) and Table 163-10"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "163.9.2.1",
+      "path": "TP0 to TP0v",
+      "test_point": "TP0v",
+      "insertion_loss": [
+       {"name": "fixture_il_26p56_min", "kind": "at_frequency", "bound": "min", "f_ghz": 26.56, "value_db": 1.7, "normative": true, "source": "IEEE Std 802.3ck-2022 163.9.2.1.1: the test fixture's insertion loss at 26.56 GHz at least 1.7 dB"},
+       {"name": "fixture_il_26p56_max", "kind": "at_frequency", "bound": "max", "f_ghz": 26.56, "value_db": 5.0, "normative": true, "source": "IEEE Std 802.3ck-2022 163.9.2.1.1: the test fixture's insertion loss at 26.56 GHz at most 5 dB"}
+      ],
+      "deviation": {
+       "max_db": 0.2, "f_min_ghz": 0.05, "f_max_ghz": 26.56, "max_step_ghz": 0.01,
+       "t_t_ns": 0.01, "baud_gbd": 53.125, "f_r_baud": 0.75,
+       "source": "IEEE Std 802.3ck-2022 163.9.2.1.1: the magnitude of the test fixture's insertion loss deviation at most 0.2 dB from 0.05 GHz to 26.56 GHz, the deviation by 93A.4 with T_t 0.01 ns and f_b and f_r from Table 163-11 (53.125 GBd, 0.75 f_b)",
+       "fit_source": "LinkElf's reading, not the text's: 163.9.2.1.1 names no f_min, f_max or step for the fit of 93A.3, which 93A.4's deviation is taken from; read here as the band the deviation is bounded on (0.05 GHz to 26.56 GHz) and the maximum frequency step of Table 163-11 (0.01 GHz, the step 93A.1.1 names with the same symbol)",
+       "reading": null,
+       "reading_source": "open, a reading not yet chosen: 163.9.2.1.1 bounds the magnitude of the deviation from 0.05 GHz to 26.56 GHz, which reads as |ILD(f)| at every frequency of the band, and names T_t, f_b and f_r, which only the figure of merit FOM_ILD of Equation (93A-56) uses; until it is decided the check judges only what both readings agree on"
+      },
+      "erl": {
+       "subclause": "163.9.2.1.2",
+       "test_points": ["TP0v"],
+       "t_r_ns": 0.01, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 200, "n_bx": 0, "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 163-6 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw)",
+       "baud_gbd": 53.125, "f_r_baud": 0.75, "n_levels": 4, "samples_per_ui": 32, "der0": 0.0001,
+       "com_table": "IEEE Std 802.3ck-2022 Table 163-11 (f_b, f_r = 0.75 f_b, L, M, DER_0: the values 163.9.2.1.2 takes from it)",
+       "t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE Std 802.3ck-2022 Table 163-6: T_fx is 0 ns"},
+       "limit_db": 15.0, "limit_source": "IEEE Std 802.3ck-2022 163.9.2.1.2: the test fixture's ERL at TP0v at least 15 dB",
+       "com_exemption_db": null
+      },
+      "not_judged": [
+       {"subclause": "163.9.2.1.3", "what": "the test fixture's common-mode to common-mode return loss, at least 6 dB from 0.2 GHz to 40 GHz", "why": "common-mode treatment is deferred"}
+      ],
+      "recommendations": []
+     },
+     "source": "IEEE Std 802.3ck-2022 163.9.2.1 (163.9.2.1.1 and 163.9.2.1.2; Tables 163-6 and 163-11); the receiver's test fixture is the same (163.9.3.2)"
+    }
+   }
+  },
+  {
+   "name": "P802.3dj-D3.3-178-KR",
+   "title": "200GBASE-KR1 to 1.6TBASE-KR8: transmitter at TP0v, receiver at TP5v, channel from TP0 to TP5",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "178",
+   "interfaces": ["200GBASE-KR1", "400GBASE-KR2", "800GBASE-KR4", "1.6TBASE-KR8"],
+   "status": "draft",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 92.5,
+     "unit": "ohm",
+     "source": "IEEE P802.3dj D3.3 178.9.1 and 178.10.3.1"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {"nominal_gbd": 106.25, "tolerance_ppm": 50, "source": "IEEE P802.3dj D3.3 178.9.2.1, Table 178-6", "condition": "178.9.2.1's NOTE"},
+      "receiver": {"nominal_gbd": 106.25, "tolerance_ppm": 50, "source": "IEEE P802.3dj D3.3 178.9.3.2, Table 178-9", "condition": "178.9.3.2; 178.9.3.4; 178.9.3.6"}
+     },
+     "source": "IEEE P802.3dj D3.3 Tables 178-6 and 178-9"
+    },
+    "erl": {
+     "value": {
+      "channel": {
+       "subclause": "178.10.3.1",
+       "test_points": ["TP0", "TP5"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 7000, "n_bx": 16, "tukey": true,
+       "table": "IEEE P802.3dj D3.3 Table 178-16 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "samples_per_ui": 32, "der0": 0.0002,
+       "com_table": "IEEE P802.3dj D3.3 Table 178-15",
+       "t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE P802.3dj D3.3 Table 178-16"},
+       "limit_db": 11.0, "limit_source": "IEEE P802.3dj D3.3 178.10.3.1, Table 178-13",
+       "com_exemption_db": 4.0, "exemption_source": "IEEE P802.3dj D3.3 Table 178-13, footnote a"
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 178.10.3.1 by Annex 93A.5"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "TP0d to TP5d",
+      "rows": [
+       {"name": "il_53p125_max", "kind": "at_frequency", "bound": "max", "f_ghz": 53.125, "value_db": 40.0, "normative": false, "source": "IEEE P802.3dj D3.3 178.10.2, Table 178-13"}
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 178.10.2"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "178.9.2.2",
+      "path": "TP0 to TP0v",
+      "test_point": "TP0v",
+      "insertion_loss": [
+       {"name": "fixture_il_53p125_min", "kind": "at_frequency", "bound": "min", "f_ghz": 53.125, "value_db": 3.4, "normative": true, "source": "IEEE P802.3dj D3.3 178.9.2.2.1"},
+       {"name": "fixture_il_53p125_max", "kind": "at_frequency", "bound": "max", "f_ghz": 53.125, "value_db": 8.5, "normative": true, "source": "IEEE P802.3dj D3.3 178.9.2.2.1"}
+      ],
+      "deviation": {
+       "max_db": 0.2, "f_min_ghz": 0.05, "f_max_ghz": 67.0, "max_step_ghz": null,
+       "t_t_ns": 0.005, "baud_gbd": 106.25, "f_r_baud": 0.55,
+       "source": "IEEE P802.3dj D3.3 178.9.2.2.1",
+       "fit_source": "LinkElf's reading, not the text's: 178.9.2.2.1; 93A.3; 93A.4; Table 178-15; 178A.1.3",
+       "reading": null,
+       "reading_source": "open, a reading not yet chosen: 178.9.2.2.1; Equation (93A-56)"
+      },
+      "erl": {
+       "subclause": "178.9.2.2.2",
+       "test_points": ["TP0v"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 400, "n_bx": 0, "tukey": true, "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 178-7 (T_r, beta_x, rho_x, N, N_bx, T_fx, M, tw)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "der0": 0.0002,
+       "com_table": "IEEE P802.3dj D3.3 Table 178-15",
+       "t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE P802.3dj D3.3 Table 178-7"},
+       "limit_db": 15.0, "limit_source": "IEEE P802.3dj D3.3 178.9.2.2.2",
+       "com_exemption_db": null
+      },
+      "not_judged": [
+       {"subclause": "178.9.2.2.3", "what": "the test fixture's common-mode to common-mode return loss, at least 6 dB from 0.2 GHz to 67 GHz", "why": "common-mode treatment is deferred"}
+      ],
+      "recommendations": [
+       {"subclause": "178.9.2.2.1", "what": "the test fixture's insertion loss as low as feasible within its range", "why": "a recommendation with no number: reported, never judged"}
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 178.9.2.2"
+    }
+   }
+  },
+  {
+   "name": "P802.3dj-D3.3-179-CR",
+   "title": "200GBASE-CR1 to 1.6TBASE-CR8: host transmitter at TP2, receiver at TP3, cable assembly from TP1 to TP4",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "179",
+   "interfaces": ["200GBASE-CR1", "400GBASE-CR2", "800GBASE-CR4", "1.6TBASE-CR8"],
+   "status": "draft",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 92.5,
+     "unit": "ohm",
+     "source": "IEEE P802.3dj D3.3 179.9.3"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {"nominal_gbd": 106.25, "tolerance_ppm": 50, "source": "IEEE P802.3dj D3.3 179.9.4.1, Table 179-7", "condition": "179.9.4.1's NOTE"},
+      "receiver": {"nominal_gbd": 106.25, "tolerance_ppm": 50, "source": "IEEE P802.3dj D3.3 179.9.5.1, Table 179-12", "condition": "179.9.5.1; 179.9.5.3; 179.9.5.5"}
+     },
+     "source": "IEEE P802.3dj D3.3 Tables 179-7 and 179-12"
+    },
+    "erl": {
+     "value": {
+      "transmitter": {
+       "subclause": "179.9.4.8.1",
+       "test_points": ["TP2"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 1600, "n_bx": 0, "tukey": true, "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 179-10 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "der0": 0.0002,
+       "com_table": "IEEE P802.3dj D3.3 Table 179-24",
+       "t_fx": {"rule": "fixture", "less_ns": 0.0, "source": "IEEE P802.3dj D3.3 179.9.4.8.1"},
+       "limit_db": 7.3, "limit_source": "IEEE P802.3dj D3.3 179.9.4.8.1, Table 179-7",
+       "com_exemption_db": null
+      },
+      "receiver": {
+       "subclause": "179.9.5.6.1",
+       "test_points": ["TP3"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 1600, "n_bx": 0, "tukey": true, "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 179-10 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "der0": 0.0002,
+       "com_table": "IEEE P802.3dj D3.3 Table 179-24",
+       "t_fx": {"rule": "fixture", "less_ns": 0.0, "source": "IEEE P802.3dj D3.3 179.9.5.6.1"},
+       "limit_db": 7.3, "limit_source": "IEEE P802.3dj D3.3 179.9.5.6.1, Table 179-12",
+       "com_exemption_db": null
+      },
+      "cable_assembly": {
+       "subclause": "179.11.3.1",
+       "test_points": ["TP1", "TP4"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 9000, "n_bx": 0, "tukey": true, "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 179-19 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "der0": 0.0002,
+       "com_table": "IEEE P802.3dj D3.3 Table 179-24",
+       "t_fx": {"rule": "fixture", "less_ns": 0.0, "source": "IEEE P802.3dj D3.3 179.11.3.1"},
+       "limit_db": 8.25, "limit_source": "IEEE P802.3dj D3.3 179.11.3.1, Table 179-18",
+       "com_exemption_db": 4.0, "exemption_source": "IEEE P802.3dj D3.3 Table 179-18, footnote a, and 179.11.3.1"
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 179.9.4.8.1, 179.9.5.6.1 and 179.11.3.1"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "cable_assembly",
+      "path": "TP1 to TP4",
+      "rows": [
+       {"name": "il_fit_53p125_max", "kind": "fitted_at_frequency", "bound": "max", "f_ghz": 53.125, "value_db": {"CA-A": 19.0, "CA-B": 24.0, "CA-C": 29.0, "CA-D": 34.0}, "fit": {"f_min_ghz": 0.01, "f_max_ghz": 67.0, "max_step_ghz": 0.01}, "normative": true, "source": "IEEE P802.3dj D3.3 179.11.2, Table 179-18"},
+       {"name": "il_fit_53p125_min", "kind": "fitted_at_frequency", "bound": "min", "f_ghz": 53.125, "value_db": 16.0, "fit": {"f_min_ghz": 0.01, "f_max_ghz": 67.0, "max_step_ghz": 0.01}, "normative": true, "source": "IEEE P802.3dj D3.3 179.11.2, Table 179-18"}
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 179.11.2 and Table 179-18"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "179B.4",
+      "path": "179B.2; 179B.3",
+      "test_point": "HCB and MCB test connectors",
+      "reference_impedance_ohm": 92.5,
+      "reference_impedance_source": "IEEE P802.3dj D3.3 179B.1.1",
+      "insertion_loss": [
+       {"name": "mated_il_max_curve", "kind": "curve", "bound": "max", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.1, 0.8, 0.0055, 0.00125]}], "normative": true, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-3)"},
+       {"name": "mated_il_min_curve", "kind": "curve", "bound": "min", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0, 0.3854, 0.0455, 0.00045]}], "normative": true, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-4)"}
+      ],
+      "deviation": {
+       "max_db": 0.15, "f_min_ghz": 0.05, "f_max_ghz": 67.0, "max_step_ghz": 0.01,
+       "t_t_ns": 0.005, "baud_gbd": 106.25, "f_r_baud": 0.55,
+       "source": "IEEE P802.3dj D3.3 179B.4.1",
+       "fit_source": "IEEE P802.3dj D3.3 179B.4.1",
+       "reading": "fom_ild",
+       "reading_source": "IEEE P802.3dj D3.3 179B.4.1"
+      },
+      "erl": {
+       "subclause": "179B.4.2.1",
+       "test_points": ["HCB test connector", "MCB test connector"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 1600, "n_bx": 0, "tukey": true,
+       "table": "IEEE P802.3dj D3.3 Table 179B-1 (T_r, beta_x, rho_x, N, N_bx, tw, M, DER_0)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "samples_per_ui": 32, "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 179-24",
+       "reference_impedance_ohm": 92.5,
+       "reference_impedance_source": "IEEE P802.3dj D3.3 179B.4.2.1",
+       "t_fx": {"rule": "table", "value_ns": 0.15, "source": "IEEE P802.3dj D3.3 179B.4.2.1"},
+       "limit_db": 10.3, "limit_source": "IEEE P802.3dj D3.3 179B.4.2.1",
+       "ends_source": "LinkElf's reading: 179B.4.2.1; 179B.4.2.2",
+       "further": [
+        {"t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE P802.3dj D3.3 179B.4.2.1"}, "limit_db": 9.0, "limit_source": "IEEE P802.3dj D3.3 179B.4.2.1"}
+       ],
+       "com_exemption_db": null
+      },
+      "references": [
+       {"board": "tp2_tp3", "name": "ILdd_tfref", "what": "the TP2 or TP3 test fixture's reference insertion loss", "equation": "(179B-1)", "subclause": "179B.2.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0, 0.3073, 0.01172, 0.0003321]}], "at_ghz": 53.125, "stated_at_db": null, "source": "IEEE P802.3dj D3.3 179B.2.1, Equation (179B-1)"},
+       {"board": "cable_assembly", "name": "ILdd_catfref", "what": "the cable assembly test fixture's reference insertion loss", "equation": "(179B-2)", "subclause": "179B.3.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0912, 0.3102, 0.008578, 0.000759]}], "at_ghz": 53.125, "stated_at_db": null, "derived_from_mated": true, "source": "IEEE P802.3dj D3.3 179B.3.1, Equation (179B-2)", "derived_source": "IEEE P802.3dj D3.3 179B.3.1"},
+       {"board": "mated", "name": "ILdd_MTFref", "what": "the mated test fixtures' reference insertion loss", "equation": "(179B-5)", "subclause": "179B.4.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0912, 0.6175, 0.0203, 0.001091]}], "at_ghz": 53.125, "stated_at_db": 9.75, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-5)", "stated_source": "IEEE P802.3dj D3.3 179B.1"}
+      ],
+      "uses": [
+       {"measurement": "the transmitter at TP2 (179.9.4)", "board": "tp2_tp3", "source": "IEEE P802.3dj D3.3 179B.1, 179B.2 and Table 179-6"},
+       {"measurement": "the receiver at TP3 (179.9.5)", "board": "tp2_tp3", "source": "IEEE P802.3dj D3.3 179B.1, 179B.2, Table 179-6 and 179.9.5"},
+       {"measurement": "179.11", "board": "cable_assembly", "source": "IEEE P802.3dj D3.3 179B.1, 179B.3, Table 179-6 and 179.11"},
+       {"measurement": "179.9.5.3.2; 179.9.5.3.3", "board": "cable_assembly", "source": "IEEE P802.3dj D3.3 179.9.5.3.2 and 179.9.5.3.3"},
+       {"measurement": "the C2M host at TP1a and TP4a (Annex 176D)", "board": "tp2_tp3", "source": "IEEE P802.3dj D3.3 179B.1 and 179B.2"},
+       {"measurement": "the C2M module at TP1 and TP4 (Annex 176D)", "board": "cable_assembly", "source": "IEEE P802.3dj D3.3 179B.1 and 179B.3"}
+      ],
+      "not_judged": [
+       {"subclause": "179B.4.2.2, 179B.4.2.3", "what": "Equation (179B-6); 93A.5; Tables 179B-1 and 179-24; Table 179B-2", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rlcc_db", "bound": "min", "equation": "(179B-6)", "segments": [{"f_ghz": [0.05, 4.0], "closed": [true, false], "coeffs": [3.0, 0.0, 0.0, 0.0]}, {"f_ghz": [4.0, 44.0], "closed": [true, false], "coeffs": [2.8, 0.0, 0.05, 0.0]}, {"f_ghz": [44.0, 60.0], "closed": [true, false], "coeffs": [10.5, 0.0, -0.125, 0.0]}, {"f_ghz": [60.0, 67.0], "closed": [true, true], "coeffs": [3.0, 0.0, 0.0, 0.0]}], "or_modal_erl": {"quantity": "erl_cc_db", "above_db": 2.0, "t_fx_ns": 0.15}, "note": "the second piece is 3 + (2/40)(f - 4), the third 5 + (2/16)(44 - f)", "source": "IEEE P802.3dj D3.3 179B.4.2.3, Table 179B-2, Equation (179B-6); 179B.4.2.2"}},
+       {"subclause": "179B.4.2.2, 179B.4.2.3", "what": "Equation (179B-7); 93A.5; Tables 179B-1 and 179-24; Table 179B-2", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rldc_db", "bound": "min", "equation": "(179B-7)", "segments": [{"f_ghz": [0.05, 53.125], "closed": [true, false], "coeffs": [26.0, 0.0, -0.20705882352941177, 0.0]}, {"f_ghz": [53.125, 67.0], "closed": [true, false], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "or_modal_erl": {"quantity": "erl_dc_db", "above_db": 17.0, "t_fx_ns": 0.15}, "note": "the first piece's slope is 22/106.25 dB per GHz; the second piece is open at 67 GHz as printed", "source": "IEEE P802.3dj D3.3 179B.4.2.3, Table 179B-2, Equation (179B-7); 179B.4.2.2"}},
+       {"subclause": "179B.4.3", "what": "179.11.5", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "scmr_ch_db", "bound": "min", "value": 12.0, "strict": true, "source": "IEEE P802.3dj D3.3 179B.4.3 1), by 179.11.5"}},
+       {"subclause": "179B.4.3", "what": "Equation (179B-8)", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "ildc_db", "bound": "min", "equation": "(179B-8)", "segments": [{"f_ghz": [0.01, 35.0], "closed": [true, false], "coeffs": [30.0, 0.0, -0.42857142857142855, 0.0]}, {"f_ghz": [35.0, 67.0], "closed": [true, false], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "note": "the first piece's slope is 3/7 dB per GHz; the second piece is open at 67 GHz as printed", "source": "IEEE P802.3dj D3.3 179B.4.3 2), Equation (179B-8)"}},
+       {"subclause": "179B.4.4", "what": "Table 179B-4; Table 179B-3", "why": "its method, Equations (92-44) to (92-48) of IEEE Std 802.3-2022 Clause 92, is not covered by LinkElf", "standing": "text needed",
+        "limit": {"quantity": "icn_mv", "bound": "max", "value": {"mdfext": 4.2, "mdnext": 1.5}, "strict": false, "parameters": {"f_b_gbd": 106.25, "f_r_ghz": 58.4375, "a_nt_mv": 600.0, "a_ft_mv": 600.0, "t_nt_ps": 4.25, "t_ft_ps": 4.25}, "measured": "MDNEXT_loss(f) and MDFEXT_loss(f) over uniformly spaced frequencies from 0.05 GHz to 67 GHz, at most 10 MHz apart", "source": "IEEE P802.3dj D3.3 179B.4.4, Tables 179B-3 and 179B-4"}}
+      ],
+      "recommendations": [
+       {"subclause": "179B.3.1", "what": "179C.2.3"}
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 Annex 179B"
+    }
+   }
+  },
+  {
+   "name": "802.3ck-2022-120F-C2C",
+   "title": "100GAUI-1, 200GAUI-2, 400GAUI-4 C2C (and 800GAUI-8, 1.6TAUI-16 C2C by IEEE P802.3dj D3.3): transmitter at TP0v, receiver at TP5v, channel from TP0 to TP5",
+   "document": "IEEE Std 802.3ck-2022",
+   "clause": "120F",
+   "interfaces": [
+    "100GAUI-1 C2C",
+    "200GAUI-2 C2C",
+    "400GAUI-4 C2C",
+    "800GAUI-8 C2C",
+    "1.6TAUI-16 C2C"
+   ],
+   "status": "published",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 100.0,
+     "source": "IEEE Std 802.3ck-2022 120F.2.1: the differential reference impedance is 100 ohm",
+     "unit": "ohm"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {
+       "nominal_gbd": 53.125,
+       "tolerance_ppm": 50,
+       "source": "IEEE Std 802.3ck-2022 120F.3.1, Table 120F-1",
+       "condition": "Table 120F-1, footnote a"
+      },
+      "receiver": {
+       "nominal_gbd": 53.125,
+       "tolerance_ppm": 100,
+       "source": "IEEE Std 802.3ck-2022 120F.3.2.1, Table 120F-4",
+       "condition": "120F.3.2.1; 120F.3.2.4; 120F.3.2.5",
+       "default_interfaces": [
+        "100GAUI-1 C2C",
+        "200GAUI-2 C2C",
+        "400GAUI-4 C2C"
+       ],
+       "interfaces": {
+        "800GAUI-8 C2C": {
+         "tolerance_ppm": 50,
+         "status": "draft",
+         "source": "IEEE P802.3dj D3.3 120F.3.2.1, Table 120F-4"
+        },
+        "1.6TAUI-16 C2C": {
+         "tolerance_ppm": 50,
+         "status": "draft",
+         "source": "IEEE P802.3dj D3.3 120F.3.2.1, Table 120F-4"
+        }
+       }
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 Tables 120F-1 and 120F-4 (IEEE P802.3dj D3.3)"
+    },
+    "erl": {
+     "value": {
+      "channel": {
+       "subclause": "120F.4.3",
+       "test_points": [
+        "TP0",
+        "TP5"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 2000,
+       "n_bx": 6,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 120F-9 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": {
+        "Case 1": 1e-05,
+        "Case 2": 6.7e-06
+       },
+       "der0_choice": "der_case",
+       "com_table": "IEEE Std 802.3ck-2022 Table 120F-8 (f_b, f_r = 0.75 f_b, L, M, DER_0; 120F.4.3: what Table 120F-9 does not give), DER_0 by the target detector error ratio's case of IEEE P802.3dj D3.3's change to it (Case 1, 1e-5, 802.3ck-2022's value; Case 2, 6.7e-6, for a C2C in the draft's PHYs, footnote a: for channel compliance testing)",
+       "t_fx": {
+        "rule": "table",
+        "value_ns": 0.0,
+        "source": "IEEE Std 802.3ck-2022 Table 120F-9: T_fx is 0 ns"
+       },
+       "limit_db": 9.7,
+       "limit_source": "IEEE Std 802.3ck-2022 120F.4.3, Table 120F-7 (minimum, at TP0 and at TP5)",
+       "com_exemption_db": null
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 120F.4.3 by Annex 93A.5 (as amended by IEEE Std 802.3ck-2022); the C2C transmitter and receiver are judged by their difference ERL at TP0v and TP5v (120F.3.1.4, 120F.3.2.2, Annex 163A: linkelf.profiles.tx_characterization)"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "TP0 to TP5",
+      "rows": [
+       {
+        "name": "il_26p56_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 26.56,
+        "value_db": 20.0,
+        "normative": false,
+        "source": "IEEE Std 802.3ck-2022 120F.4.2, Table 120F-7: a recommended maximum insertion loss of 20 dB at 26.56 GHz"
+       },
+       {
+        "name": "il_max_curve",
+        "kind": "curve",
+        "bound": "max",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           53.125
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           1.083,
+           1.444,
+           0.432,
+           0.0
+          ]
+         }
+        ],
+        "normative": false,
+        "source": "IEEE Std 802.3ck-2022 120F.4.2, Equation (120F-2): the recommended channel insertion loss from 0.01 GHz to 53.125 GHz (the subclause is a recommendation)"
+       }
+      ]
+     },
+     "source": "IEEE Std 802.3ck-2022 120F.4.2 (recommended) and Table 120F-7"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "163.9.2.1",
+      "path": "TP0 to TP0v",
+      "test_point": "TP0v",
+      "insertion_loss": [
+       {
+        "name": "fixture_il_26p56_min",
+        "kind": "at_frequency",
+        "bound": "min",
+        "f_ghz": 26.56,
+        "value_db": 1.7,
+        "normative": true,
+        "source": "IEEE Std 802.3ck-2022 163.9.2.1.1: the test fixture's insertion loss at 26.56 GHz at least 1.7 dB (by 120F.2, which defines the C2C's test points as 163.9.2.1 and 163.9.3.2 do)"
+       },
+       {
+        "name": "fixture_il_26p56_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 26.56,
+        "value_db": 5.0,
+        "normative": true,
+        "source": "IEEE Std 802.3ck-2022 163.9.2.1.1: the test fixture's insertion loss at 26.56 GHz at most 5 dB (by 120F.2, which defines the C2C's test points as 163.9.2.1 and 163.9.3.2 do)"
+       }
+      ],
+      "deviation": {
+       "max_db": 0.2,
+       "f_min_ghz": 0.05,
+       "f_max_ghz": 26.56,
+       "max_step_ghz": 0.01,
+       "t_t_ns": 0.01,
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "source": "IEEE Std 802.3ck-2022 163.9.2.1.1: the magnitude of the test fixture's insertion loss deviation at most 0.2 dB from 0.05 GHz to 26.56 GHz, the deviation by 93A.4 with T_t 0.01 ns and f_b and f_r from Table 163-11 (53.125 GBd, 0.75 f_b) (by 120F.2, which defines the C2C's test points as 163.9.2.1 and 163.9.3.2 do)",
+       "fit_source": "LinkElf's reading, not the text's: 163.9.2.1.1; 93A.3; 93A.4; Table 163-11; 93A.1.1; 120F.2; 163.9.2.1; 163.9.3.2",
+       "reading": null,
+       "reading_source": "open, a reading not yet chosen: 163.9.2.1.1; Equation (93A-56); 120F.2; 163.9.2.1; 163.9.3.2"
+      },
+      "erl": {
+       "subclause": "163.9.2.1.2",
+       "test_points": [
+        "TP0v"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 200,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 163-6 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 0.0001,
+       "com_table": "IEEE Std 802.3ck-2022 Table 163-11 (f_b, f_r = 0.75 f_b, L, M, DER_0: the values 163.9.2.1.2 takes from it)",
+       "t_fx": {
+        "rule": "table",
+        "value_ns": 0.0,
+        "source": "IEEE Std 802.3ck-2022 Table 163-6: T_fx is 0 ns (by 120F.2, which defines the C2C's test points as 163.9.2.1 and 163.9.3.2 do)"
+       },
+       "limit_db": 15.0,
+       "limit_source": "IEEE Std 802.3ck-2022 163.9.2.1.2: the test fixture's ERL at TP0v at least 15 dB (by 120F.2, which defines the C2C's test points as 163.9.2.1 and 163.9.3.2 do)",
+       "com_exemption_db": null
+      },
+      "not_judged": [
+       {
+        "subclause": "163.9.2.1.3",
+        "what": "the test fixture's common-mode to common-mode return loss, at least 6 dB from 0.2 GHz to 40 GHz",
+        "why": "common-mode treatment is deferred"
+       }
+      ],
+      "recommendations": []
+     },
+     "source": "IEEE Std 802.3ck-2022 163.9.2.1 by 120F.2 (the test points of 163.9.2.1 and 163.9.3.2; 163.9.2.1.1 and 163.9.2.1.2, Tables 163-6 and 163-11, as 163.9.2.1 states them); the receiver's test fixture is the same (163.9.3.2)"
+    }
+   }
+  },
+  {
+   "name": "P802.3dj-D3.3-176C-C2C",
+   "title": "200GAUI-1, 400GAUI-2, 800GAUI-4, 1.6TAUI-8 C2C: transmitter at TP0v, receiver at TP5v, channel from TP0 to TP5",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "176C",
+   "interfaces": [
+    "200GAUI-1 C2C",
+    "400GAUI-2 C2C",
+    "800GAUI-4 C2C",
+    "1.6TAUI-8 C2C"
+   ],
+   "status": "draft",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 92.5,
+     "source": "IEEE P802.3dj D3.3 176C.6.2 and 176C.7.3.1",
+     "unit": "ohm"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {
+       "nominal_gbd": 106.25,
+       "tolerance_ppm": 50,
+       "source": "IEEE P802.3dj D3.3 176C.6.3.1, Table 176C-2",
+       "condition": "176C.6.3.1's NOTE"
+      },
+      "receiver": {
+       "nominal_gbd": 106.25,
+       "tolerance_ppm": 50,
+       "source": "IEEE P802.3dj D3.3 176C.6.4.1, Table 176C-4",
+       "condition": "176C.6.4.1; 176C.6.4.5; 176C.6.4.6"
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 Tables 176C-2 and 176C-4"
+    },
+    "erl": {
+     "value": {
+      "channel": {
+       "subclause": "176C.7.3.1",
+       "test_points": [
+        "TP0",
+        "TP5"
+       ],
+       "t_r_ns": 0.005,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 4000,
+       "n_bx": 16,
+       "tukey": true,
+       "table": "IEEE P802.3dj D3.3 Table 176C-11 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw)",
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 6.7e-06,
+       "com_table": "IEEE P802.3dj D3.3 Table 176C-10",
+       "t_fx": {
+        "rule": "table",
+        "value_ns": 0.0,
+        "source": "IEEE P802.3dj D3.3 Table 176C-11"
+       },
+       "limit_db": 9.7,
+       "limit_source": "IEEE P802.3dj D3.3 176C.7.3.1, Table 176C-8",
+       "com_exemption_db": 4.0,
+       "exemption_source": "IEEE P802.3dj D3.3 Table 176C-8, footnote a"
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 176C.7.3.1 by Annex 93A.5"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "TP0d to TP5d",
+      "rows": [
+       {
+        "name": "il_53p125_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 53.125,
+        "value_db": 32.0,
+        "normative": false,
+        "source": "IEEE P802.3dj D3.3 176C.7.2, Table 176C-8"
+       }
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 176C.7.2"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "178.9.2.2",
+      "path": "TP0 to TP0v",
+      "test_point": "TP0v",
+      "insertion_loss": [
+       {
+        "name": "fixture_il_53p125_min",
+        "kind": "at_frequency",
+        "bound": "min",
+        "f_ghz": 53.125,
+        "value_db": 3.4,
+        "normative": true,
+        "source": "IEEE P802.3dj D3.3 178.9.2.2.1"
+       },
+       {
+        "name": "fixture_il_53p125_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 53.125,
+        "value_db": 8.5,
+        "normative": true,
+        "source": "IEEE P802.3dj D3.3 178.9.2.2.1"
+       }
+      ],
+      "deviation": {
+       "max_db": 0.2,
+       "f_min_ghz": 0.05,
+       "f_max_ghz": 67.0,
+       "max_step_ghz": null,
+       "t_t_ns": 0.005,
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "source": "IEEE P802.3dj D3.3 178.9.2.2.1",
+       "fit_source": "LinkElf's reading, not the text's: 178.9.2.2.1; 93A.3; 93A.4; Table 178-15; 178A.1.3; 176C.6.1; 178.9.2.2; 178.9.2.1",
+       "reading": null,
+       "reading_source": "open, a reading not yet chosen: 178.9.2.2.1; Equation (93A-56); 176C.6.1; 178.9.2.2; 178.9.2.1"
+      },
+      "erl": {
+       "subclause": "178.9.2.2.2",
+       "test_points": [
+        "TP0v"
+       ],
+       "t_r_ns": 0.005,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 400,
+       "n_bx": 0,
+       "tukey": true,
+       "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 178-7 (T_r, beta_x, rho_x, N, N_bx, T_fx, M, tw)",
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "n_levels": 4,
+       "der0": 0.0002,
+       "com_table": "IEEE P802.3dj D3.3 Table 178-15",
+       "t_fx": {
+        "rule": "table",
+        "value_ns": 0.0,
+        "source": "IEEE P802.3dj D3.3 Table 178-7"
+       },
+       "limit_db": 15.0,
+       "limit_source": "IEEE P802.3dj D3.3 178.9.2.2.2",
+       "com_exemption_db": null
+      },
+      "not_judged": [
+       {
+        "subclause": "178.9.2.2.3",
+        "what": "the test fixture's common-mode to common-mode return loss, at least 6 dB from 0.2 GHz to 67 GHz",
+        "why": "common-mode treatment is deferred"
+       }
+      ],
+      "recommendations": [
+       {
+        "subclause": "178.9.2.2.1",
+        "what": "the test fixture's insertion loss as low as feasible within its range",
+        "why": "a recommendation with no number: reported, never judged"
+       }
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 178.9.2.2 by 176C.6.1"
+    }
+   }
+  },
+  {
+   "name": "P802.3dj-D3.3-176D-C2M-host",
+   "title": "200GAUI-1, 400GAUI-2, 800GAUI-4, 1.6TAUI-8 C2M host: output at TP1a, input at TP4a",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "176D",
+   "interfaces": [
+    "200GAUI-1 C2M",
+    "400GAUI-2 C2M",
+    "800GAUI-4 C2M",
+    "1.6TAUI-8 C2M"
+   ],
+   "status": "draft",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 92.5,
+     "unit": "ohm",
+     "source": "IEEE P802.3dj D3.3 176D.6.3"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {
+       "nominal_gbd": 106.25,
+       "tolerance_ppm": 50,
+       "source": "IEEE P802.3dj D3.3 176D.8.1, Table 176D-2",
+       "condition": "176D.8.1's NOTE"
+      },
+      "receiver": {
+       "nominal_gbd": 106.25,
+       "tolerance_ppm": 50,
+       "source": "IEEE P802.3dj D3.3 176D.8.1, Table 176D-4",
+       "condition": "176D.8.1; 176D.8.12; 176D.8.14"
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 Tables 176D-2 and 176D-4"
+    },
+    "erl": {
+     "value": {
+      "transmitter": {
+       "subclause": "176D.8.3.1",
+       "test_points": [
+        "TP1a"
+       ],
+       "t_r_ns": 0.005,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 1600,
+       "n_bx": 0,
+       "tukey": true,
+       "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 176D-8 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "n_levels": 4,
+       "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 176D-7",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.0,
+        "source": "IEEE P802.3dj D3.3 176D.8.3.1"
+       },
+       "limit_db": 7.3,
+       "limit_source": "IEEE P802.3dj D3.3 176D.8.3.1, Table 176D-2",
+       "com_exemption_db": null
+      },
+      "receiver": {
+       "subclause": "176D.8.3.1",
+       "test_points": [
+        "TP4a"
+       ],
+       "t_r_ns": 0.005,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 1600,
+       "n_bx": 0,
+       "tukey": true,
+       "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 176D-8 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "n_levels": 4,
+       "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 176D-7",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.0,
+        "source": "IEEE P802.3dj D3.3 176D.8.3.1"
+       },
+       "limit_db": 7.3,
+       "limit_source": "IEEE P802.3dj D3.3 176D.8.3.1, Table 176D-4",
+       "com_exemption_db": null
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 176D.8.3.1 by Annex 93A.5"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "TP0d to TP1d and TP4d to TP5d (the host channel from TP0d to the mating point)",
+      "rows": [
+       {
+        "name": "il_53p125_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 53.125,
+        "value_db": 32.0,
+        "normative": false,
+        "source": "IEEE P802.3dj D3.3 176D.7.1, Figure 176D-6"
+       },
+       {
+        "name": "il_host_53p125_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 53.125,
+        "value_db": 28.2,
+        "normative": false,
+        "source": "IEEE P802.3dj D3.3 176D.7.1, Figure 176D-6"
+       }
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 176D.7 and 176D.7.1 (Figure 176D-6)"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "179B.4 (by 176D.6.2)",
+      "path": "179B.2; 176D.6.2; 179B.3",
+      "test_point": "HCB and MCB test connectors",
+      "reference_impedance_ohm": 92.5,
+      "reference_impedance_source": "IEEE P802.3dj D3.3 179B.1.1",
+      "insertion_loss": [
+       {"name": "mated_il_max_curve", "kind": "curve", "bound": "max", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.1, 0.8, 0.0055, 0.00125]}], "normative": true, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-3)"},
+       {"name": "mated_il_min_curve", "kind": "curve", "bound": "min", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0, 0.3854, 0.0455, 0.00045]}], "normative": true, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-4)"}
+      ],
+      "deviation": {
+       "max_db": 0.15, "f_min_ghz": 0.05, "f_max_ghz": 67.0, "max_step_ghz": 0.01,
+       "t_t_ns": 0.005, "baud_gbd": 106.25, "f_r_baud": 0.55,
+       "source": "IEEE P802.3dj D3.3 179B.4.1",
+       "fit_source": "IEEE P802.3dj D3.3 179B.4.1",
+       "reading": "fom_ild",
+       "reading_source": "IEEE P802.3dj D3.3 179B.4.1"
+      },
+      "erl": {
+       "subclause": "179B.4.2.1",
+       "test_points": ["HCB test connector", "MCB test connector"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 1600, "n_bx": 0, "tukey": true,
+       "table": "IEEE P802.3dj D3.3 Table 179B-1 (T_r, beta_x, rho_x, N, N_bx, tw, M, DER_0)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "samples_per_ui": 32, "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 179-24",
+       "reference_impedance_ohm": 92.5,
+       "reference_impedance_source": "IEEE P802.3dj D3.3 179B.4.2.1",
+       "t_fx": {"rule": "table", "value_ns": 0.15, "source": "IEEE P802.3dj D3.3 179B.4.2.1"},
+       "limit_db": 10.3, "limit_source": "IEEE P802.3dj D3.3 179B.4.2.1",
+       "ends_source": "LinkElf's reading: 179B.4.2.1; 179B.4.2.2",
+       "further": [
+        {"t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE P802.3dj D3.3 179B.4.2.1"}, "limit_db": 9.0, "limit_source": "IEEE P802.3dj D3.3 179B.4.2.1"}
+       ],
+       "com_exemption_db": null
+      },
+      "references": [
+       {"board": "tp2_tp3", "name": "ILdd_tfref", "what": "the TP2 or TP3 test fixture's reference insertion loss", "equation": "(179B-1)", "subclause": "179B.2.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0, 0.3073, 0.01172, 0.0003321]}], "at_ghz": 53.125, "stated_at_db": null, "source": "IEEE P802.3dj D3.3 179B.2.1, Equation (179B-1)"},
+       {"board": "cable_assembly", "name": "ILdd_catfref", "what": "the cable assembly test fixture's reference insertion loss", "equation": "(179B-2)", "subclause": "179B.3.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0912, 0.3102, 0.008578, 0.000759]}], "at_ghz": 53.125, "stated_at_db": null, "derived_from_mated": true, "source": "IEEE P802.3dj D3.3 179B.3.1, Equation (179B-2)", "derived_source": "IEEE P802.3dj D3.3 179B.3.1"},
+       {"board": "mated", "name": "ILdd_MTFref", "what": "the mated test fixtures' reference insertion loss", "equation": "(179B-5)", "subclause": "179B.4.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0912, 0.6175, 0.0203, 0.001091]}], "at_ghz": 53.125, "stated_at_db": 9.75, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-5)", "stated_source": "IEEE P802.3dj D3.3 179B.1"}
+      ],
+      "uses": [
+       {"measurement": "the host output at TP1a (176D.6.4)", "board": "tp2_tp3", "source": "IEEE P802.3dj D3.3 176D.6.1 and 176D.6.2"},
+       {"measurement": "the host input at TP4a (176D.6.6)", "board": "tp2_tp3", "source": "IEEE P802.3dj D3.3 176D.6.1 and 176D.6.2"}
+      ],
+      "not_judged": [
+       {"subclause": "179B.4.2.2, 179B.4.2.3", "what": "Equation (179B-6); 93A.5; Tables 179B-1 and 179-24; Table 179B-2", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rlcc_db", "bound": "min", "equation": "(179B-6)", "segments": [{"f_ghz": [0.05, 4.0], "closed": [true, false], "coeffs": [3.0, 0.0, 0.0, 0.0]}, {"f_ghz": [4.0, 44.0], "closed": [true, false], "coeffs": [2.8, 0.0, 0.05, 0.0]}, {"f_ghz": [44.0, 60.0], "closed": [true, false], "coeffs": [10.5, 0.0, -0.125, 0.0]}, {"f_ghz": [60.0, 67.0], "closed": [true, true], "coeffs": [3.0, 0.0, 0.0, 0.0]}], "or_modal_erl": {"quantity": "erl_cc_db", "above_db": 2.0, "t_fx_ns": 0.15}, "note": "the second piece is 3 + (2/40)(f - 4), the third 5 + (2/16)(44 - f)", "source": "IEEE P802.3dj D3.3 179B.4.2.3, Table 179B-2, Equation (179B-6); 179B.4.2.2"}},
+       {"subclause": "179B.4.2.2, 179B.4.2.3", "what": "Equation (179B-7); 93A.5; Tables 179B-1 and 179-24; Table 179B-2", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rldc_db", "bound": "min", "equation": "(179B-7)", "segments": [{"f_ghz": [0.05, 53.125], "closed": [true, false], "coeffs": [26.0, 0.0, -0.20705882352941177, 0.0]}, {"f_ghz": [53.125, 67.0], "closed": [true, false], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "or_modal_erl": {"quantity": "erl_dc_db", "above_db": 17.0, "t_fx_ns": 0.15}, "note": "the first piece's slope is 22/106.25 dB per GHz; the second piece is open at 67 GHz as printed", "source": "IEEE P802.3dj D3.3 179B.4.2.3, Table 179B-2, Equation (179B-7); 179B.4.2.2"}},
+       {"subclause": "179B.4.3", "what": "179.11.5", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "scmr_ch_db", "bound": "min", "value": 12.0, "strict": true, "source": "IEEE P802.3dj D3.3 179B.4.3 1), by 179.11.5"}},
+       {"subclause": "179B.4.3", "what": "Equation (179B-8)", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "ildc_db", "bound": "min", "equation": "(179B-8)", "segments": [{"f_ghz": [0.01, 35.0], "closed": [true, false], "coeffs": [30.0, 0.0, -0.42857142857142855, 0.0]}, {"f_ghz": [35.0, 67.0], "closed": [true, false], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "note": "the first piece's slope is 3/7 dB per GHz; the second piece is open at 67 GHz as printed", "source": "IEEE P802.3dj D3.3 179B.4.3 2), Equation (179B-8)"}},
+       {"subclause": "179B.4.4", "what": "Table 179B-4; Table 179B-3", "why": "its method, Equations (92-44) to (92-48) of IEEE Std 802.3-2022 Clause 92, is not covered by LinkElf", "standing": "text needed",
+        "limit": {"quantity": "icn_mv", "bound": "max", "value": {"mdfext": 4.2, "mdnext": 1.5}, "strict": false, "parameters": {"f_b_gbd": 106.25, "f_r_ghz": 58.4375, "a_nt_mv": 600.0, "a_ft_mv": 600.0, "t_nt_ps": 4.25, "t_ft_ps": 4.25}, "measured": "MDNEXT_loss(f) and MDFEXT_loss(f) over uniformly spaced frequencies from 0.05 GHz to 67 GHz, at most 10 MHz apart", "source": "IEEE P802.3dj D3.3 179B.4.4, Tables 179B-3 and 179B-4"}}
+      ],
+      "recommendations": [
+       {"subclause": "179B.3.1", "what": "179C.2.3"}
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 Annex 179B, by 176D.6.2"
+    }
+   }
+  },
+  {
+   "name": "P802.3dj-D3.3-176D-C2M-module",
+   "title": "200GAUI-1, 400GAUI-2, 800GAUI-4, 1.6TAUI-8 C2M module: output at TP4, input at TP1",
+   "document": "IEEE P802.3dj D3.3",
+   "clause": "176D",
+   "interfaces": [
+    "200GAUI-1 C2M",
+    "400GAUI-2 C2M",
+    "800GAUI-4 C2M",
+    "1.6TAUI-8 C2M"
+   ],
+   "status": "draft",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 92.5,
+     "unit": "ohm",
+     "source": "IEEE P802.3dj D3.3 176D.6.3"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {
+       "nominal_gbd": 106.25,
+       "tolerance_ppm": 50,
+       "source": "IEEE P802.3dj D3.3 176D.8.1, Table 176D-3",
+       "condition": "Table 176D-3 footnote a; 176D.8.1's NOTE"
+      },
+      "receiver": {
+       "nominal_gbd": 106.25,
+       "tolerance_ppm": 50,
+       "source": "IEEE P802.3dj D3.3 176D.8.1, Table 176D-5",
+       "condition": "176D.8.1; 176D.8.12; 176D.8.14"
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 Tables 176D-3 and 176D-5"
+    },
+    "erl": {
+     "value": {
+      "transmitter": {
+       "subclause": "176D.8.3.1",
+       "test_points": [
+        "TP4"
+       ],
+       "t_r_ns": 0.005,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 800,
+       "n_bx": 0,
+       "tukey": true,
+       "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 176D-8 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "n_levels": 4,
+       "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 176D-7",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.0,
+        "source": "IEEE P802.3dj D3.3 176D.8.3.1"
+       },
+       "limit_db": 8.5,
+       "limit_source": "IEEE P802.3dj D3.3 176D.8.3.1, Table 176D-3",
+       "com_exemption_db": null
+      },
+      "receiver": {
+       "subclause": "176D.8.3.1",
+       "test_points": [
+        "TP1"
+       ],
+       "t_r_ns": 0.005,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 800,
+       "n_bx": 0,
+       "tukey": true,
+       "samples_per_ui": 32,
+       "table": "IEEE P802.3dj D3.3 Table 176D-8 (T_r, beta_x, rho_x, N, N_bx, tw, M)",
+       "baud_gbd": 106.25,
+       "f_r_baud": 0.55,
+       "n_levels": 4,
+       "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 176D-7",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.0,
+        "source": "IEEE P802.3dj D3.3 176D.8.3.1"
+       },
+       "limit_db": 8.5,
+       "limit_source": "IEEE P802.3dj D3.3 176D.8.3.1, Table 176D-5",
+       "com_exemption_db": null
+      }
+     },
+     "source": "IEEE P802.3dj D3.3 176D.8.3.1 by Annex 93A.5"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "TP0d to TP1d and TP4d to TP5d (the host channel from TP0d to the mating point)",
+      "rows": [
+       {
+        "name": "il_53p125_max",
+        "kind": "at_frequency",
+        "bound": "max",
+        "f_ghz": 53.125,
+        "value_db": 32.0,
+        "normative": false,
+        "source": "IEEE P802.3dj D3.3 176D.7.1, Figure 176D-6"
+       }
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 176D.7 and 176D.7.1 (Figure 176D-6)"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "179B.4 (by 176D.6.2)",
+      "path": "179B.2; 176D.6.2; 179B.3",
+      "test_point": "HCB and MCB test connectors",
+      "reference_impedance_ohm": 92.5,
+      "reference_impedance_source": "IEEE P802.3dj D3.3 179B.1.1",
+      "insertion_loss": [
+       {"name": "mated_il_max_curve", "kind": "curve", "bound": "max", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.1, 0.8, 0.0055, 0.00125]}], "normative": true, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-3)"},
+       {"name": "mated_il_min_curve", "kind": "curve", "bound": "min", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0, 0.3854, 0.0455, 0.00045]}], "normative": true, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-4)"}
+      ],
+      "deviation": {
+       "max_db": 0.15, "f_min_ghz": 0.05, "f_max_ghz": 67.0, "max_step_ghz": 0.01,
+       "t_t_ns": 0.005, "baud_gbd": 106.25, "f_r_baud": 0.55,
+       "source": "IEEE P802.3dj D3.3 179B.4.1",
+       "fit_source": "IEEE P802.3dj D3.3 179B.4.1",
+       "reading": "fom_ild",
+       "reading_source": "IEEE P802.3dj D3.3 179B.4.1"
+      },
+      "erl": {
+       "subclause": "179B.4.2.1",
+       "test_points": ["HCB test connector", "MCB test connector"],
+       "t_r_ns": 0.005, "beta_x_ghz": 0.0, "rho_x": 0.618, "n_ui": 1600, "n_bx": 0, "tukey": true,
+       "table": "IEEE P802.3dj D3.3 Table 179B-1 (T_r, beta_x, rho_x, N, N_bx, tw, M, DER_0)",
+       "baud_gbd": 106.25, "f_r_baud": 0.55, "n_levels": 4, "samples_per_ui": 32, "der0": 2e-05,
+       "com_table": "IEEE P802.3dj D3.3 Table 179-24",
+       "reference_impedance_ohm": 92.5,
+       "reference_impedance_source": "IEEE P802.3dj D3.3 179B.4.2.1",
+       "t_fx": {"rule": "table", "value_ns": 0.15, "source": "IEEE P802.3dj D3.3 179B.4.2.1"},
+       "limit_db": 10.3, "limit_source": "IEEE P802.3dj D3.3 179B.4.2.1",
+       "ends_source": "LinkElf's reading: 179B.4.2.1; 179B.4.2.2",
+       "further": [
+        {"t_fx": {"rule": "table", "value_ns": 0.0, "source": "IEEE P802.3dj D3.3 179B.4.2.1"}, "limit_db": 9.0, "limit_source": "IEEE P802.3dj D3.3 179B.4.2.1"}
+       ],
+       "com_exemption_db": null
+      },
+      "references": [
+       {"board": "tp2_tp3", "name": "ILdd_tfref", "what": "the TP2 or TP3 test fixture's reference insertion loss", "equation": "(179B-1)", "subclause": "179B.2.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0, 0.3073, 0.01172, 0.0003321]}], "at_ghz": 53.125, "stated_at_db": null, "source": "IEEE P802.3dj D3.3 179B.2.1, Equation (179B-1)"},
+       {"board": "cable_assembly", "name": "ILdd_catfref", "what": "the cable assembly test fixture's reference insertion loss", "equation": "(179B-2)", "subclause": "179B.3.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0912, 0.3102, 0.008578, 0.000759]}], "at_ghz": 53.125, "stated_at_db": null, "derived_from_mated": true, "source": "IEEE P802.3dj D3.3 179B.3.1, Equation (179B-2)", "derived_source": "IEEE P802.3dj D3.3 179B.3.1"},
+       {"board": "mated", "name": "ILdd_MTFref", "what": "the mated test fixtures' reference insertion loss", "equation": "(179B-5)", "subclause": "179B.4.1", "segments": [{"f_ghz": [0.01, 67.0], "closed": [true, true], "coeffs": [0.0912, 0.6175, 0.0203, 0.001091]}], "at_ghz": 53.125, "stated_at_db": 9.75, "source": "IEEE P802.3dj D3.3 179B.4.1, Equation (179B-5)", "stated_source": "IEEE P802.3dj D3.3 179B.1"}
+      ],
+      "uses": [
+       {"measurement": "the module output at TP4 (176D.6.5)", "board": "cable_assembly", "source": "IEEE P802.3dj D3.3 176D.6.1 and 176D.6.2"},
+       {"measurement": "the module input at TP1 (176D.6.7)", "board": "cable_assembly", "source": "IEEE P802.3dj D3.3 176D.6.1 and 176D.6.2"}
+      ],
+      "not_judged": [
+       {"subclause": "179B.4.2.2, 179B.4.2.3", "what": "Equation (179B-6); 93A.5; Tables 179B-1 and 179-24; Table 179B-2", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rlcc_db", "bound": "min", "equation": "(179B-6)", "segments": [{"f_ghz": [0.05, 4.0], "closed": [true, false], "coeffs": [3.0, 0.0, 0.0, 0.0]}, {"f_ghz": [4.0, 44.0], "closed": [true, false], "coeffs": [2.8, 0.0, 0.05, 0.0]}, {"f_ghz": [44.0, 60.0], "closed": [true, false], "coeffs": [10.5, 0.0, -0.125, 0.0]}, {"f_ghz": [60.0, 67.0], "closed": [true, true], "coeffs": [3.0, 0.0, 0.0, 0.0]}], "or_modal_erl": {"quantity": "erl_cc_db", "above_db": 2.0, "t_fx_ns": 0.15}, "note": "the second piece is 3 + (2/40)(f - 4), the third 5 + (2/16)(44 - f)", "source": "IEEE P802.3dj D3.3 179B.4.2.3, Table 179B-2, Equation (179B-6); 179B.4.2.2"}},
+       {"subclause": "179B.4.2.2, 179B.4.2.3", "what": "Equation (179B-7); 93A.5; Tables 179B-1 and 179-24; Table 179B-2", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "rldc_db", "bound": "min", "equation": "(179B-7)", "segments": [{"f_ghz": [0.05, 53.125], "closed": [true, false], "coeffs": [26.0, 0.0, -0.20705882352941177, 0.0]}, {"f_ghz": [53.125, 67.0], "closed": [true, false], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "or_modal_erl": {"quantity": "erl_dc_db", "above_db": 17.0, "t_fx_ns": 0.15}, "note": "the first piece's slope is 22/106.25 dB per GHz; the second piece is open at 67 GHz as printed", "source": "IEEE P802.3dj D3.3 179B.4.2.3, Table 179B-2, Equation (179B-7); 179B.4.2.2"}},
+       {"subclause": "179B.4.3", "what": "179.11.5", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "scmr_ch_db", "bound": "min", "value": 12.0, "strict": true, "source": "IEEE P802.3dj D3.3 179B.4.3 1), by 179.11.5"}},
+       {"subclause": "179B.4.3", "what": "Equation (179B-8)", "why": "common-mode treatment is deferred", "standing": "not covered",
+        "limit": {"quantity": "ildc_db", "bound": "min", "equation": "(179B-8)", "segments": [{"f_ghz": [0.01, 35.0], "closed": [true, false], "coeffs": [30.0, 0.0, -0.42857142857142855, 0.0]}, {"f_ghz": [35.0, 67.0], "closed": [true, false], "coeffs": [15.0, 0.0, 0.0, 0.0]}], "note": "the first piece's slope is 3/7 dB per GHz; the second piece is open at 67 GHz as printed", "source": "IEEE P802.3dj D3.3 179B.4.3 2), Equation (179B-8)"}},
+       {"subclause": "179B.4.4", "what": "Table 179B-4; Table 179B-3", "why": "its method, Equations (92-44) to (92-48) of IEEE Std 802.3-2022 Clause 92, is not covered by LinkElf", "standing": "text needed",
+        "limit": {"quantity": "icn_mv", "bound": "max", "value": {"mdfext": 4.2, "mdnext": 1.5}, "strict": false, "parameters": {"f_b_gbd": 106.25, "f_r_ghz": 58.4375, "a_nt_mv": 600.0, "a_ft_mv": 600.0, "t_nt_ps": 4.25, "t_ft_ps": 4.25}, "measured": "MDNEXT_loss(f) and MDFEXT_loss(f) over uniformly spaced frequencies from 0.05 GHz to 67 GHz, at most 10 MHz apart", "source": "IEEE P802.3dj D3.3 179B.4.4, Tables 179B-3 and 179B-4"}}
+      ],
+      "recommendations": [
+       {"subclause": "179B.3.1", "what": "179C.2.3"}
+      ]
+     },
+     "source": "IEEE P802.3dj D3.3 Annex 179B, by 176D.6.2"
+    }
+   }
+  },
+  {
+   "name": "802.3ck-2022-120G-C2M-host",
+   "title": "100GAUI-1, 200GAUI-2, 400GAUI-4 C2M host: output at TP1a, input at TP4a, and the recommended channel between the host and module components",
+   "document": "IEEE Std 802.3ck-2022",
+   "clause": "120G",
+   "interfaces": [
+    "100GAUI-1 C2M",
+    "200GAUI-2 C2M",
+    "400GAUI-4 C2M"
+   ],
+   "status": "published",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 100.0,
+     "unit": "ohm",
+     "source": "IEEE Std 802.3ck-2022 Annex 120G by 162.9.4 and 93A.5: the differential reference impedance of 802.3ck-2022's electrical specifications is 100 ohm (Table 120F-8's R_0 of 50 ohm single-ended)"
+    },
+    "signaling_rate": {
+     "value": {
+      "transmitter": {
+       "nominal_gbd": 53.125,
+       "tolerance_ppm": 50,
+       "source": "IEEE Std 802.3ck-2022 120G.3.1, Table 120G-1",
+       "condition": "Table 120G-1, footnote a: the range holds for a PMA in the same package as the PCS sublayer; otherwise the rate is the one the adjacent PMA or FEC sublayers present to the PMA's input lanes"
+      },
+      "receiver": {
+       "nominal_gbd": 53.125,
+       "tolerance_ppm": 100,
+       "source": "IEEE Std 802.3ck-2022 120G.3.3.1, Table 120G-7",
+       "condition": "120G.3.3.1: the host input meets 120G.3.3.5 (stressed input tolerance) at any signaling rate in the range, at TP4a"
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 Tables 120G-1 and 120G-7"
+    },
+    "erl": {
+     "value": {
+      "transmitter": {
+       "subclause": "120G.3.1.2",
+       "test_points": [
+        "TP1a"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 800,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 120G-2 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 120F-8 (f_b, f_r = 0.75 f_b, L, M, DER_0: what Table 120G-2 does not give; DER_0 1e-5, 802.3ck-2022's; IEEE P802.3dj D3.3)",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.2,
+        "source": "IEEE Std 802.3ck-2022 120G.3.1.2: T_fx is twice the delay between the test fixture's test connector and its host-facing connection, less 0.2 ns (the test fixture the HCB, the TP2 or TP3 test fixture of 162B.2: 162B.1, 120G.5.4)"
+       },
+       "limit_db": 7.3,
+       "limit_source": "IEEE Std 802.3ck-2022 120G.3.1.2, Table 120G-1 (minimum)",
+       "com_exemption_db": null
+      },
+      "receiver": {
+       "subclause": "120G.3.3.4",
+       "test_points": [
+        "TP4a"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 800,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 120G-2 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 120F-8 (f_b, f_r = 0.75 f_b, L, M, DER_0: what Table 120G-2 does not give; DER_0 1e-5, 802.3ck-2022's; IEEE P802.3dj D3.3)",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.0,
+        "source": "IEEE Std 802.3ck-2022 120G.3.3.4 names no T_fx: by 93A.5.2 as 802.3ck-2022 amends it, twice the test fixture's propagation delay (the HCB, the TP2 or TP3 test fixture of 162B.2: 162B.1, 120G.5.4)"
+       },
+       "limit_db": 7.3,
+       "limit_source": "IEEE Std 802.3ck-2022 120G.3.3.4, Table 120G-7 (minimum)",
+       "com_exemption_db": null
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 120G.3.1.2 and 120G.3.3.4 by Annex 93A.5 (as amended by IEEE Std 802.3ck-2022), with Tables 120G-2 and 120F-8"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "162B.4 (by 120G.5.4)",
+      "path": "the HCB (the TP2 or TP3 test fixture of 162B.2, by 120G.5.4) mated with the MCB (the cable assembly test fixture of 162B.3): port 1 at the HCB's test connector, port 2 at the MCB's",
+      "test_point": "HCB and MCB test connectors",
+      "insertion_loss": [
+       {
+        "name": "mated_il_max_curve",
+        "kind": "curve",
+        "bound": "max",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           40.0
+          ],
+          "closed": [
+           true,
+           false
+          ],
+          "coeffs": [
+           0.0,
+           1.185,
+           -0.072,
+           0.007
+          ]
+         },
+         {
+          "f_ghz": [
+           40.0,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           -60.78,
+           0.0,
+           1.915,
+           0.0
+          ]
+         }
+        ],
+        "normative": true,
+        "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-3): the mated test fixtures' measured insertion loss at most the maximum curve from 0.01 GHz to 50 GHz (two pieces, meeting at 40 GHz)"
+       },
+       {
+        "name": "mated_il_min_curve",
+        "kind": "curve",
+        "bound": "min",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.0,
+           0.0656,
+           0.164,
+           0.0
+          ],
+          "scale": 1.0225
+         }
+        ],
+        "normative": true,
+        "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-4): the mated test fixtures' measured insertion loss at least the minimum curve from 0.01 GHz to 50 GHz"
+       }
+      ],
+      "deviation": {
+       "max_db": 0.15,
+       "f_min_ghz": 0.05,
+       "f_max_ghz": 40.0,
+       "max_step_ghz": 0.01,
+       "t_t_ns": 0.0085,
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "source": "IEEE Std 802.3ck-2022 162B.4.1: FOM_ILD of the mated test fixtures by 93A.4 with f_b 53.125 GHz, T_t 8.5 ps and f_r 0.75 f_b, the fitted insertion loss and the deviation over 0.05 GHz to 40 GHz, at most 0.15 dB",
+       "fit_source": "IEEE Std 802.3ck-2022 162B.4.1 names the fit's f_min (0.05 GHz) and f_max (40 GHz) but not its largest frequency step (93A.3's delta f): LinkElf's reading, the maximum frequency step of Table 162-20 (0.01 GHz), as for Clause 163's fixture",
+       "reading": "fom_ild",
+       "reading_source": "IEEE Std 802.3ck-2022 162B.4.1 bounds FOM_ILD itself (Equation (93A-56) with the weights of Equation (93A-57)), not the deviation at each frequency: the text reads one way"
+      },
+      "erl": {
+       "subclause": "162B.4.2",
+       "test_points": [
+        "HCB test connector",
+        "MCB test connector"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 400,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 162B-1 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw, DER_0)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 162-20 (f_b, f_r = 0.75 f_b, L, M: the values Table 162B-1 does not give, by 162B.4.2; DER_0 is Table 162B-1's 1e-5)",
+       "t_fx": {
+        "rule": "table",
+        "value_ns": 0.0,
+        "source": "IEEE Std 802.3ck-2022 Table 162B-1: T_fx is 0 ns; its NOTE: the mated fixtures' test connector and line are not time-gated, so the whole fixture is included"
+       },
+       "limit_db": 10.3,
+       "limit_source": "IEEE Std 802.3ck-2022 162B.4.2: the mated test fixtures' ERL at least 10.3 dB",
+       "ends_source": "LinkElf's reading: 162B.4.2 names no test point for the mated test fixtures' ERL; a requirement stated with no end holds wherever it is measured, so both test connectors are judged (162B.4.4 and 162B.4.5 measure the return losses at each test fixture test interface)",
+       "com_exemption_db": null
+      },
+      "references": [
+       {
+        "board": "tp2_tp3",
+        "name": "ILdd_tfref",
+        "what": "the TP2 or TP3 test fixture's PCB reference insertion loss",
+        "equation": "(162B-1)",
+        "subclause": "162B.2.1",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.001,
+           0.24,
+           0.046,
+           0.0
+          ],
+          "scale": 1.02
+         }
+        ],
+        "at_ghz": 26.56,
+        "stated_at_db": null,
+        "source": "IEEE Std 802.3ck-2022 162B.2.1, Equation (162B-1), from 0.01 GHz to 50 GHz: the TP2 or TP3 test fixture's reference insertion loss; the effects of an actual fixture's difference from it are to be accounted for in the measurements (no limit)"
+       },
+       {
+        "board": "cable_assembly",
+        "name": "ILdd_catf",
+        "what": "the cable assembly test fixture's PCB and test point reference insertion loss",
+        "equation": "(162B-2)",
+        "subclause": "162B.3.1",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           -0.00125,
+           0.12,
+           0.0575,
+           0.0
+          ],
+          "scale": 1.073
+         }
+        ],
+        "at_ghz": 26.56,
+        "stated_at_db": null,
+        "source": "IEEE Std 802.3ck-2022 162B.3.1, Equation (162B-2), from 0.01 GHz to 50 GHz: the cable assembly test fixture's reference insertion loss; the effects of an actual fixture's difference from it are to be accounted for in the measurements (no limit)"
+       },
+       {
+        "board": "mated",
+        "name": "ILdd_MTFref",
+        "what": "the mated test fixtures' reference insertion loss",
+        "equation": "(162B-5)",
+        "subclause": "162B.4.1",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.0,
+           0.8153,
+           0.0,
+           0.003405
+          ]
+         }
+        ],
+        "at_ghz": 26.56,
+        "stated_at_db": 6.6,
+        "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-5), from 0.01 GHz to 50 GHz: the mated test fixtures' reference insertion loss (between the limits of Equations (162B-3) and (162B-4); a reference, no limit)",
+        "stated_source": "IEEE Std 802.3ck-2022 162B.1: the mated test fixtures' reference insertion loss is 6.6 dB at 26.56 GHz by Equation (162B-5) (6.604 dB unrounded)"
+       }
+      ],
+      "uses": [
+       {
+        "measurement": "the host output at TP1a and input at TP4a (120G.3.1, 120G.3.3)",
+        "board": "tp2_tp3",
+        "source": "IEEE Std 802.3ck-2022 162B.1 and 120G.5.4: the 100GAUI-1, 200GAUI-2 and 400GAUI-4 C2M hosts' measurements at TP1a and TP4a are made with the TP2 or TP3 test fixture of 162B.2, the HCB"
+       }
+      ],
+      "not_judged": [
+       {
+        "subclause": "162B.4.3",
+        "what": "the mated test fixtures' common-mode to differential-mode insertion loss in both directions, at least Equation (162B-6)",
+        "why": "common-mode treatment is deferred",
+        "standing": "not covered",
+        "limit": {
+         "quantity": "ildc_db",
+         "bound": "min",
+         "equation": "(162B-6)",
+         "segments": [
+          {
+           "f_ghz": [
+            0.01,
+            20.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            30.0,
+            0.0,
+            -0.75,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            20.0,
+            50.0
+           ],
+           "closed": [
+            true,
+            true
+           ],
+           "coeffs": [
+            15.0,
+            0.0,
+            0.0,
+            0.0
+           ]
+          }
+         ],
+         "note": "the slope is 21/28 dB per GHz"
+        }
+       },
+       {
+        "subclause": "162B.4.4",
+        "what": "the mated test fixtures' common-mode to common-mode return loss at each test fixture test interface, at least Equation (162B-7)",
+        "why": "common-mode treatment is deferred",
+        "standing": "not covered",
+        "limit": {
+         "quantity": "rlcc_db",
+         "bound": "min",
+         "equation": "(162B-7)",
+         "segments": [
+          {
+           "f_ghz": [
+            0.01,
+            1.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            12.0,
+            0.0,
+            -9.0,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            1.0,
+            4.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            3.0,
+            0.0,
+            0.0,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            4.0,
+            30.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            2.6,
+            0.0,
+            0.1,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            30.0,
+            50.0
+           ],
+           "closed": [
+            true,
+            true
+           ],
+           "coeffs": [
+            9.5,
+            0.0,
+            -0.13,
+            0.0
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "subclause": "162B.4.5",
+        "what": "the mated test fixtures' common-mode to differential-mode return loss at each test fixture test interface, at least Equation (162B-8)",
+        "why": "common-mode treatment is deferred",
+        "standing": "not covered",
+        "limit": {
+         "quantity": "rldc_db",
+         "bound": "min",
+         "equation": "(162B-8)",
+         "segments": [
+          {
+           "f_ghz": [
+            0.01,
+            12.89
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            30.0,
+            0.0,
+            -1.1636927851047323,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            12.89,
+            35.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            17.85,
+            0.0,
+            -0.225,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            35.0,
+            50.0
+           ],
+           "closed": [
+            true,
+            true
+           ],
+           "coeffs": [
+            10.0,
+            0.0,
+            0.0,
+            0.0
+           ]
+          }
+         ],
+         "note": "the first piece's slope is 30/25.78 dB per GHz"
+        }
+       },
+       {
+        "subclause": "162B.4.6",
+        "what": "the SFP112 mated test fixtures' integrated near-end crosstalk noise voltage, less than 1.6 mV (Table 162B-3), with the parameters of Table 162B-2",
+        "why": "its method, IEEE Std 802.3-2022 110B.1.3.6, is not covered by LinkElf",
+        "standing": "text needed",
+        "limit": {
+         "quantity": "icn_next_mv",
+         "bound": "max",
+         "value": 1.6,
+         "strict": true,
+         "parameters": {
+          "f_b_gbd": 53.125,
+          "f_r_ghz": 39.84,
+          "a_nt_mv": 600.0,
+          "t_nt_ps": 8.5
+         },
+         "measured": "NEXT_loss(f) over uniformly spaced frequencies from 50 MHz to 40 GHz, at most 10 MHz apart",
+         "source": "IEEE Std 802.3ck-2022 162B.4.6, Tables 162B-2 and 162B-3"
+        }
+       },
+       {
+        "subclause": "162B.4.6",
+        "what": "the multi-lane mated test fixtures' integrated crosstalk noise voltages, MDFEXT less than 4.2 mV, MDNEXT less than 1.5 mV and in total less than 4.4 mV (Table 162B-5), with the parameters of Table 162B-4",
+        "why": "its method, Equations (92-44) to (92-48) of IEEE Std 802.3-2022 Clause 92, is not covered by LinkElf",
+        "standing": "text needed",
+        "limit": {
+         "quantity": "icn_mv",
+         "bound": "max",
+         "value": {
+          "mdfext": 4.2,
+          "mdnext": 1.5,
+          "total": 4.4
+         },
+         "strict": true,
+         "parameters": {
+          "f_b_gbd": 53.125,
+          "f_r_ghz": 39.84,
+          "a_nt_mv": 600.0,
+          "a_ft_mv": 600.0,
+          "t_nt_ps": 8.5,
+          "t_ft_ps": 8.5
+         },
+         "measured": "MDNEXT_loss(f) and MDFEXT_loss(f) over uniformly spaced frequencies from 50 MHz to 40 GHz, at most 10 MHz apart",
+         "source": "IEEE Std 802.3ck-2022 162B.4.6, Tables 162B-4 and 162B-5"
+        }
+       }
+      ],
+      "recommendations": []
+     },
+     "source": "IEEE Std 802.3ck-2022 120G.5.4: the host compliance board (HCB) performs the function of the TP2 or TP3 test fixture and its characteristics are 162B.2's, the module compliance board (MCB) the cable assembly test fixture's (162B.3), the mated compliance boards' 162B.4's (Equations (162B-1) to (162B-8), Tables 162B-1 to 162B-5), as for Clause 162"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "the host C2M component to the module C2M component (Figure 120G-2)",
+      "rows": [
+       {
+        "name": "il_c2m_curve",
+        "kind": "curve",
+        "bound": "max",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           26.56
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.05,
+           1.8,
+           0.2513,
+           0.0
+          ]
+         },
+         {
+          "f_ghz": [
+           26.56,
+           40.0
+          ],
+          "closed": [
+           false,
+           true
+          ],
+          "coeffs": [
+           -12.4181,
+           0.0,
+           1.07,
+           0.0
+          ]
+         }
+        ],
+        "normative": false,
+        "source": "IEEE Std 802.3ck-2022 120G.4, Equation (120G-5): the recommended channel insertion loss from 0.01 GHz to 40 GHz, at most 16 dB at 26.56 GHz, for the worst-case package loss in the host (the subclause is a recommendation)"
+       }
+      ]
+     },
+     "source": "IEEE Std 802.3ck-2022 120G.4 (recommended) and Figure 120G-2 (the loss budget: host 11.9 dB, connector 1.6 dB, module 2.5 dB at 26.56 GHz)"
+    }
+   }
+  },
+  {
+   "name": "802.3ck-2022-120G-C2M-module",
+   "title": "100GAUI-1, 200GAUI-2, 400GAUI-4 C2M module: output at TP4, input at TP1",
+   "document": "IEEE Std 802.3ck-2022",
+   "clause": "120G",
+   "interfaces": [
+    "100GAUI-1 C2M",
+    "200GAUI-2 C2M",
+    "400GAUI-4 C2M"
+   ],
+   "status": "published",
+   "values": {
+    "reference_impedance_ohm": {
+     "value": 100.0,
+     "unit": "ohm",
+     "source": "IEEE Std 802.3ck-2022 Annex 120G by 162.9.4 and 93A.5: the differential reference impedance of 802.3ck-2022's electrical specifications is 100 ohm (Table 120F-8's R_0 of 50 ohm single-ended)"
+    },
+    "signaling_rate": {
+     "value": {
+      "receiver": {
+       "nominal_gbd": 53.125,
+       "tolerance_ppm": 100,
+       "source": "IEEE Std 802.3ck-2022 120G.3.4.1, Table 120G-9",
+       "condition": "120G.3.4.1: the module input meets 120G.3.4.3 (stressed input tolerance) at any signaling rate in the range, at TP1"
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 Table 120G-9 (the module output's rate, Table 120G-3, is nominal only: its range is derived from the PMD receiver input, footnote a)"
+    },
+    "erl": {
+     "value": {
+      "transmitter": {
+       "subclause": "120G.3.2.3",
+       "test_points": [
+        "TP4"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 400,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 120G-6 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 120F-8 (f_b, f_r = 0.75 f_b, L, M, DER_0: what Table 120G-6 does not give; DER_0 1e-5, 802.3ck-2022's; IEEE P802.3dj D3.3)",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.2,
+        "source": "IEEE Std 802.3ck-2022 120G.3.2.3: T_fx is twice the delay between the test fixture's test connector and its module-facing connection, less 0.2 ns (the test fixture the MCB, the cable assembly test fixture of 162B.3: 120G.5.4)"
+       },
+       "limit_db": 8.5,
+       "limit_source": "IEEE Std 802.3ck-2022 120G.3.2.3, Table 120G-3 (minimum)",
+       "com_exemption_db": null
+      },
+      "receiver": {
+       "subclause": "120G.3.4.4",
+       "test_points": [
+        "TP1"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 400,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 120G-6 (T_r, beta_x, rho_x, N, N_bx, tw)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 120F-8 (f_b, f_r = 0.75 f_b, L, M, DER_0: what Table 120G-6 does not give; DER_0 1e-5, 802.3ck-2022's; IEEE P802.3dj D3.3)",
+       "t_fx": {
+        "rule": "fixture",
+        "less_ns": 0.0,
+        "source": "IEEE Std 802.3ck-2022 120G.3.4.4 names no T_fx: by 93A.5.2 as 802.3ck-2022 amends it, twice the test fixture's propagation delay (the MCB, the cable assembly test fixture of 162B.3: 120G.5.4)"
+       },
+       "limit_db": 8.5,
+       "limit_source": "IEEE Std 802.3ck-2022 120G.3.4.4, Table 120G-9 (minimum)",
+       "com_exemption_db": null
+      }
+     },
+     "source": "IEEE Std 802.3ck-2022 120G.3.2.3 and 120G.3.4.4 by Annex 93A.5 (as amended by IEEE Std 802.3ck-2022), with Tables 120G-6 and 120F-8"
+    },
+    "test_fixture": {
+     "value": {
+      "subclause": "162B.4 (by 120G.5.4)",
+      "path": "the HCB (the TP2 or TP3 test fixture of 162B.2, by 120G.5.4) mated with the MCB (the cable assembly test fixture of 162B.3): port 1 at the HCB's test connector, port 2 at the MCB's",
+      "test_point": "HCB and MCB test connectors",
+      "insertion_loss": [
+       {
+        "name": "mated_il_max_curve",
+        "kind": "curve",
+        "bound": "max",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           40.0
+          ],
+          "closed": [
+           true,
+           false
+          ],
+          "coeffs": [
+           0.0,
+           1.185,
+           -0.072,
+           0.007
+          ]
+         },
+         {
+          "f_ghz": [
+           40.0,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           -60.78,
+           0.0,
+           1.915,
+           0.0
+          ]
+         }
+        ],
+        "normative": true,
+        "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-3): the mated test fixtures' measured insertion loss at most the maximum curve from 0.01 GHz to 50 GHz (two pieces, meeting at 40 GHz)"
+       },
+       {
+        "name": "mated_il_min_curve",
+        "kind": "curve",
+        "bound": "min",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.0,
+           0.0656,
+           0.164,
+           0.0
+          ],
+          "scale": 1.0225
+         }
+        ],
+        "normative": true,
+        "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-4): the mated test fixtures' measured insertion loss at least the minimum curve from 0.01 GHz to 50 GHz"
+       }
+      ],
+      "deviation": {
+       "max_db": 0.15,
+       "f_min_ghz": 0.05,
+       "f_max_ghz": 40.0,
+       "max_step_ghz": 0.01,
+       "t_t_ns": 0.0085,
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "source": "IEEE Std 802.3ck-2022 162B.4.1: FOM_ILD of the mated test fixtures by 93A.4 with f_b 53.125 GHz, T_t 8.5 ps and f_r 0.75 f_b, the fitted insertion loss and the deviation over 0.05 GHz to 40 GHz, at most 0.15 dB",
+       "fit_source": "IEEE Std 802.3ck-2022 162B.4.1 names the fit's f_min (0.05 GHz) and f_max (40 GHz) but not its largest frequency step (93A.3's delta f): LinkElf's reading, the maximum frequency step of Table 162-20 (0.01 GHz), as for Clause 163's fixture",
+       "reading": "fom_ild",
+       "reading_source": "IEEE Std 802.3ck-2022 162B.4.1 bounds FOM_ILD itself (Equation (93A-56) with the weights of Equation (93A-57)), not the deviation at each frequency: the text reads one way"
+      },
+      "erl": {
+       "subclause": "162B.4.2",
+       "test_points": [
+        "HCB test connector",
+        "MCB test connector"
+       ],
+       "t_r_ns": 0.01,
+       "beta_x_ghz": 0.0,
+       "rho_x": 0.618,
+       "n_ui": 400,
+       "n_bx": 0,
+       "tukey": true,
+       "table": "IEEE Std 802.3ck-2022 Table 162B-1 (T_r, beta_x, rho_x, N, N_bx, T_fx, tw, DER_0)",
+       "baud_gbd": 53.125,
+       "f_r_baud": 0.75,
+       "n_levels": 4,
+       "samples_per_ui": 32,
+       "der0": 1e-05,
+       "com_table": "IEEE Std 802.3ck-2022 Table 162-20 (f_b, f_r = 0.75 f_b, L, M: the values Table 162B-1 does not give, by 162B.4.2; DER_0 is Table 162B-1's 1e-5)",
+       "t_fx": {
+        "rule": "table",
+        "value_ns": 0.0,
+        "source": "IEEE Std 802.3ck-2022 Table 162B-1: T_fx is 0 ns; its NOTE: the mated fixtures' test connector and line are not time-gated, so the whole fixture is included"
+       },
+       "limit_db": 10.3,
+       "limit_source": "IEEE Std 802.3ck-2022 162B.4.2: the mated test fixtures' ERL at least 10.3 dB",
+       "ends_source": "LinkElf's reading: 162B.4.2 names no test point for the mated test fixtures' ERL; a requirement stated with no end holds wherever it is measured, so both test connectors are judged (162B.4.4 and 162B.4.5 measure the return losses at each test fixture test interface)",
+       "com_exemption_db": null
+      },
+      "references": [
+       {
+        "board": "tp2_tp3",
+        "name": "ILdd_tfref",
+        "what": "the TP2 or TP3 test fixture's PCB reference insertion loss",
+        "equation": "(162B-1)",
+        "subclause": "162B.2.1",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.001,
+           0.24,
+           0.046,
+           0.0
+          ],
+          "scale": 1.02
+         }
+        ],
+        "at_ghz": 26.56,
+        "stated_at_db": null,
+        "source": "IEEE Std 802.3ck-2022 162B.2.1, Equation (162B-1), from 0.01 GHz to 50 GHz: the TP2 or TP3 test fixture's reference insertion loss; the effects of an actual fixture's difference from it are to be accounted for in the measurements (no limit)"
+       },
+       {
+        "board": "cable_assembly",
+        "name": "ILdd_catf",
+        "what": "the cable assembly test fixture's PCB and test point reference insertion loss",
+        "equation": "(162B-2)",
+        "subclause": "162B.3.1",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           -0.00125,
+           0.12,
+           0.0575,
+           0.0
+          ],
+          "scale": 1.073
+         }
+        ],
+        "at_ghz": 26.56,
+        "stated_at_db": null,
+        "source": "IEEE Std 802.3ck-2022 162B.3.1, Equation (162B-2), from 0.01 GHz to 50 GHz: the cable assembly test fixture's reference insertion loss; the effects of an actual fixture's difference from it are to be accounted for in the measurements (no limit)"
+       },
+       {
+        "board": "mated",
+        "name": "ILdd_MTFref",
+        "what": "the mated test fixtures' reference insertion loss",
+        "equation": "(162B-5)",
+        "subclause": "162B.4.1",
+        "segments": [
+         {
+          "f_ghz": [
+           0.01,
+           50.0
+          ],
+          "closed": [
+           true,
+           true
+          ],
+          "coeffs": [
+           0.0,
+           0.8153,
+           0.0,
+           0.003405
+          ]
+         }
+        ],
+        "at_ghz": 26.56,
+        "stated_at_db": 6.6,
+        "source": "IEEE Std 802.3ck-2022 162B.4.1, Equation (162B-5), from 0.01 GHz to 50 GHz: the mated test fixtures' reference insertion loss (between the limits of Equations (162B-3) and (162B-4); a reference, no limit)",
+        "stated_source": "IEEE Std 802.3ck-2022 162B.1: the mated test fixtures' reference insertion loss is 6.6 dB at 26.56 GHz by Equation (162B-5) (6.604 dB unrounded)"
+       }
+      ],
+      "uses": [
+       {
+        "measurement": "the module output at TP4 and input at TP1 (120G.3.2, 120G.3.4)",
+        "board": "cable_assembly",
+        "source": "IEEE Std 802.3ck-2022 120G.5.4: the module's measurements at TP4 and TP1 are made with the MCB, which performs the function of the cable assembly test fixture of 162B.3"
+       }
+      ],
+      "not_judged": [
+       {
+        "subclause": "162B.4.3",
+        "what": "the mated test fixtures' common-mode to differential-mode insertion loss in both directions, at least Equation (162B-6)",
+        "why": "common-mode treatment is deferred",
+        "standing": "not covered",
+        "limit": {
+         "quantity": "ildc_db",
+         "bound": "min",
+         "equation": "(162B-6)",
+         "segments": [
+          {
+           "f_ghz": [
+            0.01,
+            20.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            30.0,
+            0.0,
+            -0.75,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            20.0,
+            50.0
+           ],
+           "closed": [
+            true,
+            true
+           ],
+           "coeffs": [
+            15.0,
+            0.0,
+            0.0,
+            0.0
+           ]
+          }
+         ],
+         "note": "the slope is 21/28 dB per GHz"
+        }
+       },
+       {
+        "subclause": "162B.4.4",
+        "what": "the mated test fixtures' common-mode to common-mode return loss at each test fixture test interface, at least Equation (162B-7)",
+        "why": "common-mode treatment is deferred",
+        "standing": "not covered",
+        "limit": {
+         "quantity": "rlcc_db",
+         "bound": "min",
+         "equation": "(162B-7)",
+         "segments": [
+          {
+           "f_ghz": [
+            0.01,
+            1.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            12.0,
+            0.0,
+            -9.0,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            1.0,
+            4.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            3.0,
+            0.0,
+            0.0,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            4.0,
+            30.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            2.6,
+            0.0,
+            0.1,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            30.0,
+            50.0
+           ],
+           "closed": [
+            true,
+            true
+           ],
+           "coeffs": [
+            9.5,
+            0.0,
+            -0.13,
+            0.0
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "subclause": "162B.4.5",
+        "what": "the mated test fixtures' common-mode to differential-mode return loss at each test fixture test interface, at least Equation (162B-8)",
+        "why": "common-mode treatment is deferred",
+        "standing": "not covered",
+        "limit": {
+         "quantity": "rldc_db",
+         "bound": "min",
+         "equation": "(162B-8)",
+         "segments": [
+          {
+           "f_ghz": [
+            0.01,
+            12.89
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            30.0,
+            0.0,
+            -1.1636927851047323,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            12.89,
+            35.0
+           ],
+           "closed": [
+            true,
+            false
+           ],
+           "coeffs": [
+            17.85,
+            0.0,
+            -0.225,
+            0.0
+           ]
+          },
+          {
+           "f_ghz": [
+            35.0,
+            50.0
+           ],
+           "closed": [
+            true,
+            true
+           ],
+           "coeffs": [
+            10.0,
+            0.0,
+            0.0,
+            0.0
+           ]
+          }
+         ],
+         "note": "the first piece's slope is 30/25.78 dB per GHz"
+        }
+       },
+       {
+        "subclause": "162B.4.6",
+        "what": "the SFP112 mated test fixtures' integrated near-end crosstalk noise voltage, less than 1.6 mV (Table 162B-3), with the parameters of Table 162B-2",
+        "why": "its method, IEEE Std 802.3-2022 110B.1.3.6, is not covered by LinkElf",
+        "standing": "text needed",
+        "limit": {
+         "quantity": "icn_next_mv",
+         "bound": "max",
+         "value": 1.6,
+         "strict": true,
+         "parameters": {
+          "f_b_gbd": 53.125,
+          "f_r_ghz": 39.84,
+          "a_nt_mv": 600.0,
+          "t_nt_ps": 8.5
+         },
+         "measured": "NEXT_loss(f) over uniformly spaced frequencies from 50 MHz to 40 GHz, at most 10 MHz apart",
+         "source": "IEEE Std 802.3ck-2022 162B.4.6, Tables 162B-2 and 162B-3"
+        }
+       },
+       {
+        "subclause": "162B.4.6",
+        "what": "the multi-lane mated test fixtures' integrated crosstalk noise voltages, MDFEXT less than 4.2 mV, MDNEXT less than 1.5 mV and in total less than 4.4 mV (Table 162B-5), with the parameters of Table 162B-4",
+        "why": "its method, Equations (92-44) to (92-48) of IEEE Std 802.3-2022 Clause 92, is not covered by LinkElf",
+        "standing": "text needed",
+        "limit": {
+         "quantity": "icn_mv",
+         "bound": "max",
+         "value": {
+          "mdfext": 4.2,
+          "mdnext": 1.5,
+          "total": 4.4
+         },
+         "strict": true,
+         "parameters": {
+          "f_b_gbd": 53.125,
+          "f_r_ghz": 39.84,
+          "a_nt_mv": 600.0,
+          "a_ft_mv": 600.0,
+          "t_nt_ps": 8.5,
+          "t_ft_ps": 8.5
+         },
+         "measured": "MDNEXT_loss(f) and MDFEXT_loss(f) over uniformly spaced frequencies from 50 MHz to 40 GHz, at most 10 MHz apart",
+         "source": "IEEE Std 802.3ck-2022 162B.4.6, Tables 162B-4 and 162B-5"
+        }
+       }
+      ],
+      "recommendations": []
+     },
+     "source": "IEEE Std 802.3ck-2022 120G.5.4: the host compliance board (HCB) performs the function of the TP2 or TP3 test fixture and its characteristics are 162B.2's, the module compliance board (MCB) the cable assembly test fixture's (162B.3), the mated compliance boards' 162B.4's (Equations (162B-1) to (162B-8), Tables 162B-1 to 162B-5), as for Clause 162"
+    },
+    "insertion_loss": {
+     "value": {
+      "device": "channel",
+      "path": "none: the recommended channel loss of 120G.4 is the host's profile's",
+      "rows": []
+     },
+     "source": "IEEE Std 802.3ck-2022 120G.4 (the host's profile holds it)"
+    }
+   }
+  }
+ ]
+}

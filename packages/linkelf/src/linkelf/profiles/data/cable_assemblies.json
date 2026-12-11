@@ -1,0 +1,224 @@
+{
+  "_doc": "The cable assembly types and MDIs of the twinaxial copper PMD clauses, and the crosstalk paths a cable assembly's COM takes by them (linkelf.profiles.cable_assemblies). One profile per clause, named as its electrical limits profile. 'values' holds each value with its source; 'tables' holds each table of the text cell by cell as printed (every cell a string, a dash as printed), with its title, subclause, printed page, and the file and its PDF page it was read from, so a test can read each table back; 'readings' says how a printed cell that cannot be taken as printed is read, and why. The loader parses the tables and checks them against each other when it reads them. Standards text is paraphrased, never quoted; the tables' cells are data. P802.3dj D3.3 is an unapproved draft: its profile has status 'draft'.",
+  "version": 1,
+  "profiles": [
+    {
+      "name": "802.3ck-2022-162-CR",
+      "title": "Clause 162's cable assemblies and MDIs: 100GBASE-CR1, 200GBASE-CR2, 400GBASE-CR4",
+      "document": "IEEE Std 802.3ck-2022",
+      "clause": "162",
+      "status": "published",
+      "interfaces": ["100GBASE-CR1", "200GBASE-CR2", "400GBASE-CR4"],
+      "values": {
+        "pmd_lanes": {"value": {"100GBASE-CR1": 1, "200GBASE-CR2": 2, "400GBASE-CR4": 4}, "unit": "lanes",
+                      "source": "IEEE Std 802.3ck-2022 162.2 (page 143): the three PMDs have one, two and four lanes"},
+        "mdi_connectors": {"value": {"100GBASE-CR1": ["SFP112", "SFP-DD112", "DSFP", "QSFP112", "QSFP-DD800", "OSFP"],
+                                     "200GBASE-CR2": ["SFP-DD112", "DSFP", "QSFP112", "QSFP-DD800", "OSFP"],
+                                     "400GBASE-CR4": ["QSFP112", "QSFP-DD800", "OSFP"]},
+                           "source": "IEEE Std 802.3ck-2022 162.12 (page 181): the MDI connectors specified for each PMD (six, five and three), specified in Annex 162C; 162C.1 (page 289) names the same per PMD"},
+        "connector_lanes": {"value": {"SFP112": 1, "SFP-DD112": 2, "DSFP": 2, "QSFP112": 4, "QSFP-DD800": 8, "OSFP": 8}, "unit": "lanes",
+                            "source": "IEEE Std 802.3ck-2022 162C.2.1 to 162C.2.6 (pages 295 to 300): SFP112 supports one lane, SFP-DD112 and DSFP up to two, QSFP112 up to four, QSFP-DD800 and OSFP up to eight"},
+        "plug_and_receptacle": {"value": "plug on the cable assembly, receptacle on the PMD",
+                                "source": "IEEE Std 802.3ck-2022 162C.1 (page 289): for each PMD the cable assembly connector is the MDI connector plug and the PMD connector its receptacle; Table 162D-1 (page 304) lists the six host receptacles and cable assembly plugs"},
+        "other_combinations": {"value": true,
+                               "source": "IEEE Std 802.3ck-2022 162D.1.1 (page 304): Tables 162D-2 to 162D-4 give cable assembly types by the plugs at each end and the supportable number of PMDs, and other combinations are possible"},
+        "crosstalk_rule": {"value": {"next": "the number of near-end paths of Table 162-22 by the MDI at the victim's end",
+                                     "fext": "the number of far-end paths of Table 162-22 by the MDIs at the victim's end and at the other end",
+                                     "k": "the paths are computed with k from 1 to n, n the table's number for the cable assembly type"},
+                           "source": "IEEE Std 802.3ck-2022 162.11.7.2 (page 180) with Table 162-22 (page 181) and Equations (162-26) and (162-27); 162.11.7.1.2 (page 179): the near-end paths include the PMD transmitter's own, the others are those of the other PMD transmitters connected to the same cable assembly"}
+      },
+      "tables": {
+        "162-22": {
+          "title": "Number of crosstalk paths used in COM", "subclause": "162.11.7.2", "page": 181,
+          "file": "IEEE802.3ck-2022_Clauses162-163.pdf", "file_page": 41, "role": "crosstalk_paths",
+          "columns": ["Victim (one end)", "NEXT", "FEXT (other end): SFP112", "FEXT (other end): SFP-DD112 or DSFP", "FEXT (other end): QSFP112",
+                      "FEXT (other end): QSFP-DD800 or OSFP"],
+          "groups": [["SFP112"], ["SFP-DD112", "DSFP"], ["QSFP112"], ["QSFP-DD800", "OSFP"]],
+          "rows": [["SFP112", "1", "0", "1", "3", "7"],
+                   ["SFP-DD112 or DSFP", "2", "1", "1", "3", "7"],
+                   ["QSFP112", "4", "3", "3", "3", "7"],
+                   ["QSFP-DD800 or OSFP", "8", "7", "7", "7", "7"]]
+        },
+        "162C-1": {
+          "title": "Number of PMDs supportable for each connector type", "subclause": "162C.1", "page": 289,
+          "file": "IEEE802.3ck-2022_Annex162B.pdf", "file_page": 10, "role": "pmds_per_connector",
+          "columns": ["MDI types", "100GBASE-CR1", "200GBASE-CR2", "400GBASE-CR4", "Reference"],
+          "rows": [["SFP112", "1", "—", "—", "162C.2.1"],
+                   ["SFP-DD112", "1,2", "1", "—", "162C.2.2"],
+                   ["DSFP", "1, 2", "1", "—", "162C.2.3"],
+                   ["QSFP112", "1, 2, 4", "1, 2", "1", "162C.2.4"],
+                   ["QSFP-DD800", "1, 2, 4, 8", "1, 2, 4", "1, 2", "162C.2.5"],
+                   ["OSFP", "1, 2, 4, 8", "1, 2, 4", "1, 2", "162C.2.6"]]
+        },
+        "162D-1": {
+          "title": "Host receptacles and cable assembly plugs", "subclause": "162D.1", "page": 304,
+          "file": "IEEE802.3ck-2022_Annex162C.pdf", "file_page": 15, "role": "receptacles_plugs",
+          "columns": ["Receptacle/Plugs", "Reference"],
+          "rows": [["SFP112", "162C.2.1"], ["SFP-DD112", "162C.2.2"], ["DSFP", "162C.2.3"], ["QSFP112", "162C.2.4"],
+                   ["QSFP-DD800", "162C.2.5"], ["OSFP", "162C.2.6"]]
+        },
+        "162D-2": {
+          "title": "100GBASE-CR1 cable assembly types and supportable number of PMDs", "subclause": "162D.1.1", "page": "304 to 305",
+          "file": "IEEE802.3ck-2022_Annex162C.pdf (page 304) and IEEE802.3ck-2022_Annex162D.pdf (page 305)", "file_page": "15 and 1",
+          "role": "cable_types", "pmd": "100GBASE-CR1",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["SFP112", "1", "SFP112", "1", "1"],
+                   ["SFP-DD112", "1", "SFP112", "2", "2"],
+                   ["DSFP", "1", "SFP112", "2", "2"],
+                   ["QSFP112", "1", "SFP112", "4", "4"],
+                   ["QSFP-DD800", "1", "SFP112", "8", "8"],
+                   ["OSFP", "1", "SFP112", "8", "8"],
+                   ["SFP-DD112", "1", "SFP-DD112", "1", "2"],
+                   ["DSFP", "1", "DSFP", "1", "2"],
+                   ["QSFP112", "1", "QSFP112", "1", "4"],
+                   ["QSFP-DD800", "1", "QSFP-DD800", "1", "8"],
+                   ["OSFP", "1", "OSFP", "1", "8"]]
+        },
+        "162D-3": {
+          "title": "200GBASE-CR2 cable assembly types and supportable number of PMDs", "subclause": "162D.1.1", "page": 305,
+          "file": "IEEE802.3ck-2022_Annex162D.pdf", "file_page": 1, "role": "cable_types", "pmd": "200GBASE-CR2",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["SFP-DD112", "1", "SFP-DD112", "1", "1"],
+                   ["SFP-DD112", "1", "DSFP", "1", "1"],
+                   ["QSFP112", "1", "SFP-DD112", "2", "2"],
+                   ["QSFP-DD800", "1", "112", "4", "4"],
+                   ["OSFP", "1", "SFP-DD112", "4", "4"],
+                   ["DSFP", "1", "DSFP", "1", "1"],
+                   ["QSFP112", "1", "DSFP", "2", "2"],
+                   ["QSFP-DD800", "1", "DSFP", "4", "4"],
+                   ["OSFP", "1", "DSFP", "4", "4"],
+                   ["QSFP112", "1", "QSFP112", "1", "2"],
+                   ["QSFP-DD800", "1", "QSFP-DD800", "1", "4"],
+                   ["QSFP-DD800", "1", "OSFP", "1", "4"],
+                   ["OSFP", "1", "OSFP", "1", "4"]],
+          "readings": [{"row": 4, "column": 3, "printed": "112", "read": "SFP-DD112",
+                        "why": "the cell is printed '112', which names no connector; read as SFP-DD112: the only connector of 200GBASE-CR2 (162.12, Table 162C-1) with two lanes other than DSFP, which has its own row with QSFP-DD800 (row 8), four of them carry QSFP-DD800's eight lanes as the row's four PMDs say, and the next row (OSFP) is the same type with SFP-DD112 printed whole; a text finding"}]
+        },
+        "162D-4": {
+          "title": "400GBASE-CR4 cable assembly types and supportable number of PMDs", "subclause": "162D.1.1", "page": 306,
+          "file": "IEEE802.3ck-2022_Annex162D.pdf", "file_page": 2, "role": "cable_types", "pmd": "400GBASE-CR4",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["QSFP112", "1", "QSFP112", "1", "1"],
+                   ["QSFP-DD800", "1", "QSFP112", "2", "2"],
+                   ["OSFP", "1", "QSFP112", "2", "2"],
+                   ["QSFP-DD800", "1", "QSFP-DD800", "1", "2"],
+                   ["QSFP-DD800", "1", "OSFP", "1", "2"],
+                   ["OSFP", "1", "OSFP", "1", "2"]]
+        }
+      },
+      "not_covered": [
+        {"what": "the connectors' mechanical drawings (Figures 162C-1 to 162C-12) and their MSA references", "subclause": "162C.2",
+         "why": "mechanical: no model or measurement of LinkElf reads a connector's geometry; only the connectors' names and lanes enter the cable assembly types and the crosstalk paths"},
+        {"what": "the PMD to connector signal assignments and the contact mappings (Tables 162C-2 to 162C-5)", "subclause": "162C.1, 162C.2",
+         "why": "which contacts carry which lane does not change the number of crosstalk paths of Table 162-22, the only use the COM makes of the MDI; a channel set's files are measured on whatever contacts they are"},
+        {"what": "the PICS of Annex 162C (162C.3)", "subclause": "162C.3",
+         "why": "a supplier's conformance statement, not a quantity: the compliance report lists requirements, not PICS items"}
+      ]
+    },
+    {
+      "name": "P802.3dj-D3.3-179-CR",
+      "title": "Clause 179's cable assemblies and MDIs: 200GBASE-CR1, 400GBASE-CR2, 800GBASE-CR4, 1.6TBASE-CR8 (draft)",
+      "document": "IEEE P802.3dj D3.3",
+      "clause": "179",
+      "status": "draft",
+      "interfaces": ["200GBASE-CR1", "400GBASE-CR2", "800GBASE-CR4", "1.6TBASE-CR8"],
+      "values": {
+        "pmd_lanes": {"value": {"200GBASE-CR1": 1, "400GBASE-CR2": 2, "800GBASE-CR4": 4, "1.6TBASE-CR8": 8}, "unit": "lanes",
+                      "source": "IEEE P802.3dj D3.3 179.3"},
+        "mdi_connectors": {"value": {"200GBASE-CR1": ["QSFP224", "QSFP-DD1600", "OSFP1600"],
+                                     "400GBASE-CR2": ["QSFP224", "QSFP-DD1600", "OSFP1600"],
+                                     "800GBASE-CR4": ["QSFP224", "QSFP-DD1600", "OSFP1600"],
+                                     "1.6TBASE-CR8": ["QSFP-DD1600", "OSFP1600"]},
+                           "source": "IEEE P802.3dj D3.3 179.12"},
+        "connector_lanes": {"value": {"QSFP224": 4, "QSFP-DD1600": 8, "OSFP1600": 8}, "unit": "lanes",
+                            "source": "IEEE P802.3dj D3.3 179C.2.1 to 179C.2.3"},
+        "plug_and_receptacle": {"value": "plug on the cable assembly, receptacle on the PMD",
+                                "source": "IEEE P802.3dj D3.3 179C.1"},
+        "other_combinations": {"value": true,
+                               "source": "IEEE P802.3dj D3.3 179D.1.1"},
+        "crosstalk_rule": {"value": {"next": "Table 179-25",
+                                     "fext": "Table 179-25",
+                                     "k": "Equation (178A-2); 179.11.4.2.1; Table 179-25"},
+                           "source": "IEEE P802.3dj D3.3 179.11.4.2.2"}
+      },
+      "tables": {
+        "179-25": {
+          "title": "Number of crosstalk paths used in calculation of COM", "subclause": "179.11.4.2.2", "page": 461,
+          "file": "P802.3dj_D3.3_Sep2026_Clauses178-179.pdf", "file_page": 70, "role": "crosstalk_paths",
+          "columns": ["Victim (one end)", "NEXT", "FEXT (other end): QSFP224", "FEXT (other end): QSFP-DD1600 or OSFP1600"],
+          "groups": [["QSFP224"], ["QSFP-DD1600", "OSFP1600"]],
+          "rows": [["QSFP224", "4", "3", "7"],
+                   ["QSFP-DD1600 or OSFP1600", "8", "7", "7"]]
+        },
+        "179C-1": {
+          "title": "Number of PMDs supportable for each connector type", "subclause": "179C.1", "page": 963,
+          "file": "P802.3dj_D3.3_Sep2026_Annexes179C-179D.pdf", "file_page": 1, "role": "pmds_per_connector",
+          "columns": ["MDI connector type", "200GBASE-CR1", "400GBASE-CR2", "800GBASE-CR4", "1.6TBASE-CR8", "Reference"],
+          "rows": [["QSFP224", "1, 2, 4", "1, 2", "1", "—", "179C.2.1"],
+                   ["QSFP-DD1600", "1, 2, 4, 8", "1, 2, 4", "1, 2", "1", "179C.2.2"],
+                   ["OSFP1600", "1, 2, 4, 8", "1, 2, 4", "1, 2", "1", "179C.2.3"]]
+        },
+        "179D-1": {
+          "title": "Host receptacles and cable assembly plugs", "subclause": "179D.1", "page": 974,
+          "file": "P802.3dj_D3.3_Sep2026_Annexes179C-179D.pdf", "file_page": 12, "role": "receptacles_plugs",
+          "columns": ["Receptacle/Plugs", "Reference"],
+          "rows": [["QSFP224", "179C.2.1"], ["QSFP-DD1600", "179C.2.2"], ["OSFP1600", "179C.2.3"]]
+        },
+        "179D-2": {
+          "title": "200GBASE-CR1 cable assembly types and supportable number of PMDs", "subclause": "179D.1.1", "page": 974,
+          "file": "P802.3dj_D3.3_Sep2026_Annexes179C-179D.pdf", "file_page": 12, "role": "cable_types", "pmd": "200GBASE-CR1",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["QSFP224", "1", "QSFP224", "1", "4"],
+                   ["QSFP-DD1600", "1", "QSFP-DD1600", "1", "8"],
+                   ["QSFP-DD1600", "1", "OSFP1600", "1", "8"],
+                   ["OSFP1600", "1", "OSFP1600", "1", "8"]]
+        },
+        "179D-3": {
+          "title": "400GBASE-CR2 cable assembly types and supportable number of PMDs", "subclause": "179D.1.1", "page": 975,
+          "file": "P802.3dj_D3.3_Sep2026_Annexes179C-179D.pdf", "file_page": 13, "role": "cable_types", "pmd": "400GBASE-CR2",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["QSFP224", "1", "QSFP224", "1", "2"],
+                   ["QSFP-DD1600", "1", "QSFP-DD1600", "1", "4"],
+                   ["QSFP-DD1600", "1", "OSFP1600", "1", "4"],
+                   ["OSFP1600", "1", "OSFP1600", "1", "4"]]
+        },
+        "179D-4": {
+          "title": "800GBASE-CR4 cable assembly types and supportable number of PMDs", "subclause": "179D.1.1", "page": 975,
+          "file": "P802.3dj_D3.3_Sep2026_Annexes179C-179D.pdf", "file_page": 13, "role": "cable_types", "pmd": "800GBASE-CR4",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["QSFP224", "1", "QSFP224", "1", "1"],
+                   ["QSFP-DD1600", "1", "QSFP224", "2", "2"],
+                   ["OSFP1600", "1", "QSFP224", "2", "2"],
+                   ["QSFP-DD1600", "1", "QSFP-DD1600", "1", "2"],
+                   ["QSFP-DD1600", "1", "OSFP1600", "1", "2"],
+                   ["OSFP1600", "1", "OSFP1600", "1", "2"]]
+        },
+        "179D-5": {
+          "title": "1.6TBASE-CR8 cable assembly types and supportable number of PMDs", "subclause": "179D.1.1", "page": 975,
+          "file": "P802.3dj_D3.3_Sep2026_Annexes179C-179D.pdf", "file_page": 13, "role": "cable_types", "pmd": "1.6TBASE-CR8",
+          "columns": ["One end: Receptacle/Plug", "One end: Number", "Other end(s): Receptacle/Plug", "Other end(s): Number",
+                      "Supportable PMDs: Number"],
+          "rows": [["QSFP-DD1600", "1", "QSFP-DD1600", "1", "1"],
+                   ["QSFP-DD1600", "1", "OSFP1600", "1", "1"],
+                   ["OSFP1600", "1", "OSFP1600", "1", "1"]]
+        }
+      },
+      "not_covered": [
+        {"what": "Figures 179C-1 to 179C-6", "subclause": "179C.2",
+         "why": "mechanical: no model or measurement of LinkElf reads a connector's geometry; only the connectors' names and lanes enter the cable assembly types and the crosstalk paths"},
+        {"what": "Tables 179C-2 to 179C-4", "subclause": "179C.1, 179C.2",
+         "why": "Table 179-25"},
+        {"what": "the PICS of Annex 179C; 179C.3", "subclause": "179C.3",
+         "why": "a supplier's conformance statement, not a quantity: the compliance report lists requirements, not PICS items"},
+        {"what": "Annex 179A (informative: the host channel at TP0d and TP5d)", "subclause": "179A",
+         "why": "not covered by LinkElf: Annex 162A; Clause 162; Clause 179", "standing": "text needed"}
+      ]
+    }
+  ]
+}

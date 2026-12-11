@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+*.ipynb_checkpoints
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Large data: fetched by scripts, never committed
+data/**
+!data/*.py
+!data/*.sh
+*.s[0-9]*p
+*.h5
+*.zarr/
+*.parquet
+
+# Local run and asset stores (top-level only)
+.linkelf/
+/runs/
+/assets/
+
+# Secrets
+.env
+*.pem
+
+# The manual's build outputs
+docs/reference/_build/
+docs/reference/generated/
+docs/reference/api/generated/
+docs/reference/auto_examples/
+docs/reference/gen_modules/
+docs/reference/sg_execution_times.rst

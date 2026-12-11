@@ -1,0 +1,21 @@
+[project]
+name = "link-elf-workspace"
+version = "0.0.0"
+requires-python = ">=3.11,<3.14"
+description = "LinkElf workspace root"
+dependencies = ["linkelf"]
+
+[tool.uv.workspace]
+members = ["packages/linkelf"]
+
+[tool.uv.sources]
+linkelf = { workspace = true }
+
+[dependency-groups]
+docs = [
+    "matplotlib>=3.9",
+    "numpydoc>=1.8",
+    "pydata-sphinx-theme>=0.16",
+    "sphinx>=8",
+    "sphinx-gallery>=0.18",
+]

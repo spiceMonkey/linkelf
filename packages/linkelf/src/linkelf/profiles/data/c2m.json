@@ -1,0 +1,218 @@
+{
+  "_doc": "The chip-to-module interfaces' eye opening and stressed input profiles (linkelf.profiles.c2m): per side of IEEE Std 802.3ck-2022 Annex 120G (the host and the module of 100GAUI-1, 200GAUI-2 and 400GAUI-4 C2M), the reference receiver of the eye opening measurement (120G.5.2, Table 120G-11: the receiver noise filter's bandwidth, the continuous-time filter's zero and poles and its permitted gain combinations per test point, the DFE's length and normalized limits, the input-referred noise; the linear fit of 162.9.4.1.1; the reference clock recovery unit; the window and weighting of Equation (120G-6)), the eye height and VEC limits at the side's output test point (Tables 120G-1 and 120G-3), the reference host channel of the module output's near-end and far-end measurements (120G.3.2.2.1, Table 120G-5, on the PCB model of 162.11.7.1.1 and Table 162-21), the modes (Table 120G-4), the input's voltage tolerance (Tables 120G-7 and 120G-9), the stressed input calibration and test (120G.3.3.5 and Table 120G-8 for the host; 120G.3.4.3 and Table 120G-10 for the module, with its high-loss channel of Equations (120G-3) and (120G-4)), the bit error ratio of 120G.1.1, and what the profile does not judge with why. Values carry their source, paraphrased: nothing is quoted. What the text takes from 802.3-2022 Annex 120E (the eye's reading of 120E.4.2 and Equation (120E-4), the signal levels of 120E.3.1.2, the transition time of 120E.3.1.5) and from 802.3-2022 86A.5.3.2 (the termination mismatch) is cited there; a reading the text leaves to the reader says so. A gain row 'g_dc_rows' gives g_DC's (minimum, maximum, step) for the g_DC2 values in 'g_dc2' ([low, high], 'closed' saying whether each end is in it).",
+  "version": 1,
+  "profiles": [
+    {
+      "name": "802.3ck-2022-120G-C2M-host",
+      "title": "100GAUI-1, 200GAUI-2, 400GAUI-4 C2M host: output at TP1a, input at TP4a (stressed input calibrated at TP4)",
+      "document": "IEEE Std 802.3ck-2022",
+      "clause": "120G",
+      "side": "host",
+      "interfaces": ["100GAUI-1 C2M", "200GAUI-2 C2M", "400GAUI-4 C2M"],
+      "status": "published",
+      "values": {
+        "baud_gbd": {"value": 53.125, "unit": "GBd", "source": "IEEE Std 802.3ck-2022 120G.1 and Table 120G-11: the nominal signaling rate of each lane is 53.125 GBd"},
+        "output_test_point": {"value": "TP1a", "source": "IEEE Std 802.3ck-2022 120G.2 and 120G.3.1: the host output is verified at TP1a, the output of the host compliance board (HCB: the TP2 or TP3 test fixture of 162B.2, by 162B.1 and 120G.5.4)"},
+        "input_test_point": {"value": "TP4a", "source": "IEEE Std 802.3ck-2022 120G.2 and Table 120G-7: the host input is verified at TP4a, the input of the host compliance board (HCB: the TP2 or TP3 test fixture of 162B.2, by 162B.1 and 120G.5.4); its stressed signal is calibrated at TP4 (120G.3.3.5.1)"},
+        "modes": {"value": {"modes": ["short", "long"], "host_interfaces": {"100GAUI-1 C2M": ["100GAUI-1-S C2M", "100GAUI-1-L C2M"], "200GAUI-2 C2M": ["200GAUI-2-S C2M", "200GAUI-2-L C2M"], "400GAUI-4 C2M": ["400GAUI-4-S C2M", "400GAUI-4-L C2M"]}}, "source": "IEEE Std 802.3ck-2022 120G.3.2.1 and Table 120G-4: the module's output modes short and long, and the host electrical interface each maps to; the host requests one of them (Table 120G-1, footnote b)"},
+        "eye_receiver": {
+          "value": {
+            "f_r_baud": 0.75,
+            "f_z_ghz": 12.58,
+            "f_p1_ghz": 20.0,
+            "f_p2_ghz": 28.0,
+            "f_lf_baud": 0.025,
+            "gains": {
+              "TP1a": {"g_dc2": [-3.0, 0.0, 0.5], "g_dc_rows": [
+                {"g_dc2": [0.0, 0.0], "closed": [true, true], "g_dc": [-9.0, -2.0, 1.0]},
+                {"g_dc2": [-1.0, 0.0], "closed": [true, false], "g_dc": [-11.0, -2.0, 1.0]},
+                {"g_dc2": [-2.0, -1.0], "closed": [true, false], "g_dc": [-10.0, -4.0, 1.0]},
+                {"g_dc2": [-3.0, -2.0], "closed": [true, false], "g_dc": [-9.0, -4.0, 1.0]}]},
+              "TP4 near-end": {"g_dc2": [-2.0, 0.0, 0.5], "g_dc_rows": [{"g_dc2": [-2.0, 0.0], "closed": [true, true], "g_dc": [-5.0, -1.0, 1.0]}]},
+              "TP4 far-end": {"g_dc2": [-3.0, -1.0, 0.5], "g_dc_rows": [{"g_dc2": [-3.0, -1.0], "closed": [true, true], "g_dc": [-9.0, -2.0, 1.0]}]}
+            },
+            "n_b": 4,
+            "b_max": [0.4, 0.15, 0.1, 0.1],
+            "b_min": [0.1, -0.15, -0.05, -0.05],
+            "eta0_v2_per_ghz": 4.1e-8,
+            "fit_np": 200,
+            "fit_dp": 3,
+            "min_samples_per_ui": 32,
+            "cru_corner_mhz": 4.0,
+            "sigma_r_ui": 0.02,
+            "window_ui": 0.05,
+            "probability": 1e-5,
+            "sources": {
+              "receiver": "IEEE Std 802.3ck-2022 120G.5.2 and Table 120G-11: the reference receiver has the input-referred noise, the continuous-time filter of 93A.1.4.3, the receiver noise filter of 93A.1.4.1 and the decision feedback equalizer of 93A.1.6, with f_r of 0.75 f_b, f_z of 12.58 GHz at g_DC = 0, poles of 20 GHz and 28 GHz, f_LF of f_b / 40, a 4 UI DFE and eta_0 of 4.1e-8 V^2/GHz",
+              "gains": "IEEE Std 802.3ck-2022 Table 120G-11: g_DC2 from -3 dB to 0 dB in 0.5 dB steps at TP1a, with g_DC from -2 dB to -9 dB at g_DC2 = 0, to -11 dB for g_DC2 from -1 dB up to (not including) 0, from -4 dB to -10 dB for g_DC2 from -2 dB up to -1 dB, from -4 dB to -9 dB for g_DC2 from -3 dB up to -2 dB; at TP4 near-end g_DC from -5 dB to -1 dB and g_DC2 from -2 dB to 0 dB; at TP4 far-end g_DC from -9 dB to -2 dB and g_DC2 from -3 dB to -1 dB; g_DC in 1 dB steps, g_DC2 in 0.5 dB steps",
+              "dfe": "IEEE Std 802.3ck-2022 Table 120G-11: the normalized DFE coefficient limits, maximum 0.4, 0.15, 0.1, 0.1 and minimum 0.1, -0.15, -0.05, -0.05 for n = 1, 2, 3 and 4 (the minimum of n = 1 is printed positive)",
+              "fit": "IEEE Std 802.3ck-2022 120G.5.2 c): the linear fit pulse by 162.9.4.1.1 with M as captured, D_p of 3 and N_p of 200; 162.9.4.1.1 takes M of at least 32",
+              "cru": "IEEE Std 802.3ck-2022 120G.5.2 a): a clock recovery unit with a 4 MHz corner and a 20 dB per decade slope",
+              "window": "IEEE Std 802.3ck-2022 120G.5.2 h) and Equations (120G-6) to (120G-10): the samples within t_s +- 0.05 UI, weighted by a Gaussian of sigma_r 0.02 UI and normalized over the set",
+              "probability": "IEEE Std 802.3-2022 120E.4.2 steps 4) to 6), which 802.3ck-2022 120G.5.2 h) takes: each eye's height and centre read where its cumulative distributions reach 1e-5",
+              "rule": "IEEE Std 802.3ck-2022 120G.5.2: the values reported are those of the combination of g_DC and g_DC2 with the least VEC among those whose eye height meets the interface's eye height (min)"
+            }
+          },
+          "source": "IEEE Std 802.3ck-2022 120G.5.2, Table 120G-11 (every parameter applies at TP1a, TP4 far-end and TP4 near-end unless the table says otherwise)"
+        },
+        "eye_limits": {"value": {"TP1a": {"eye_height_min_mv": 10.0, "vec_max_db": 12.0, "subclause": "120G.3.1.5", "source": "IEEE Std 802.3ck-2022 120G.3.1, Table 120G-1: the host output's eye height at least 10 mV and VEC at most 12 dB at TP1a, by 120G.3.1.5 and the method of 120G.5.2"}}, "source": "IEEE Std 802.3ck-2022 Table 120G-1"},
+        "eye_crosstalk": {"value": {"test_point": "TP4", "pp_mv": 845.0, "transition_time_ps": 8.5, "patterns": ["PRBS13Q", "PRBS31Q"]}, "source": "IEEE Std 802.3ck-2022 120G.3.1.5: the counter-propagating crosstalk generator is calibrated at TP4 through the test system of 120G.3.1 to 845 mV peak to peak and a transition time of 8.5 ps, and is asynchronous to the host output"},
+        "reference_host_channel": {
+          "value": {"pcb": {"gamma0_per_mm": 0.0, "a1_sqrt_ns_per_mm": 3.8206e-4, "a2_ns_per_mm": 9.5909e-5, "tau_ns_per_mm": 5.79e-3, "z_c_ohm": 100.0, "z0_ohm": 50.0},
+                    "c0_nf": 0.0, "c1_nf": 0.0,
+                    "lengths_mm": {"short": {"near-end": 0.0, "far-end": 133.0}, "long": {"near-end": 80.0, "far-end": 244.7}}},
+          "source": "IEEE Std 802.3ck-2022 120G.3.2.2.1 and Table 120G-5: the reference host channel is the host receiver PCB path S(HOSPR) of 162.11.7.1.1 (Equation (162-24); the line of Equations (93A-13) and (93A-14) with Table 162-21's values) with C_0 and C_1 both 0 nF and z_p of 0 mm (short, near-end), 133 mm (short, far-end), 80 mm (long, near-end) and 244.7 mm (long, far-end)"
+        },
+        "observation_bw_ghz": {"value": 40.0, "unit": "GHz", "source": "IEEE Std 802.3ck-2022 120G.3.1 and 120G.3.1.4: a fourth-order Bessel-Thomson response of 40 GHz for the output signal measurements unless stated otherwise, and for the transition time in place of 120E.3.1.5's 33 GHz"},
+        "output_transition_time": {"value": {"min_ps": {"short": 10.0, "long": 15.0}, "by": "requested_mode", "pattern": "PRBS13Q", "fractions": [0.2, 0.8], "edge_reference": "crossing"}, "unit": "ps", "source": "IEEE Std 802.3ck-2022 Table 120G-1 and 120G.3.1.4: the host output's transition time at least 10 ps when the host requests short mode and 15 ps when it requests long mode (Table 120G-1, footnote b), defined by IEEE Std 802.3-2022 120E.3.1.5 (the 20 % to 80 % time of the rise in PRBS13Q's symbols 1820 to 1825 and the fall in 2086 to 2091, the run of seven threes counted 1 to 7, the 0 % and 100 % levels the mean signal from -1.5 UI to -1 UI and 1.5 UI to 2 UI about the edge) observed through 120G.3.1.4's 40 GHz response. LinkElf: the faster of the two edges judged, the windows placed about the edge's midpoint crossing ('crossing'; 'boundary' about the nominal symbol boundary), the capture's repetitions averaged"},
+        "termination_mismatch": {"value": {"max_pct": 10.0, "port_ohm": 100.0, "points": {"transmitter": "TP1a", "receiver": "TP4a"}}, "unit": "%", "source": "IEEE Std 802.3ck-2022 Tables 120G-1 and 120G-7 and 120G.3.1.3: the differential termination mismatch of the host output (at TP1a) and input (at TP4a) at most 10 %, defined by IEEE Std 802.3-2022 86A.5.3.2 (Equation (86A-10) from the two low-frequency impedances to common; measured by Equation (86A-11) with the test tone of Figure 86A-6 for a 100 ohm port); 802.3-2022 120E.3.1.4 points there too"},
+        "voltage_tolerance_test": {"value": {"test_point": "TP4", "pattern_levels": "PRBS13Q", "pattern": "PRBS31Q", "level_tolerance": 0.005, "rj": "initial_jitter", "equalization": "no equalization", "confidence": 0.99, "rates": "nominal"}, "source": "IEEE Std 802.3ck-2022 120G.3.3 and Table 120G-7: the host input tolerates a differential peak-to-peak input voltage of at least 600 mV (short mode) or 845 mV (long mode) at TP4, its signal levels by 120G.5.1 and IEEE Std 802.3-2022 120E.3.1.2 (the differential voltage the difference of the two single-ended voltages, measured on PRBS13Q); neither annex states a procedure. LinkElf's reading, by the nearest stated procedure, the receiver amplitude tolerance of 802.3ck-2022 162.9.5.2: the stressed input's pattern generator with no equalization (120G.3.3.5.1) and its initial random jitter (Table 120F-1's J_RMS, 120G.3.3.5.2 c)), no sinusoid and no crosstalk, its amplitude set so that the record's peak-to-peak on PRBS13Q (93.8.1.3) through the 40 GHz response of 120G.3.1 is the tolerance at TP4, within 0.5 %, then PRBS31Q into the receiver under test at the nominal rate, the BER of 120G.1.1 proven at a confidence of 0.99"},
+        "input_voltage_tolerance": {"value": {"test_point": "TP4", "pp_min_mv": {"short": 600.0, "long": 845.0}}, "source": "IEEE Std 802.3ck-2022 Table 120G-7: the host input's differential peak-to-peak input voltage tolerance at least 600 mV for short mode and 845 mV for long mode, at TP4 (signal levels of 120G.5.1, by IEEE Std 802.3-2022 120E.3.1.2)"},
+        "ber_max": {"value": 1e-5, "source": "IEEE Std 802.3ck-2022 120G.1.1: the bit error ratio through the PMA (Clause 135 for 100GAUI-1 C2M, Clause 120 for 200GAUI-2 and 400GAUI-4 C2M) less than 1e-5"},
+        "stressed_input_test": {"value": {"pattern": "PRBS31Q", "requires": "modes", "rates": "ends_and_nominal", "confidence": 0.99, "min_periods": 1, "max_offset_ui": 2.75}, "source": "IEEE Std 802.3ck-2022 120G.3.3.5 and 120G.3.3.5.3: the host under test meets the BER of 120G.1.1 in the mode it requests, with each of the six sinusoidal jitter cases of Table 162-17, at any signaling rate of Table 120G-7, on PRBS31Q (or scrambled idle or another valid signal), the BER the bit errors over the bits received; the crosstalk generator of the calibration replaced by the host's own output. LinkElf: the rate range run at its two ends and its nominal rate, a verdict proven at a confidence of 0.99, each case counted over at least one whole period of its jitter, the generator's jittered hold built for 2.75 UI (the largest case's peak is 2.5 UI)"},
+        "generator_equalizations": {"value": {"no equalization": [1.0], "de-emphasis 0.1": [0.9, -0.1], "pre-shoot 0.1": [-0.1, 0.9], "post +0.05": [0.95, 0.05], "pre-shoot 0.025, post +0.05": [-0.025, 0.925, 0.05], "pre-shoot 0.05, post +0.1": [-0.05, 0.85, 0.1]}, "source": "IEEE Std 802.3ck-2022 120G.3.3.5.1, 120G.3.3.5.2 g) and 120G.3.4.3.2 h): the pattern generator's output equalization is the five-tap model of Figure 120F-3, its coefficients not specified (no equalization: c(0) = 1, the others 0), adjusted with the amplitude and random jitter until the calibration's conditions are met. LinkElf's choice of points: no equalization, a de-emphasis of 0.1, a pre-shoot of 0.1, a post-cursor of +0.05, and a pre-shoot of 0.025 or 0.05 with a post-cursor of +0.05 or +0.1, taps from the first precursor on, the main tap the rest of a sum of magnitudes of 1: pre-shoot and post-cursor together, as the model allows; with the generator's edge by 120G.3.1.4 the eyes with little first post-cursor (the host's near end, the module's low-loss case) need a post-cursor"},
+        "stressed_input": {
+          "value": {
+            "calibrated_at": "TP4",
+            "applied_at": "TP4a",
+            "pattern_generator_transition_time_ps": 9.0,
+            "jtol_cases": "802.3ck-2022-162",
+            "calibration_case": "F",
+            "eye_height_target_mv": 15.0,
+            "vec_min_db": 12.0,
+            "vec_max_db": 12.5,
+            "far_end": "TP4 far-end",
+            "near_end": "TP4 near-end",
+            "near_end_vec_max_db": 12.0,
+            "near_end_eye_height_min_mv": 15.0,
+            "crosstalk_pp_mv": 750.0,
+            "crosstalk_transition_time_ps": {"short": 10.0, "long": 15.0},
+            "initial_jitter": {"jrms_ui": 0.023, "j4u_ui": 0.128, "eoj_ui": 0.025, "source": "IEEE Std 802.3ck-2022 120G.3.3.5.2 c): random and bounded uncorrelated jitter added so that the jitter at TP4a approximates J_RMS (max) and J4u (max) and the even-odd jitter meets its maximum of Table 120F-1 (0.023 UI, 0.128 UI, 0.025 UI)"},
+            "bounded_uncorrelated_jitter": {"prbs": ["PRBS7", "PRBS9"], "rate_fraction": 0.05, "corner_mhz": [150.0, 300.0], "source": "IEEE Std 802.3ck-2022 120G.3.3.5.1: bounded uncorrelated jitter may be made by a low-pass filtered PRBS7 or PRBS9 at about 1/20 of the signaling rate, the filter of 20 dB per decade with its corner between 150 MHz and 300 MHz"},
+            "pattern": "PRBS13Q",
+            "test_patterns": ["PRBS31Q", "scrambled idle"],
+            "no_equalization": "c(0) = 1, every other coefficient 0"
+          },
+          "source": "IEEE Std 802.3ck-2022 120G.3.3.5 to 120G.3.3.5.3 and Table 120G-8: the stressed signal, applied at TP4a and calibrated at TP4 through the reference host channel of the requested mode's far end (Table 120G-5) and the reference receiver of 120G.5.2, the pattern generator's transition time 9 ps with no equalization (120G.3.1.4: 802.3-2022 120E.3.1.5 through a 40 GHz response; LinkElf's generator edge is the Gaussian of Equation (93A-46) whose transition time so read is 9 ps), sinusoidal jitter of Case F of Table 162-17 during calibration, random and bounded uncorrelated jitter, crosstalk of 750 mV and 10 ps (short) or 15 ps (long); the amplitude and random jitter adjusted (with the generator's equalization and the reference receiver set for the least far-end VEC) until the far-end eye height of the smallest eye is 15 mV, VEC within 12 dB to 12.5 dB, and the near-end VEC and eye height and the peak-to-peak voltage within Table 120G-3, the voltage at TP4 not above the input voltage tolerance of Table 120G-7; the test at each case of Table 162-17 at any signaling rate of Table 120G-7, the BER of 120G.1.1"
+        },
+        "not_judged": {"value": [
+          {"subclause": "120G.3.1.1", "what": "the host output's common-mode to differential-mode return loss, Equation (120G-1)", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.1 (120G.5.1)", "what": "the host output's single-ended output voltage, -0.4 V to 3.3 V, and its peak-to-peak AC common-mode voltage, VCM_LF 32 mV and VCM_FB 80 mV", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.3.2", "what": "the host input's AC common-mode voltage tolerance, VCM_LF 32 mV and VCM_FB 80 mV", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.3.3", "what": "the host input's differential-mode to common-mode return loss, Equation (120G-2)", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.3 (Table 120G-7)", "what": "the common-mode voltage the host generates at TP4a, -0.3 V to 2.8 V", "why": "common-mode treatment is deferred"}
+        ], "source": "IEEE Std 802.3ck-2022 120G.3.1 and 120G.3.3"}
+      }
+    },
+    {
+      "name": "802.3ck-2022-120G-C2M-module",
+      "title": "100GAUI-1, 200GAUI-2, 400GAUI-4 C2M module: output at TP4 (near-end and far-end, short and long modes), input at TP1 (stressed input calibrated at TP1a)",
+      "document": "IEEE Std 802.3ck-2022",
+      "clause": "120G",
+      "side": "module",
+      "interfaces": ["100GAUI-1 C2M", "200GAUI-2 C2M", "400GAUI-4 C2M"],
+      "status": "published",
+      "values": {
+        "baud_gbd": {"value": 53.125, "unit": "GBd", "source": "IEEE Std 802.3ck-2022 120G.1 and Table 120G-11: the nominal signaling rate of each lane is 53.125 GBd"},
+        "output_test_point": {"value": "TP4", "source": "IEEE Std 802.3ck-2022 120G.2 and 120G.3.2: the module output is verified at TP4, the output of the module compliance board (MCB: the cable assembly test fixture of 162B.3, by 120G.5.4)"},
+        "input_test_point": {"value": "TP1", "source": "IEEE Std 802.3ck-2022 120G.2 and Table 120G-9: the module input is verified at TP1, the input of the module compliance board (MCB: the cable assembly test fixture of 162B.3, by 120G.5.4); its stressed signal is calibrated at TP1a (120G.3.4.3.1)"},
+        "modes": {"value": {"modes": ["short", "long"], "host_interfaces": {"100GAUI-1 C2M": ["100GAUI-1-S C2M", "100GAUI-1-L C2M"], "200GAUI-2 C2M": ["200GAUI-2-S C2M", "200GAUI-2-L C2M"], "400GAUI-4 C2M": ["400GAUI-4-S C2M", "400GAUI-4-L C2M"]}}, "source": "IEEE Std 802.3ck-2022 120G.3.2.1 and Table 120G-4: the module output supports both modes, short and long, and meets the eye height and VEC limits of Table 120G-3 in each, at the near end and the far end"},
+        "eye_receiver": {
+          "value": {
+            "f_r_baud": 0.75,
+            "f_z_ghz": 12.58,
+            "f_p1_ghz": 20.0,
+            "f_p2_ghz": 28.0,
+            "f_lf_baud": 0.025,
+            "gains": {
+              "TP1a": {"g_dc2": [-3.0, 0.0, 0.5], "g_dc_rows": [
+                {"g_dc2": [0.0, 0.0], "closed": [true, true], "g_dc": [-9.0, -2.0, 1.0]},
+                {"g_dc2": [-1.0, 0.0], "closed": [true, false], "g_dc": [-11.0, -2.0, 1.0]},
+                {"g_dc2": [-2.0, -1.0], "closed": [true, false], "g_dc": [-10.0, -4.0, 1.0]},
+                {"g_dc2": [-3.0, -2.0], "closed": [true, false], "g_dc": [-9.0, -4.0, 1.0]}]},
+              "TP4 near-end": {"g_dc2": [-2.0, 0.0, 0.5], "g_dc_rows": [{"g_dc2": [-2.0, 0.0], "closed": [true, true], "g_dc": [-5.0, -1.0, 1.0]}]},
+              "TP4 far-end": {"g_dc2": [-3.0, -1.0, 0.5], "g_dc_rows": [{"g_dc2": [-3.0, -1.0], "closed": [true, true], "g_dc": [-9.0, -2.0, 1.0]}]}
+            },
+            "n_b": 4,
+            "b_max": [0.4, 0.15, 0.1, 0.1],
+            "b_min": [0.1, -0.15, -0.05, -0.05],
+            "eta0_v2_per_ghz": 4.1e-8,
+            "fit_np": 200,
+            "fit_dp": 3,
+            "min_samples_per_ui": 32,
+            "cru_corner_mhz": 4.0,
+            "sigma_r_ui": 0.02,
+            "window_ui": 0.05,
+            "probability": 1e-5,
+            "sources": {
+              "receiver": "IEEE Std 802.3ck-2022 120G.5.2 and Table 120G-11: the reference receiver has the input-referred noise, the continuous-time filter of 93A.1.4.3, the receiver noise filter of 93A.1.4.1 and the decision feedback equalizer of 93A.1.6, with f_r of 0.75 f_b, f_z of 12.58 GHz at g_DC = 0, poles of 20 GHz and 28 GHz, f_LF of f_b / 40, a 4 UI DFE and eta_0 of 4.1e-8 V^2/GHz",
+              "gains": "IEEE Std 802.3ck-2022 Table 120G-11: g_DC2 from -3 dB to 0 dB in 0.5 dB steps at TP1a, with g_DC from -2 dB to -9 dB at g_DC2 = 0, to -11 dB for g_DC2 from -1 dB up to (not including) 0, from -4 dB to -10 dB for g_DC2 from -2 dB up to -1 dB, from -4 dB to -9 dB for g_DC2 from -3 dB up to -2 dB; at TP4 near-end g_DC from -5 dB to -1 dB and g_DC2 from -2 dB to 0 dB; at TP4 far-end g_DC from -9 dB to -2 dB and g_DC2 from -3 dB to -1 dB; g_DC in 1 dB steps, g_DC2 in 0.5 dB steps",
+              "dfe": "IEEE Std 802.3ck-2022 Table 120G-11: the normalized DFE coefficient limits, maximum 0.4, 0.15, 0.1, 0.1 and minimum 0.1, -0.15, -0.05, -0.05 for n = 1, 2, 3 and 4 (the minimum of n = 1 is printed positive)",
+              "fit": "IEEE Std 802.3ck-2022 120G.5.2 c): the linear fit pulse by 162.9.4.1.1 with M as captured, D_p of 3 and N_p of 200; 162.9.4.1.1 takes M of at least 32",
+              "cru": "IEEE Std 802.3ck-2022 120G.5.2 a): a clock recovery unit with a 4 MHz corner and a 20 dB per decade slope",
+              "window": "IEEE Std 802.3ck-2022 120G.5.2 h) and Equations (120G-6) to (120G-10): the samples within t_s +- 0.05 UI, weighted by a Gaussian of sigma_r 0.02 UI and normalized over the set",
+              "probability": "IEEE Std 802.3-2022 120E.4.2 steps 4) to 6), which 802.3ck-2022 120G.5.2 h) takes: each eye's height and centre read where its cumulative distributions reach 1e-5",
+              "rule": "IEEE Std 802.3ck-2022 120G.5.2: the values reported are those of the combination of g_DC and g_DC2 with the least VEC among those whose eye height meets the interface's eye height (min)"
+            }
+          },
+          "source": "IEEE Std 802.3ck-2022 120G.5.2, Table 120G-11 (every parameter applies at TP1a, TP4 far-end and TP4 near-end unless the table says otherwise)"
+        },
+        "eye_limits": {"value": {"TP4 near-end": {"eye_height_min_mv": 15.0, "vec_max_db": 12.0, "subclause": "120G.3.2.2", "source": "IEEE Std 802.3ck-2022 120G.3.2, Table 120G-3: the module output's eye height at least 15 mV and VEC at most 12 dB at TP4, in each mode at the near end (120G.3.2.1, 120G.3.2.2.1)"},
+                                  "TP4 far-end": {"eye_height_min_mv": 15.0, "vec_max_db": 12.0, "subclause": "120G.3.2.2", "source": "IEEE Std 802.3ck-2022 120G.3.2, Table 120G-3: the module output's eye height at least 15 mV and VEC at most 12 dB at TP4, in each mode at the far end (120G.3.2.1, 120G.3.2.2.1)"}},
+                       "source": "IEEE Std 802.3ck-2022 Table 120G-3"},
+        "eye_crosstalk": {"value": {"test_point": "TP1a", "pp_mv": 750.0, "transition_time_ps": {"short": 10.0, "long": 15.0}, "patterns": ["PRBS13Q", "PRBS31Q"]}, "source": "IEEE Std 802.3ck-2022 120G.3.2.2: the counter-propagating crosstalk generator is calibrated at TP1a through the test system of 120G.3.1 to 750 mV peak to peak and a transition time of 10 ps (short mode) or 15 ps (long mode), and is asynchronous to the module output"},
+        "reference_host_channel": {
+          "value": {"pcb": {"gamma0_per_mm": 0.0, "a1_sqrt_ns_per_mm": 3.8206e-4, "a2_ns_per_mm": 9.5909e-5, "tau_ns_per_mm": 5.79e-3, "z_c_ohm": 100.0, "z0_ohm": 50.0},
+                    "c0_nf": 0.0, "c1_nf": 0.0,
+                    "lengths_mm": {"short": {"near-end": 0.0, "far-end": 133.0}, "long": {"near-end": 80.0, "far-end": 244.7}}},
+          "source": "IEEE Std 802.3ck-2022 120G.3.2.2.1 and Table 120G-5: the reference host channel is the host receiver PCB path S(HOSPR) of 162.11.7.1.1 (Equation (162-24); the line of Equations (93A-13) and (93A-14) with Table 162-21's values) with C_0 and C_1 both 0 nF and z_p of 0 mm (short, near-end), 133 mm (short, far-end), 80 mm (long, near-end) and 244.7 mm (long, far-end)"
+        },
+        "observation_bw_ghz": {"value": 40.0, "unit": "GHz", "source": "IEEE Std 802.3ck-2022 120G.3.2 and 120G.3.1.4: a fourth-order Bessel-Thomson response of 40 GHz for the output signal measurements unless stated otherwise, and for the transition time in place of 120E.3.1.5's 33 GHz"},
+        "output_transition_time": {"value": {"min_ps": 8.5, "by": "none", "pattern": "PRBS13Q", "fractions": [0.2, 0.8], "edge_reference": "crossing"}, "unit": "ps", "source": "IEEE Std 802.3ck-2022 Table 120G-3 and 120G.3.1.4: the module output's transition time at least 8.5 ps (in either output mode), defined by IEEE Std 802.3-2022 120E.3.1.5 (the 20 % to 80 % time of the rise in PRBS13Q's symbols 1820 to 1825 and the fall in 2086 to 2091, the run of seven threes counted 1 to 7, the 0 % and 100 % levels the mean signal from -1.5 UI to -1 UI and 1.5 UI to 2 UI about the edge) observed through 120G.3.1.4's 40 GHz response. LinkElf: the faster of the two edges judged, the windows placed about the edge's midpoint crossing ('crossing'; 'boundary' about the nominal symbol boundary), the capture's repetitions averaged"},
+        "termination_mismatch": {"value": {"max_pct": 10.0, "port_ohm": 100.0, "points": {"transmitter": "TP4", "receiver": "TP1"}}, "unit": "%", "source": "IEEE Std 802.3ck-2022 Tables 120G-3 and 120G-9 and 120G.3.1.3: the differential termination mismatch of the module output (at TP4) and input (at TP1) at most 10 %, defined by IEEE Std 802.3-2022 86A.5.3.2 (Equation (86A-10) from the two low-frequency impedances to common; measured by Equation (86A-11) with the test tone of Figure 86A-6 for a 100 ohm port); 802.3-2022 120E.3.1.4 points there too"},
+        "voltage_tolerance_test": {"value": {"test_point": "TP1a", "pattern_levels": "PRBS13Q", "pattern": "PRBS31Q", "level_tolerance": 0.005, "rj": "initial_jitter", "equalization": "no equalization", "confidence": 0.99, "rates": "nominal"}, "source": "IEEE Std 802.3ck-2022 120G.3.4 and Table 120G-9: the module input tolerates a differential peak-to-peak voltage of at least 750 mV at TP1a, its signal levels by 120G.5.1 and IEEE Std 802.3-2022 120E.3.1.2 (the differential voltage the difference of the two single-ended voltages, measured on PRBS13Q); neither annex states a procedure. LinkElf's reading, by the nearest stated procedure, the receiver amplitude tolerance of 802.3ck-2022 162.9.5.2: the stressed input's pattern generator with no equalization (120G.3.3.5.1) and its initial random jitter (Table 120F-1's J_RMS, 120G.3.4.3.2 c)), no sinusoid and no crosstalk, straight to TP1a as in the low-loss case (the compliance boards not modelled), its amplitude set so that the record's peak-to-peak on PRBS13Q (93.8.1.3) through the 40 GHz response of 120G.3.1 is the tolerance at TP1a, within 0.5 %, then PRBS31Q into the receiver under test at the nominal rate, the BER of 120G.1.1 proven at a confidence of 0.99"},
+        "input_voltage_tolerance": {"value": {"test_point": "TP1a", "pp_min_mv": 750.0}, "source": "IEEE Std 802.3ck-2022 Table 120G-9: the module input's differential peak-to-peak voltage tolerance at least 750 mV, at TP1a (signal levels of 120G.5.1, by IEEE Std 802.3-2022 120E.3.1.2)"},
+        "ber_max": {"value": 1e-5, "source": "IEEE Std 802.3ck-2022 120G.1.1: the bit error ratio through the PMA (Clause 135 for 100GAUI-1 C2M, Clause 120 for 200GAUI-2 and 400GAUI-4 C2M) less than 1e-5"},
+        "stressed_input_test": {"value": {"pattern": "PRBS31Q", "requires": "loss_cases", "rates": "ends_and_nominal", "confidence": 0.99, "min_periods": 1, "max_offset_ui": 2.75}, "source": "IEEE Std 802.3ck-2022 120G.3.4.3 and 120G.3.4.3.3: the module under test meets the BER of 120G.1.1 in both the high-loss and the low-loss case, each calibrated apart, with each of the six sinusoidal jitter cases of Table 162-17, at any signaling rate of Table 120G-9, on PRBS31Q (or scrambled idle or another valid signal), the BER the bit errors over the bits received; the crosstalk generator of the calibration replaced by the module's own output. LinkElf: the rate range run at its two ends and its nominal rate, a verdict proven at a confidence of 0.99, each case counted over at least one whole period of its jitter, the generator's jittered hold built for 2.75 UI (the largest case's peak is 2.5 UI)"},
+        "generator_equalizations": {"value": {"no equalization": [1.0], "de-emphasis 0.1": [0.9, -0.1], "pre-shoot 0.1": [-0.1, 0.9], "post +0.05": [0.95, 0.05], "pre-shoot 0.025, post +0.05": [-0.025, 0.925, 0.05], "pre-shoot 0.05, post +0.1": [-0.05, 0.85, 0.1]}, "source": "IEEE Std 802.3ck-2022 120G.3.3.5.1, 120G.3.3.5.2 g) and 120G.3.4.3.2 h): the pattern generator's output equalization is the five-tap model of Figure 120F-3, its coefficients not specified (no equalization: c(0) = 1, the others 0), adjusted with the amplitude and random jitter until the calibration's conditions are met. LinkElf's choice of points: no equalization, a de-emphasis of 0.1, a pre-shoot of 0.1, a post-cursor of +0.05, and a pre-shoot of 0.025 or 0.05 with a post-cursor of +0.05 or +0.1, taps from the first precursor on, the main tap the rest of a sum of magnitudes of 1: pre-shoot and post-cursor together, as the model allows; with the generator's edge by 120G.3.1.4 the eyes with little first post-cursor (the host's near end, the module's low-loss case) need a post-cursor"},
+        "stressed_input": {
+          "value": {
+            "calibrated_at": "TP1a",
+            "applied_at": "TP1",
+            "pattern_generator_transition_time_ps": 9.0,
+            "jtol_cases": "802.3ck-2022-162",
+            "calibration_case": "F",
+            "eye_height_target_mv": 10.0,
+            "vec_min_db": 12.0,
+            "vec_max_db": 12.5,
+            "test_point_gains": "TP1a",
+            "loss_cases": {
+              "low-loss": {"channel": null, "gain_sum_max_db": null},
+              "high-loss": {"channel": {"attenuator_length_mm": 296.0, "length_rule": "target_il", "pcb": {"gamma0_per_mm": 0.0, "a1_sqrt_ns_per_mm": 3.8206e-4, "a2_ns_per_mm": 9.5909e-5, "tau_ns_per_mm": 5.79e-3, "z_c_ohm": 100.0, "z0_ohm": 50.0}, "c0_nf": 0.0, "c1_nf": 0.0,
+                                        "reading": "LinkElf's reading: the text sets the whole test channel from the pattern generator to TP1a near Equation (120G-3) (18.2 dB at 26.56 GHz) and models only its attenuator (the line of 296 mm, Equation (120G-4), 11.6 dB); the compliance boards and cables between are not modelled here, so the test channel is the PCB line of Table 162-21 lengthened until its loss at 26.56 GHz is the target's ('target_il'); 'attenuator' takes the attenuator's 296 mm alone"},
+                            "gain_sum_max_db": -10.5,
+                            "target_il": {"coeffs": [0.0, 1.7962, 0.2463, 0.003405], "f_ghz_at": 26.56, "db_at": 18.2},
+                            "attenuator_il": {"coeffs": [0.0, 0.981, 0.2463, 0.0]}}
+            },
+            "crosstalk_pp_mv": 845.0,
+            "crosstalk_transition_time_ps": 8.5,
+            "initial_jitter": {"jrms_ui": 0.023, "j4u_ui": 0.128, "eoj_ui": 0.025, "source": "IEEE Std 802.3ck-2022 120G.3.4.3.2 c): random and bounded uncorrelated jitter added so that the jitter at the pattern generator's output approximates J_RMS (max) and J4u (max) and the even-odd jitter meets its maximum of Table 120F-1 (0.023 UI, 0.128 UI, 0.025 UI)"},
+            "bounded_uncorrelated_jitter": {"prbs": ["PRBS7", "PRBS9"], "rate_fraction": 0.05, "corner_mhz": [150.0, 300.0], "source": "IEEE Std 802.3ck-2022 120G.3.4.3.1 by 120G.3.3.5.2's method: a low-pass filtered PRBS7 or PRBS9 at about 1/20 of the signaling rate, 20 dB per decade, its corner between 150 MHz and 300 MHz"},
+            "pattern": "PRBS13Q",
+            "test_patterns": ["PRBS31Q", "scrambled idle"],
+            "no_equalization": "c(0) = 1, every other coefficient 0"
+          },
+          "source": "IEEE Std 802.3ck-2022 120G.3.4.3 to 120G.3.4.3.3, Table 120G-10 and Equations (120G-3) and (120G-4): the stressed signal, applied at TP1 and calibrated at TP1a through the reference receiver of 120G.5.2, the pattern generator's transition time 9 ps with no equalization (120G.3.1.4: 802.3-2022 120E.3.1.5 through a 40 GHz response; LinkElf's generator edge is the Gaussian of Equation (93A-46) whose transition time so read is 9 ps), sinusoidal jitter of Case F of Table 162-17 during calibration, random and bounded uncorrelated jitter, crosstalk of 845 mV and 8.5 ps; a low-loss case (the generator straight to TP1) and a high-loss case (a frequency-dependent attenuator approximating the PCB line of 93A-13 and 93A-14 with z_p 296 mm and Table 162-21's values, the test channel's target loss 18.2 dB at 26.56 GHz by Equation (120G-3), the attenuator's by Equation (120G-4)), each calibrated apart; in the high-loss case the reference receiver's g_DC + g_DC2 at most -10.5 dB, and the generator's equalization such that the same VEC results with or without that limit; amplitude, equalization and random jitter adjusted together for the least VEC with the smallest eye's height at 10 mV, VEC within 12 dB to 12.5 dB and the voltage at TP1a not above Table 120G-9's tolerance; the test at each case of Table 162-17 at any signaling rate of Table 120G-9, the BER of 120G.1.1"
+        },
+        "not_judged": {"value": [
+          {"subclause": "120G.3.1.1 (Table 120G-3)", "what": "the module output's common-mode to differential-mode return loss, Equation (120G-1)", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.2 (120G.5.1)", "what": "the module output's peak-to-peak AC common-mode voltage, VCM_LF 32 mV and VCM_FB 80 mV", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.2.4", "what": "the module output's DC common-mode voltage tolerance, -0.35 V to 2.85 V", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.4.2", "what": "the module input's AC common-mode voltage tolerance, VCM_LF 32 mV and VCM_FB 80 mV", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.3.3 (Table 120G-9)", "what": "the module input's differential-mode to common-mode return loss, Equation (120G-2)", "why": "common-mode treatment is deferred"},
+          {"subclause": "120G.3.4.5", "what": "the module input's DC common-mode voltage tolerance, -0.35 V to 2.85 V, and its single-ended voltage tolerance range, -0.4 V to 3.3 V", "why": "common-mode treatment is deferred"}
+        ], "source": "IEEE Std 802.3ck-2022 120G.3.2 and 120G.3.4"}
+      }
+    }
+  ]
+}

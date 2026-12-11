@@ -1,0 +1,1095 @@
+"""The server's tools: their names, descriptions, JSON schemas and annotations, and what each does.
+
+This module needs no MCP SDK: a tool is a :class:`ToolSpec` and :func:`call_tool` runs one on a :class:`~linkelf.mcp_server.store.Workspace`,
+so the tools can be read, tested and called from Python as they are; :mod:`linkelf.mcp_server.server` puts them on the protocol. Each
+tool takes and gives JSON that its schemas describe (JSON Schema 2020-12, the protocol's dialect), and gives a short text beside its
+structured answer for clients that read only text. Units sit in the field names, as the package names them (``_db``, ``_ghz``,
+``_ohm``). A refusal is a :class:`~linkelf.mcp_server.library.ToolError` whose message says how to put it right: the package's own
+message for what the package refuses (a :class:`~linkelf.blocks.link.LinkError`, a
+:class:`~linkelf.profiles.base.ProfileConflict`), and the folders, handles and values it expects for the rest.
+
+The tools, in the order an assistant uses them:
+
+- **discover**: ``list_profiles``, ``describe_profile``, ``list_block_types``, ``describe_block_type`` (read only);
+- **build**: ``load_channel`` (Touchstone files from an allowed folder, kept as a channel handle), ``create_link`` (a
+  standard's reference link on a channel, a reference design, or blocks), ``describe_link`` (read only), ``edit_link`` (typed
+  edits, a new link each time) and ``check_link`` (read only: whether each engine would run it, and whether a run of it is a
+  compliance claim);
+- **run**: ``run`` (one analysis in one engine as a job, :mod:`~linkelf.mcp_server.analyses`: its estimate and memory class
+  at once, the cost gate, :mod:`~linkelf.mcp_server.jobs`), ``job_status`` and ``cancel_job``;
+- **show**: ``get_result`` (a finished job's figures in its field's terms, its warnings, its provenance and the Python that
+  reruns it, :mod:`~linkelf.mcp_server.results`), ``compare_results`` (several side by side, with what differs in their links) and
+  ``plot`` (an image its worker drew, :mod:`~linkelf.mcp_server.plots`).
+
+``run`` is not idempotent (each call queues a new job) and ``cancel_job`` neither, nor free of loss: it stops a job's work. No tool
+runs code it is given, and no number in an answer comes from anywhere but the package.
+"""
+
+from __future__ import annotations
+
+import inspect
+from dataclasses import dataclass
+from typing import Callable
+
+from linkelf.mcp_server import library as L
+from linkelf.mcp_server.checks import engine_checks
+from linkelf.mcp_server.library import ToolError
+from linkelf.mcp_server.store import StoreError, Workspace, file_sha256
+from linkelf.mcp_server.views import first_line, plain
+
+__all__ = ["ToolSpec", "ToolResult", "TOOLS", "TOOL_NAMES", "tool", "call_tool"]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """One tool: what the protocol lists of it and the function that answers it.
+
+    Attributes
+    ----------
+    name : str
+    title : str
+        A human-readable name.
+    description : str
+        What the tool does, when to use it, and what it refuses: the manual for the assistant.
+    input_schema, output_schema : dict
+        JSON Schema 2020-12 of its arguments and of its structured answer.
+    read_only : bool
+        Whether it changes nothing (``readOnlyHint``); the others only add records to the workspace, never change or delete one.
+    handler : callable
+        ``handler(workspace, arguments) -> (structured, text)``.
+    """
+
+    name: str
+    title: str
+    description: str
+    input_schema: dict
+    output_schema: dict
+    read_only: bool
+    handler: Callable
+    idempotent: bool = True
+    destructive: bool = False
+
+    def annotations(self) -> dict:
+        """The protocol's tool annotations: read only or additive, closed (no network); ``run`` not idempotent (each call a new job),
+        ``cancel_job`` neither idempotent nor free of loss (it stops a job's work)."""
+        return {"title": self.title, "readOnlyHint": self.read_only, "destructiveHint": self.destructive,
+                "idempotentHint": self.idempotent, "openWorldHint": False}
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """A tool's answer: ``structured`` (its output schema's object), ``text`` (a few lines for a client that reads only text) and
+    ``images`` (``plot``'s: ``(PNG bytes, MIME type)`` each)."""
+
+    structured: dict
+    text: str
+    images: tuple = ()
+
+
+# ------------------------------------------------------------------ schema helpers
+
+def _obj(properties: dict, required=(), description: str | None = None, additional=False) -> dict:
+    out = {"type": "object", "properties": properties, "required": list(required), "additionalProperties": additional}
+    if description:
+        out["description"] = description
+    return out
+
+
+def _s(description: str, **more) -> dict:
+    return {"type": "string", "description": description, **more}
+
+
+def _arr(items: dict, description: str | None = None) -> dict:
+    out = {"type": "array", "items": items}
+    if description:
+        out["description"] = description
+    return out
+
+
+_STRS = {"type": "array", "items": {"type": "string"}}
+_ANY = {}
+_NUM_OR_NULL = {"type": ["number", "null"]}
+_LINK = _s("A link handle, link-<24 hex digits>, from create_link or edit_link.", pattern="^link-[0-9a-f]{24}$")
+_CHANNEL = _s("A channel handle, chan-<24 hex digits>, from load_channel.", pattern="^chan-[0-9a-f]{24}$")
+_PROFILE_ID = _s("A profile id, <family>/<name>, from list_profiles (sheet/802.3ck-KR, design/pam4-100g-pluggable).")
+_CLAIM = {"type": "string", "enum": ["compliance", "design"]}
+_PROFILE_LINE = _obj({"id": {"type": "string"}, "family": {"type": "string"}, "name": {"type": "string"}, "title": {"type": "string"},
+                      "kind": {"type": "string", "enum": ["standard", "design"]}, "status": {"type": "string"},
+                      "document": {"type": "string"}}, ["id", "family", "name", "title", "kind", "status", "document"])
+_PARAMETER = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}, "source": {"type": "string"}},
+                  ["name", "value", "unit", "source"])
+_BLOCK_SPEC = _obj({"type": _s("A block type (list_block_types)."), "name": _s("The block's name, unique in the link."),
+                    "fields": {"type": "object", "description": "The block's fields as describe_block_type lists them, in plain JSON "
+                               "(a link spec's tagged forms where a value needs one); timebase is the link's when left out."}},
+                   ["type", "name"], "A block, named by its type: no code.")
+
+
+def _text_lines(*lines) -> str:
+    return "\n".join(x for x in lines if x)
+
+
+# ------------------------------------------------------------------ discover
+
+def _list_profiles(ws: Workspace, args: dict):
+    fam = args.get("family")
+    if fam is not None and fam not in L.FAMILIES:
+        raise ToolError(f"no family {fam!r}; the families are {sorted(L.FAMILIES)}")
+    rows = L.family_entries(fam)
+    fams = [{"family": f.name, "title": f.title, "count": sum(r["family"] == f.name for r in rows)}
+            for f in L.FAMILIES.values() if fam is None or f.name == fam]
+    text = _text_lines(f"{len(rows)} profiles in {len(fams)} families:",
+                       *(f"- {f['family']} ({f['count']}): {f['title']}" for f in fams),
+                       "A link takes a sheet profile (with its config sheet) or a design; describe_profile gives one's values.")
+    return {"profiles": rows, "families": fams}, text
+
+
+def _describe_profile(ws: Workspace, args: dict):
+    out = L.describe_profile(ws, args["profile"], sheet=args.get("sheet"), values=args.get("values_from", "sheet"),
+                             names=args.get("parameters"))
+    n_rows = 0 if out["table"] is None else len(out["table"]["rows"])
+    text = _text_lines(f"{out['id']}: {out['title']} ({out['status']})",
+                       f"{len(out['parameters'])} parameters, {len(out['limits'])} limits" + (f", {n_rows} rows of the clause's COM table"
+                                                                                               if n_rows else ""),
+                       *(f"judged by: {j}" for j in out["judged_by"]),
+                       "needs a config sheet for its values (sheet=)" if out["needs_sheet"] else "",
+                       "Sources cite clauses and tables; no standard's text is given.")
+    return out, text
+
+
+_PER_BLOCK = "per block: it follows the block's fields"
+
+
+def _attr(cls, name: str, many: bool = False):
+    """A block type's declaration, or what says it is each block's own (a property of the block, not of its type)."""
+    value = getattr(cls, name)
+    if isinstance(value, property):
+        return [_PER_BLOCK] if many else _PER_BLOCK
+    return sorted(value) if many else value
+
+
+def _block_line(name: str, cls) -> dict:
+    return {"type": name, "summary": first_line(cls.__doc__), "module": cls.__module__, "views": _attr(cls, "views", True),
+            "input_domain": _attr(cls, "input_domain"), "output_domain": _attr(cls, "output_domain"),
+            "resource": f"linkelf://block/{name}"}
+
+
+def _list_block_types(ws: Workspace, args: dict):
+    from linkelf.blocks import block_types
+
+    rows = [_block_line(n, c) for n, c in sorted(block_types().items())]
+    return {"block_types": rows}, _text_lines(f"{len(rows)} block types:", *(f"- {r['type']}: {r['summary']}" for r in rows))
+
+
+def _describe_block_type(ws: Workspace, args: dict):
+    from linkelf.blocks import block_types
+    from linkelf.mcp_server.resources import block_page, knob_table
+
+    types = block_types()
+    name = args["type"]
+    if name not in types:
+        raise ToolError(f"no block type {name!r}; list_block_types gives them: {sorted(types)}")
+    cls = types[name]
+    page, _ = block_page(name)
+    out = {**_block_line(name, cls), "doc": inspect.cleandoc(cls.__doc__ or "").split("\n\n")[0],
+           "input_kinds": _attr(cls, "input_kinds", True), "output_kind": _attr(cls, "output_kind"),
+           "side_inputs": dict(cls.side_inputs), "observables": sorted(cls.observables), "curve_slot": bool(cls.curve_slot),
+           "noise_dependent": bool(cls.noise_dependent),
+           "knobs": [{"name": k.name, "kind": k.kind, "unit": k.unit} for k in (*cls.KNOBS, *_bypass())],
+           "fields": knob_table(name), "page": page or "",
+           "stages": "a block's stages follow its fields (a measured response, a curve, a source): describe_link lists the stages "
+                     "of each block of a link"}
+    text = _text_lines(f"{name}: {out['summary']}", f"knobs: {', '.join(k['name'] for k in out['knobs'])}",
+                       f"{len(out['fields'])} fields; its page: {out['resource']}")
+    return out, text
+
+
+def _bypass():
+    from linkelf.blocks import Knob
+
+    return (Knob("bypass", "flag"),)                    # every block's, as Block.knobs() adds it
+
+
+# ------------------------------------------------------------------ build
+
+def _file_info(ws: Workspace, role: str, path: str, nyquist_ghz, band, order=None) -> tuple[dict, object]:
+    """``(info, port order)``: one file's reading; the through file's port order is detected and a crosstalk file takes it."""
+    from linkelf.io.touchstone import detect_port_order, read_touchstone
+
+    try:
+        real = ws.readable(path, f"{role} file")
+    except StoreError as e:
+        raise ToolError(str(e)) from None
+    try:
+        ts = read_touchstone(real)
+    except (ValueError, OSError) as e:
+        raise ToolError(f"{path} is not a Touchstone file the package reads: {e}") from None
+    f = ts.f_hz
+    info = {"role": role, "path": str(real), "sha256": file_sha256(real), "ports": int(ts.s.shape[1]), "points": int(f.size),
+            "f_min_ghz": float(f[0]) / 1e9, "f_max_ghz": float(f[-1]) / 1e9, "z_ref_ohm": float(ts.z_ref_ohm),
+            "loss_at_nyquist_db": None, "note": ""}
+    if nyquist_ghz is None:
+        info["note"] = "give nyquist_ghz for its loss there"
+        return info, order
+    if info["ports"] != 4:
+        info["note"] = "the loss at Nyquist is read from a .s4p's differential transmission; this file has " \
+                       f"{info['ports']} ports"
+        return info, order
+    from linkelf.core.analysis.interference_tolerance import insertion_loss_db
+    from linkelf.system.electrical_checks import measured_ports
+
+    try:
+        if role == "thru":
+            order = detect_port_order(ts.s, ts.f_hz)
+        elif order is None:
+            info["note"] = "the loss is not read: the through file's port order was not found, and a crosstalk file takes it"
+            return info, order
+        ports = measured_ports(real, float(ts.z_ref_ohm), port_order=[int(i) for i in order])
+        s21 = ports.transmission()
+        info["loss_at_nyquist_db"] = float(insertion_loss_db(ports.f_hz, s21, float(nyquist_ghz) * 1e9))
+        info["note"] = "-20 log10 |S21| of the differential pair, " + ("its port order detected" if role == "thru" else
+                                                                       "in the through file's port order")
+    except ValueError as e:
+        info["note"] = f"the loss is not read: {e}"
+        return info, (None if role == "thru" else order)
+    if band is not None and role == "thru":
+        import numpy as np
+
+        from linkelf.core.analysis.loss_fits import fitted_insertion_loss
+
+        try:
+            with np.errstate(divide="ignore"):
+                il = -20.0 * np.log10(np.abs(s21))
+            fit = fitted_insertion_loss(ports.f_hz, il, band[0] * 1e9, band[1] * 1e9, float(ports.f_hz[1] - ports.f_hz[0]))
+            dev = fit.il_db - fit.fitted_db
+            info["ild_at_nyquist_db"] = info["loss_at_nyquist_db"] - float(fit.at(float(nyquist_ghz) * 1e9))
+            info["ild_max_abs_db"] = float(np.max(np.abs(dev)))
+            info["note"] += "; ILD from the fitted insertion loss of IEEE 802.3 Annex 93A.3 over the band given"
+        except ValueError as e:
+            info["note"] += f"; the ILD is not read: {e}"
+    return info, order
+
+
+def _load_channel(ws: Workspace, args: dict):
+    nyq = args.get("nyquist_ghz")
+    band = args.get("ild_band_ghz")
+    if band is not None and (nyq is None or len(band) != 2 or not 0 <= band[0] < band[1]):
+        raise ToolError("ild_band_ghz is [low, high] with 0 <= low < high, and needs nyquist_ghz")
+    thru, order = _file_info(ws, "thru", args["thru"], nyq, band)
+    fext = [_file_info(ws, "fext", p, nyq, None, order)[0] for p in args.get("fext", [])]
+    nxt = [_file_info(ws, "next", p, nyq, None, order)[0] for p in args.get("next", [])]
+    keep = lambda i: {"path": i["path"], "sha256": i["sha256"]}            # noqa: E731
+    record = {"format": 1, "thru": keep(thru), "fext": [keep(i) for i in fext], "next": [keep(i) for i in nxt]}
+    files = [thru, *fext, *nxt]
+    h = ws.put("channels", record, summary=files)
+    out = {"channel": h, "files": files, "nyquist_ghz": nyq, "fext": len(fext), "next": len(nxt)}
+    loss = thru["loss_at_nyquist_db"]
+    text = _text_lines(f"channel {h}: a through file, {len(fext)} far-end and {len(nxt)} near-end crosstalk files",
+                       f"through: {thru['ports']} ports, {thru['f_min_ghz']:.4g} to {thru['f_max_ghz']:.4g} GHz"
+                       + ("" if loss is None else f", {loss:.2f} dB at {nyq:g} GHz"),
+                       "Nothing is copied: a link made from it reads the files where they are.")
+    return out, text
+
+
+_DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter"], "description": "pam4-100g-pluggable: the link end "
+                                 "to end (default) or the transmitter alone, to the EML's light (its TDECQ setup)."},
+                        "corner": {"type": "string", "enum": ["nominal", "cold", "hot"], "description": "pam4-100g-pluggable: the EML's "
+                                   "temperature corner."},
+                        "tx_jitter": {"type": "boolean", "description": "pam4-100g-pluggable: the transmitter's jitter (default on)."},
+                        "laser_noise": {"type": "boolean", "description": "pam4-100g-pluggable: the laser's RIN and phase noise "
+                                        "(default on; off, the statistical engine's pattern walk takes seconds, not minutes)."},
+                        "ctle_index": {"type": ["integer", "null"], "description": "pam4-100g-pluggable: the CTLE's DC gain, an index "
+                                       "into the profile's g_DC; default the gain nearest -6 dB."},
+                        "package_case": {"type": "integer", "minimum": 1, "description": "nrz-25g-reference: the package case, "
+                                         "counted from 1 (default 2)."},
+                        "length_mm": {"type": "number", "description": "nrz-25g-reference: its synthetic backplane's length, mm "
+                                      "(default 830)."},
+                        "crosstalk": {"type": "boolean", "description": "nrz-25g-reference: its synthetic crosstalk paths (default on)."},
+                        "interpolator": {"type": ["string", "null"], "enum": ["illustrative", None], "description": "the NRZ reference "
+                                         "links: the loop's phase interpolator, 'illustrative' (the profile's code-to-phase table) or "
+                                         "null (an ideal one of the profile's step)."},
+                        "samples_per_ui": {"type": ["integer", "null"], "description": "pam4-100g-pluggable's transmitter: the grid "
+                                           "(default the profile's TDECQ grid)."},
+                        "level_table": {"type": "boolean", "description": "pam4-100g-pluggable's transmitter: its level table "
+                                        "(default on)."}},
+                       description="What build_link takes for the profile: its corner, its part and its variants; each design takes "
+                                   "its own (describe_profile lists them).")
+
+
+def _create_link(ws: Workspace, args: dict):
+    kind = args["from"]
+    given = set(args) - {"from"}
+    allowed = {"reference": {"profile", "sheet", "values_from", "channel", "package_case"},
+               "profile": {"profile", "design_values", "options", "channel"},
+               "blocks": {"timebase", "blocks", "profile", "design_values"}}[kind]
+    if given - allowed:
+        raise ToolError(f"from='{kind}' takes {sorted(allowed)}; not {sorted(given - allowed)}")
+    if kind == "reference":
+        for k in ("profile", "sheet", "channel"):
+            if k not in args:
+                raise ToolError(f"from='reference' needs {k}: a sheet profile id, its config sheet and a channel handle (load_channel)")
+        ref = L.profile_ref(ws, args["profile"], sheet=args["sheet"], values=args.get("values_from", "sheet"))
+        if ref["family"] != "sheet":
+            raise ToolError("from='reference' builds a standard's reference link: give a sheet profile; a design is from='profile'")
+        _channel_known(ws, args["channel"])
+        base = {"kind": "reference", "channel": args["channel"], "package_case": int(args.get("package_case", 1))}
+    elif kind == "profile":
+        if "profile" not in args:
+            raise ToolError(f"from='profile' needs profile: one of {['design/' + n for n in L.DESIGNS]}")
+        ref = L.profile_ref(ws, args["profile"], design_values=args.get("design_values"))
+        if ref["family"] != "design":
+            raise ToolError("from='profile' builds the link a design profile describes: give a design/ profile; a standard's link is "
+                            "from='reference'")
+        d = L.DESIGNS[ref["name"]]
+        options = dict(args.get("options") or {})
+        defaults = d.options()
+        unknown = sorted(set(options) - set(defaults))
+        if unknown:
+            raise ToolError(f"{d.name} takes the options {sorted(defaults)}; not {unknown}")
+        if "channel" in args and not d.takes_channel:
+            raise ToolError(f"{d.name} builds its own channel: it takes no channel handle")
+        if "channel" in args:
+            _channel_known(ws, args["channel"])
+        base = {"kind": "profile", "options": {**defaults, **options}, "channel": args.get("channel")}
+    else:
+        if "timebase" not in args or not args.get("blocks"):
+            raise ToolError("from='blocks' needs timebase ({'baud_gbd', 'samples_per_ui'}) and blocks, in signal order")
+        if args.get("profile") is not None:
+            ref = L.profile_ref(ws, args["profile"], design_values=args.get("design_values"))
+            if ref["family"] != "design":
+                raise ToolError("a link of blocks takes a design profile, or none")
+        else:
+            ref = L.profile_ref(ws, None, design_values=args.get("design_values"))
+        base = {"kind": "blocks", "timebase": args["timebase"], "blocks": args["blocks"]}
+    link, said = L.captured(L.build_base, ws, base, ref)
+    return _kept(ws, link, ref, base, [], said, made=kind)
+
+
+def _channel_known(ws: Workspace, handle: str) -> None:
+    try:
+        ws.get("channels", handle)
+    except StoreError as e:
+        raise ToolError(str(e)) from None
+
+
+def _target(ws: Workspace, ref):
+    if ref is None or ref["family"] != "design":
+        return None
+    try:
+        p = L.make_profile(ws, ref)
+        return plain(p.value("DER_0")) if "DER_0" in p.parameters else None
+    except ToolError:
+        return None
+
+
+def _kept(ws: Workspace, link, ref, base, history, said, made, came_from=None, applied=()):
+    record = L.make_record(ws, link, ref, base)
+    h = ws.put("links", record, history=history)
+    who, why = L.claim(record, link, _target(ws, ref))
+    out = {"link": h, "from": made, "profile": L.profile_id_of(ref), "through": list(link.through),
+           "aggressors": [a.name for a in link.aggressors], "feeds": list(link.feeds), "blocks": len(link.blocks),
+           "edits": list(link.edits), "claim": who, "claim_reasons": why, "warnings": said}
+    if came_from is not None:
+        out = {"link": h, "from_link": came_from, "applied": list(applied), **{k: v for k, v in out.items() if k != "link"}}
+    text = _text_lines(f"link {h}" + (f" (from {came_from})" if came_from else "") + f": {len(link.blocks)} blocks, through "
+                       + " -> ".join(link.through),
+                       f"{who}: {'; '.join(why)}", *(f"warning: {w}" for w in said),
+                       "check_link says whether each engine would run it.")
+    return out, text
+
+
+def _entry(ws: Workspace, handle: str) -> dict:
+    try:
+        return ws.get("links", handle)
+    except StoreError as e:
+        raise ToolError(str(e)) from None
+
+
+def _describe_link(ws: Workspace, args: dict):
+    entry = _entry(ws, args["link"])
+    record = entry["record"]
+    link = L.rebuild(ws, record)
+    names = args.get("blocks")
+    if names:
+        missing = sorted(set(names) - set(link.blocks))
+        if missing:
+            raise ToolError(f"the link has no block {missing}; it has {sorted(link.blocks)}")
+    shown = [n for n in link.blocks if not names or n in names]
+    who, why = L.claim(record, link, _target(ws, record["profile"]))
+    base = {k: v for k, v in record["base"].items() if k != "blocks"}
+    out = {"link": args["link"], "from": record["base"]["kind"], "profile": L.profile_id_of(record["profile"]), "base": base,
+           "through": list(link.through),
+           "aggressors": [{"name": a.name, "kind": a.kind, "join_before": a.join_before, "blocks": list(a.blocks)} for a in link.aggressors],
+           "feeds": [{"input": k, "blocks": list(v)} for k, v in link.feeds.items()],
+           "routes": [{"source": r.source, "target": r.target, "setting": r.setting, "latency_ui": plain(r.latency_ui)} for r in link.routes],
+           "adapters": [{"name": n, "type": type(a).__name__} for n, a in link.adapters.items()],
+           "edits": list(link.edits), "history": entry.get("history", []), "blocks": [L.block_view(link, n) for n in shown],
+           "claim": who, "claim_reasons": why, "files": [f["path"] for f in record["files"]]}
+    text = _text_lines(f"link {args['link']}: {out['from']}" + (f", profile {out['profile']}" if out["profile"] else ""),
+                       "through: " + " -> ".join(link.through),
+                       *(f"aggressor {a['name']} ({a['kind']}): {' -> '.join(a['blocks'])}, joins before {a['join_before']}"
+                         for a in out["aggressors"]),
+                       f"edits: {'; '.join(link.edits) or 'none'}", f"{who}: {'; '.join(why)}")
+    return out, text
+
+
+def _edit_link(ws: Workspace, args: dict):
+    entry = _entry(ws, args["link"])
+    record = entry["record"]
+    history = list(entry.get("history", []))
+    link = L.rebuild(ws, record)
+    ref, base = record["profile"], record["base"]
+    applied, said = [], []
+    for i, op in enumerate(args["edits"]):
+        kind = op.get("op")
+        if kind in ("swap_channel", "swap_profile"):
+            if kind == "swap_channel":
+                if base["kind"] == "blocks" or (base["kind"] == "profile" and not L.DESIGNS[ref["name"]].takes_channel):
+                    raise ToolError(f"edit {i}: this link's channel is not a channel handle's (it was made from {base['kind']}): "
+                                    "replace its channel block instead")
+                _channel_known(ws, op["channel"])
+                base = {**base, "channel": op["channel"]}
+            else:
+                new = L.profile_ref(ws, op["profile"], sheet=op.get("sheet"), values=op.get("values_from", "sheet"),
+                                    design_values=op.get("design_values"))
+                if base["kind"] == "reference" and (new is None or new["family"] != "sheet"):
+                    raise ToolError(f"edit {i}: a standard's reference link takes another sheet profile; a design is a new link "
+                                    "(create_link from='profile')")
+                if base["kind"] == "profile" and (new is None or new["family"] != "design" or new["name"] != ref["name"]):
+                    raise ToolError(f"edit {i}: a design's link takes its own design's profile with other values "
+                                    f"(design/{ref['name']} with design_values)")
+                if base["kind"] == "blocks" and new is not None and new["family"] != "design":
+                    raise ToolError(f"edit {i}: a link of blocks takes a design profile, or none")
+                ref = new
+            applied.append(f"{kind}: " + (op["channel"] if kind == "swap_channel" else str(op["profile"])))
+            if base["kind"] == "blocks":                 # its blocks are its own: only the profile changes
+                continue
+            link, w = L.captured(L.build_base, ws, base, ref)
+            said += w
+            for j, past in enumerate(history):
+                try:
+                    link, w = L.captured(L.apply_op, link, past)
+                except ToolError as e:
+                    raise ToolError(f"edit {i} ({kind}) made the link again, and its earlier edit {j} ({past.get('op')}) does not "
+                                    f"apply to it: {e}") from None
+                said += w
+            continue
+        try:
+            link, w = L.captured(L.apply_op, link, op)
+        except ToolError as e:
+            raise ToolError(f"edit {i}: {e}") from None
+        said += w
+        history.append(op)
+        applied.append(_op_text(op))
+    return _kept(ws, link, ref, base, history, list(dict.fromkeys(said)), made=base["kind"], came_from=args["link"], applied=applied)
+
+
+def _op_text(op: dict) -> str:
+    kind = op.get("op")
+    if kind == "set":
+        return "set " + ", ".join(f"{k} = {v!r}" for k, v in op["settings"].items())
+    if kind == "bypass":
+        return f"{'bypass' if op.get('on', True) else 'restore'} {op['block']}"
+    if kind == "insert":
+        return f"insert {op['block'].get('name')} ({op['block'].get('type')}) " + (f"after {op['after']}" if "after" in op else
+                                                                                   f"before {op['before']}")
+    if kind == "remove":
+        return f"remove {op['block']}"
+    return f"replace {op['block']} with {op['with'].get('name')} ({op['with'].get('type')})"
+
+
+def _check_link(ws: Workspace, args: dict):
+    entry = _entry(ws, args["link"])
+    record = entry["record"]
+    link = L.rebuild(ws, record)
+    which = args.get("engine", "both")
+    engines = ("statistical", "time_domain") if which == "both" else (which,)
+    (conf, problems, unused), said = L.captured(L.configured, ws, record, link)
+    who, why = L.claim(record, link, _target(ws, record["profile"]))
+    checks = {}
+    if conf is not None:
+        checks, w = L.captured(engine_checks, conf, engines)
+        said += w
+    else:
+        checks = {e: {"runs": False, "problems": ["it cannot be configured: " + "; ".join(problems)]} for e in engines}
+        if "statistical" in checks:
+            checks["statistical"]["path"] = "unknown"
+        if "time_domain" in checks:
+            checks["time_domain"]["mode"] = "closed_loop" if link.routes else "open_loop"
+    out = {"link": args["link"], "profile": L.profile_id_of(record["profile"]), "claim": who, "claim_reasons": why,
+           "configure": {"ok": conf is not None, "problems": problems, "unused": unused}, "engines": checks,
+           "edits": list(link.edits), "warnings": list(dict.fromkeys(said))}
+    lines = [f"link {args['link']}: {who}: {'; '.join(why)}",
+             "configure: " + ("ok" if conf is not None else "refused: " + "; ".join(problems))]
+    for e, c in checks.items():
+        lines.append(f"{e.replace('_', '-')}: " + ("runs" if c["runs"] else "refused: " + "; ".join(c["problems"]))
+                     + (f" ({c.get('path') or c.get('mode')})" if c.get("path") or c.get("mode") else ""))
+    return out, _text_lines(*lines)
+
+
+# ------------------------------------------------------------------ run, jobs and results
+
+def _queue(ws: Workspace):
+    from linkelf.mcp_server.jobs import queue_for
+
+    return queue_for(ws)
+
+
+def _job(q, job: str) -> dict:
+    from linkelf.mcp_server.jobs import JobError
+
+    try:
+        return q.get(job)
+    except JobError as e:
+        raise ToolError(str(e)) from None
+
+
+def _run(ws: Workspace, args: dict):
+    from linkelf.mcp_server import analyses as A
+    from linkelf.mcp_server.jobs import MEMORY_GB, JobError
+    from linkelf.mcp_server.store import digest
+
+    q = _queue(ws)
+    handle = args["link"]
+    entry = _entry(ws, handle)
+    record = entry["record"]
+    link = L.rebuild(ws, record)
+    analysis, engine = args["analysis"], args.get("engine", "statistical")
+    settings_job = None
+    if args.get("settings_from"):
+        settings_job = _job(q, args["settings_from"])
+        if settings_job["state"] != "finished" or not (q.folder / settings_job["job"] / "settings.json").exists():
+            raise ToolError(f"settings_from {settings_job['job']}: a finished job whose result kept its settings is needed; it is "
+                            f"{settings_job['state']}" + ("" if settings_job["state"] != "finished" else ", with no settings kept"))
+    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from")}
+    p = A.plan(ws, entry, link, analysis, engine, given, settings_job)
+    if analysis != "tdecq":                                  # the engine's own refusals, before a job (check_link's reading)
+        (conf, problems, _), _ = L.captured(L.configured, ws, record, link)
+        if conf is None:
+            raise ToolError(f"the link cannot be configured with its profile: {'; '.join(problems)} (check_link gives every reason)")
+        if engine == "statistical" and conf.reference_options:           # a sheet's link runs at its settings: the walk's refusals
+            from linkelf.engines.statistical.walk import walk_refusal
+
+            why, _ = L.captured(walk_refusal, conf)
+            check = {engine: {"runs": not why, "problems": [why] if why else []}}
+        else:
+            check, _ = L.captured(engine_checks, conf, (engine,))
+        if not check[engine]["runs"]:
+            raise ToolError(f"the {engine.replace('_', '-')} engine refuses this link: {'; '.join(check[engine]['problems'])} "
+                            "(check_link gives every reason)")
+    cls, why = A.memory_class(p)
+    est = A.estimate(q, p, record)
+    gate = q.settings.cost_gate_minutes
+    over = est.seconds is None or est.seconds > gate * 60.0
+    base = {"analysis": analysis, "engine": engine, "function": p["function"], "link": handle, "memory_class": cls, "memory_why": why,
+            "memory_gb": MEMORY_GB[cls], "estimate": est.as_json(),
+            "cost_gate_minutes": gate, "needs_accept_cost": over}
+    if args.get("estimate_only"):
+        out = {"job": None, "state": "not started", **base, "ahead": 0}
+        return out, _text_lines(f"not started: {analysis} in the {engine.replace('_', '-')} engine on {handle} ({p['function']})",
+                                _est_line(est), f"memory: {cls} ({why})",
+                                "above the server's cost gate: start it with accept_cost=true once the user agrees" if over else "")
+    try:
+        rec = q.submit(A.ANALYSIS, arguments=given, memory_class=cls, estimate=est, accept_cost=bool(args.get("accept_cost")),
+                       engine=engine, link=handle, link_digest=digest(record), plan=p, memory_why=why,
+                       extra={"snippet": A.snippet(ws, p, record, q.settings.processes)})
+    except JobError as e:
+        raise ToolError(str(e)) from None
+    ahead = q.status(rec["job"])["ahead"]
+    out = {"job": rec["job"], "state": rec["state"], **base, "ahead": ahead}
+    return out, _text_lines(f"{rec['job']}: {analysis} in the {engine.replace('_', '-')} engine on {handle} ({p['function']}), queued"
+                            + (f" behind {ahead} job(s)" if ahead else ""), _est_line(est), f"memory: {cls} ({why})",
+                            "job_status says where it is; get_result gives its figures when it has finished.")
+
+
+def _est_line(est) -> str:
+    if est.seconds is None:
+        return f"estimate: none ({est.basis})"
+    return f"estimate: {est.seconds / 60.0:.1f} min ({est.basis})"
+
+
+def _status_view(st: dict) -> dict:
+    est = (st.get("estimate") or {}).get("seconds")
+    return {"job": st["job"], "state": st["state"], "phase": st["phase"], "analysis": st.get("plan", {}).get("analysis", st["analysis"]),
+            "engine": st.get("engine"), "link": st.get("link"), "memory_class": st["memory_class"], "estimate_s": est,
+            "elapsed_s": st["elapsed_s"], "ahead": st["ahead"], "queued_at": st["queued_at"], "started_at": st["started_at"],
+            "ended_at": st["ended_at"], "error": st.get("error") or "", "note": st.get("note", ""),
+            "peak_memory_gb": st.get("peak_memory_gb"),
+            "result": f"linkelf://job/{st['job']}/result" if st["state"] == "finished" and st.get("result") else None}
+
+
+def _job_status(ws: Workspace, args: dict):
+    q = _queue(ws)
+    _job(q, args["job"])
+    out = _status_view(q.status(args["job"]))
+    est, el = out["estimate_s"], out["elapsed_s"]
+    when = "" if el is None else (f", {el / 60.0:.1f} of {est / 60.0:.1f} min estimated" if est else f", {el / 60.0:.1f} min")
+    text = _text_lines(f"{out['job']}: {out['state']}" + (f" ({out['phase']})" if out["state"] == "running" else "") + when,
+                       f"{out['ahead']} job(s) ahead of it" if out["state"] == "queued" else "",
+                       f"error: {out['error']}" if out["state"] in ("failed", "cancelled") else "",
+                       "get_result gives its figures" if out["state"] == "finished" else "")
+    return out, text
+
+
+def _cancel_job(ws: Workspace, args: dict):
+    from linkelf.mcp_server.jobs import JobError
+
+    q = _queue(ws)
+    try:
+        out = q.cancel(args["job"])
+    except JobError as e:
+        raise ToolError(str(e)) from None
+    return out, f"{out['job']}: cancelled (it was {out['was']}); stopped: {out['stopped']}"
+
+
+def _finished(q, job: str) -> dict:
+    from linkelf.mcp_server import results
+
+    rec = _job(q, job)
+    if rec["state"] != "finished":
+        why = {"queued": "it is queued: job_status says how many jobs are ahead of it",
+               "running": "it is still running: job_status gives its time against its estimate"}.get(
+            rec["state"], f"it {rec['state']}: {rec.get('error') or 'no reason kept'}")
+        raise ToolError(f"{job} has no result: {why}")
+    try:
+        return results.read(q.folder / job)
+    except FileNotFoundError:
+        raise ToolError(f"{job} finished and kept no result (its log is worker.log in its folder)") from None
+
+
+def _get_result(ws: Workspace, args: dict):
+    summary = _finished(_queue(ws), args["job"])
+    out = {k: v for k, v in summary.items() if k not in ("text", "format", "written_at")}
+    return out, summary["text"]
+
+
+def _figures_of(summary: dict) -> dict:
+    return {f["name"]: f for f in [*summary["lead"], *summary["second"]]}
+
+
+def _link_changes(ws: Workspace, a: str, b: str) -> list[str]:
+    """What differs between two kept links: their profile, how they were made, blocks added or removed, and each block's settings."""
+    if a == b:
+        return []
+    from linkelf.blocks.spec import encode
+
+    ra, rb = _entry(ws, a)["record"], _entry(ws, b)["record"]
+    la, lb = L.rebuild(ws, ra), L.rebuild(ws, rb)
+    out = []
+    pa, pb = ra["profile"], rb["profile"]
+    if L.profile_id_of(pa) != L.profile_id_of(pb):
+        out.append(f"profile: {L.profile_id_of(pa)} -> {L.profile_id_of(pb)}")
+    elif pa is not None and pa["family"] == "design":
+        va, vb = pa.get("values") or {}, pb.get("values") or {}
+        out += [f"design value {k}: {va.get(k)!r} -> {vb.get(k)!r}" for k in sorted(set(va) | set(vb)) if va.get(k) != vb.get(k)]
+    elif pa != pb:
+        out.append("profile: another config sheet, or its values from another source (values_from)")
+    ba, bb = {k: v for k, v in ra["base"].items() if k != "blocks"}, {k: v for k, v in rb["base"].items() if k != "blocks"}
+    out += [f"made with {k}: {ba.get(k)!r} -> {bb.get(k)!r}" for k in sorted(set(ba) | set(bb)) if ba.get(k) != bb.get(k)]
+    out += [f"block {n} added ({type(lb.blocks[n]).__name__})" for n in lb.blocks if n not in la.blocks]
+    out += [f"block {n} removed" for n in la.blocks if n not in lb.blocks]
+    for n in la.blocks:
+        if n not in lb.blocks:
+            continue
+        if type(la.blocks[n]) is not type(lb.blocks[n]):
+            out.append(f"block {n}: {type(la.blocks[n]).__name__} -> {type(lb.blocks[n]).__name__}")
+            continue
+        sa, sb = la.blocks[n].settings(), lb.blocks[n].settings()
+        moved = [f"{n}.{k}: {plain(sa.get(k))!r} -> {plain(sb.get(k))!r}" for k in sorted(set(sa) | set(sb))
+                 if _json_key(plain(sa.get(k))) != _json_key(plain(sb.get(k)))]
+        out += moved
+        if not moved and _json_key(encode(la.blocks[n])) != _json_key(encode(lb.blocks[n])):
+            out.append(f"block {n}: its fields differ beyond its knobs (describe_link shows each)")
+    return out
+
+
+def _compare_results(ws: Workspace, args: dict):
+    q = _queue(ws)
+    jobs = list(dict.fromkeys(args["jobs"]))
+    if len(jobs) < 2:
+        raise ToolError("compare_results takes two or more different jobs")
+    sums = [_finished(q, j) for j in jobs]
+    figs = [_figures_of(s) for s in sums]
+    names = list(dict.fromkeys(n for f in figs for n in f))
+    rows = [{"name": n, "unit": next(f[n]["unit"] for f in figs if n in f), "what": next(f[n]["what"] for f in figs if n in f),
+             "values": [f[n]["value"] if n in f else None for f in figs]} for n in names]
+    terms = list(dict.fromkeys(t for s in sums for t in s["budget_v_rms"]))
+    budget = [{"term": t, "values": [s["budget_v_rms"].get(t) for s in sums]} for t in terms]
+    keys = list(dict.fromkeys(k for s in sums for k in s["settings"]))
+    settings = [{"setting": k, "values": [s["settings"].get(k) for s in sums]} for k in keys
+                if len({_json_key(s["settings"].get(k)) for s in sums}) > 1]
+    first = sums[0]["provenance"]["link"]
+    links = [{"job": s["job"], "link": s["provenance"]["link"], "against": jobs[0],
+              "changes": _link_changes(ws, first, s["provenance"]["link"])} for s in sums[1:]]
+    out = {"jobs": jobs, "analyses": [f"{s['analysis']}/{s['engine']}" for s in sums], "figures": rows, "budget_v_rms": budget,
+           "ctle": [s.get("ctle") for s in sums], "verdicts": [s.get("verdict") for s in sums], "run_settings": settings,
+           "links": links, "warnings": {s["job"]: s["warnings"] for s in sums}}
+    lines = [f"{len(jobs)} results side by side ({', '.join(out['analyses'])}), all simulated:"]
+    for r in rows:
+        if all(not isinstance(v, (list, dict)) for v in r["values"]):
+            lines.append(f"- {r['name']}: " + " | ".join("-" if v is None else (f"{v:.4g}" if isinstance(v, float) else str(v))
+                                                         for v in r["values"]))
+    for ln in links:
+        lines.append(f"{ln['job']} against {ln['against']}: " + ("the same link" if not ln["changes"] else "; ".join(ln["changes"][:12])))
+    return out, _text_lines(*lines)
+
+
+def _json_key(v) -> str:
+    import json
+
+    return json.dumps(v, sort_keys=True)
+
+
+def _plot(ws: Workspace, args: dict):
+    from linkelf.mcp_server.plots import VIZ_MISSING
+
+    q = _queue(ws)
+    job, kind = args["job"], args["kind"]
+    summary = _finished(q, job)
+    if kind not in summary["plots"]:
+        if not summary["plots"] and any(VIZ_MISSING in n for n in summary.get("notes_on_data", [])):
+            raise ToolError(f"{job} has no plots: {VIZ_MISSING}; then run it again")
+        raise ToolError(f"{job} has no {kind} plot: it has {summary['plots'] or 'none'} (a plot is drawn where its run gives the data)")
+    path = q.folder / job / "plots" / f"{kind}.png"
+    data = path.read_bytes()
+    out = {"job": job, "kind": kind, "uri": f"linkelf://job/{job}/plot/{kind}", "kinds": list(summary["plots"]), "bytes": len(data)}
+    return out, f"{kind} of {job} ({summary['analysis']} in the {summary['engine'].replace('_', '-')} engine, simulated)", ((data, "image/png"),)
+
+
+# ------------------------------------------------------------------ the table
+
+_OP_SCHEMA = {"oneOf": [
+    _obj({"op": {"const": "set"}, "settings": {"type": "object", "description": "{'<block>.<knob>': value}: knobs as describe_link "
+                                               "lists them; values in plain JSON."}}, ["op", "settings"], "Change knobs."),
+    _obj({"op": {"const": "bypass"}, "block": {"type": "string"}, "on": {"type": "boolean", "description": "True (default) bypasses "
+                                                                       "the block, False restores it."}},
+         ["op", "block"], "Make a block a through (recorded as an edit: no compliance claim after)."),
+    _obj({"op": {"const": "insert"}, "block": _BLOCK_SPEC, "after": {"type": "string"}, "before": {"type": "string"},
+          "path": {"type": "string", "description": "'through' (default), an aggressor's name or a fed input's."}},
+         ["op", "block"], "Insert a block next to a named one (after or before)."),
+    _obj({"op": {"const": "remove"}, "block": {"type": "string"}}, ["op", "block"], "Remove a block."),
+    _obj({"op": {"const": "replace"}, "block": {"type": "string"}, "with": _BLOCK_SPEC}, ["op", "block", "with"],
+         "Put another block in a block's place."),
+    _obj({"op": {"const": "swap_channel"}, "channel": _CHANNEL}, ["op", "channel"],
+         "Make the link again on another channel (a standard's reference link, or a design that takes one), then its earlier edits."),
+    _obj({"op": {"const": "swap_profile"}, "profile": _PROFILE_ID, "sheet": _s("A sheet profile's config sheet."),
+          "values_from": {"type": "string", "enum": ["sheet", "table"]},
+          "design_values": {"type": "object", "description": "A design's values to change, by name."}},
+         ["op", "profile"], "Make the link again with another profile (or the design with other values), then its earlier edits."),
+]}
+
+_CHECK = _obj({"runs": {"type": "boolean"}, "path": {"type": "string"}, "mode": {"type": "string"}, "problems": _STRS}, ["runs", "problems"])
+_KEPT = {"link": _LINK, "from": {"type": "string", "enum": ["reference", "profile", "blocks"]}, "profile": {"type": ["string", "null"]},
+         "through": _STRS, "aggressors": _STRS, "feeds": _STRS, "blocks": {"type": "integer"}, "edits": _STRS, "claim": _CLAIM,
+         "claim_reasons": _STRS, "warnings": _STRS}
+_KEPT_REQUIRED = list(_KEPT)
+_JOB_ID = _s("A job's id, job-<16 hex digits>, from run.", pattern="^job-[0-9a-f]{16}$")
+_ESTIMATE = _obj({"seconds": _NUM_OR_NULL, "minutes": _NUM_OR_NULL, "basis": {"type": "string"}, "key": {"type": "string"},
+                  "units": {"type": "number"}, "unit": {"type": "string"}}, ["seconds", "minutes", "basis", "key", "units", "unit"],
+                 "How long the run is expected to take (null: no basis), and what that is based on.")
+_FIGURE = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}, "what": {"type": "string"}},
+               ["name", "value", "unit", "what"])
+
+TOOLS = (
+    ToolSpec("list_profiles", "List profiles",
+             "List LinkElf's profiles, one line each: the standards it judges (sheet: a standard's channel and reference receiver, from a config "
+             "sheet or the clause's table; and the tests of the optical and electrical PMDs: tdecq, stressed_rx, ...) and its reference designs "
+             "(design). A profile's id is <family>/<name>. Start here; describe_profile gives one's values.",
+             _obj({"family": _s("Only this family.", enum=sorted(L.FAMILIES))}),
+             _obj({"profiles": _arr(_PROFILE_LINE), "families": _arr(_obj({"family": {"type": "string"}, "title": {"type": "string"},
+                                                                         "count": {"type": "integer"}}, ["family", "title", "count"]))},
+                  ["profiles", "families"]),
+             True, _list_profiles),
+    ToolSpec("describe_profile", "Describe a profile",
+             "A profile's values with their units, its limits, and where each comes from (a clause and table, a datasheet, the design's "
+             "own choice), cited, never quoted. A sheet profile's values come from a config sheet: give sheet= (an .xlsx inside a "
+             "folder the server may read) for them; without one, the clause's parameter table where the package holds it. A design "
+             "lists the figures it is judged by. Narrow a long answer with parameters=[names].",
+             _obj({"profile": _PROFILE_ID, "sheet": _s("sheet profiles: the config sheet's path (absolute, inside an allowed folder)."),
+                   "values_from": {"type": "string", "enum": ["sheet", "table"], "description": "sheet profiles with a sheet: the "
+                                   "sheet's values (default) or the clause's table with the sheet supplying the rest."},
+                   "parameters": {"type": "array", "items": {"type": "string"}, "description": "Only these parameters."}},
+                  ["profile"]),
+             _obj({**_PROFILE_LINE["properties"], "notes": _STRS, "parameters": _arr(_PARAMETER),
+                   "limits": _arr(_obj({"name": {"type": "string"}, "low": _ANY, "high": _ANY}, ["name", "low", "high"])),
+                   "procedures": _STRS, "table": {"type": ["object", "null"]}, "needs_sheet": {"type": "boolean"},
+                   "config_templates": _STRS, "judged_by": _STRS, "resource": {"type": "string"}},
+                  [*_PROFILE_LINE["required"], "notes", "parameters", "limits", "procedures", "table", "needs_sheet",
+                   "config_templates", "judged_by", "resource"]),
+             True, _describe_profile),
+    ToolSpec("list_block_types", "List block types",
+             "Every block type a link can hold, one line each, with its views and the signal it takes and gives (V, A or an optical "
+             "field). describe_block_type gives one's knobs and fields; the resource linkelf://block/<type> its manual page.",
+             _obj({}),
+             _obj({"block_types": _arr(_obj({"type": {"type": "string"}, "summary": {"type": "string"}, "module": {"type": "string"},
+                                             "views": _STRS, "input_domain": {"type": ["string", "null"]},
+                                             "output_domain": {"type": "string"}, "resource": {"type": "string"}},
+                                            ["type", "summary", "module", "views", "input_domain", "output_domain", "resource"]))},
+                  ["block_types"]),
+             True, _list_block_types),
+    ToolSpec("describe_block_type", "Describe a block type",
+             "A block type's knobs (what a setting may change), its fields with their units, defaults, ranges and meaning as its manual "
+             "page gives them, its views, and the signals it takes and gives. A block in a link is described by describe_link.",
+             _obj({"type": _s("A block type, from list_block_types.")}, ["type"]),
+             _obj({"type": {"type": "string"}, "summary": {"type": "string"}, "module": {"type": "string"}, "views": _STRS,
+                   "input_domain": {"type": ["string", "null"]}, "output_domain": {"type": "string"}, "resource": {"type": "string"},
+                   "doc": {"type": "string"}, "input_kinds": _STRS, "output_kind": {"type": "string"},
+                   "side_inputs": {"type": "object"}, "observables": _STRS, "curve_slot": {"type": "boolean"},
+                   "noise_dependent": {"type": "boolean"},
+                   "knobs": _arr(_obj({"name": {"type": "string"}, "kind": {"type": "string"}, "unit": {"type": "string"}},
+                                      ["name", "kind", "unit"])),
+                   "fields": _arr(_obj({"field": {"type": "string"}, "unit": {"type": "string"}, "default": {"type": "string"},
+                                        "range": {"type": "string"}, "meaning": {"type": "string"}},
+                                       ["field", "unit", "default", "range", "meaning"])),
+                   "page": {"type": "string"}, "stages": {"type": "string"}},
+                  ["type", "summary", "module", "views", "input_domain", "output_domain", "resource", "doc", "input_kinds",
+                   "output_kind", "side_inputs", "observables", "curve_slot", "noise_dependent", "knobs", "fields", "page", "stages"]),
+             True, _describe_block_type),
+    ToolSpec("load_channel", "Load a channel",
+             "Read a channel's Touchstone files from a folder the server may read (started with --allow) and keep them as a channel "
+             "handle (chan-...): the through file, and the far-end (fext) and near-end (next) crosstalk files. Gives each file's ports, "
+             "frequency range and, with nyquist_ghz, its loss there (a .s4p's differential transmission); with ild_band_ghz, the "
+             "through's insertion loss deviation from the fitted loss of IEEE 802.3 Annex 93A.3 over that band. Nothing is copied. "
+             "Paths are absolute; one outside the allowed folders, or a link out of them, is refused.",
+             _obj({"thru": _s("The through channel's file (.s4p)."), "fext": _arr({"type": "string"}, "Far-end crosstalk files."),
+                   "next": _arr({"type": "string"}, "Near-end crosstalk files."),
+                   "nyquist_ghz": {"type": "number", "exclusiveMinimum": 0, "description": "Where to read each file's loss: half "
+                                   "the signaling rate (26.5625 for 53.125 GBd)."},
+                   "ild_band_ghz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                                    "description": "[low, high]: the band of the fitted insertion loss (a clause names it)."}},
+                  ["thru"]),
+             _obj({"channel": _CHANNEL, "files": _arr(_obj({"role": {"type": "string", "enum": ["thru", "fext", "next"]},
+                                                            "path": {"type": "string"}, "sha256": {"type": "string"},
+                                                            "ports": {"type": "integer"}, "points": {"type": "integer"},
+                                                            "f_min_ghz": {"type": "number"}, "f_max_ghz": {"type": "number"},
+                                                            "z_ref_ohm": {"type": "number"}, "loss_at_nyquist_db": _NUM_OR_NULL,
+                                                            "ild_at_nyquist_db": _NUM_OR_NULL, "ild_max_abs_db": _NUM_OR_NULL,
+                                                            "note": {"type": "string"}},
+                                                           ["role", "path", "sha256", "ports", "points", "f_min_ghz", "f_max_ghz",
+                                                            "z_ref_ohm", "loss_at_nyquist_db", "note"])),
+                   "nyquist_ghz": _NUM_OR_NULL, "fext": {"type": "integer"}, "next": {"type": "integer"}},
+                  ["channel", "files", "nyquist_ghz", "fext", "next"]),
+             False, _load_channel),
+    ToolSpec("create_link", "Create a link",
+             "Make a link and keep it as a handle (link-...), the same handle for the same link in any session. from='reference': a "
+             "standard's reference receiver on a channel (profile sheet/..., its config sheet, a channel handle, package_case), the link "
+             "a compliance claim is made on. from='profile': the link a design profile describes, built by build_link (profile design/..., design_values to "
+             "change its values by name, options: its corner, part and variants). from='blocks': blocks in signal order on a timebase, each named by its type "
+             "with its fields (no code), with a design profile or none. Says whether a run of it would be a compliance claim; "
+             "check_link says whether each engine would run it.",
+             _obj({"from": {"type": "string", "enum": ["reference", "profile", "blocks"]}, "profile": _PROFILE_ID,
+                   "sheet": _s("from='reference': the sheet profile's config sheet (absolute path, inside an allowed folder)."),
+                   "values_from": {"type": "string", "enum": ["sheet", "table"], "description": "from='reference': the sheet's values "
+                                   "(default) or the clause's table, the sheet supplying the rest."},
+                   "channel": _CHANNEL, "package_case": {"type": "integer", "minimum": 1, "description": "from='reference': the "
+                                                          "sheet's package case, counted from 1 (default 1)."},
+                   "design_values": {"type": "object", "description": "A design's values to change, by name (describe_profile lists "
+                                     "them): {'fiber_length_m': 500}."},
+                   "options": _DESIGN_OPTIONS,
+                   "timebase": _obj({"baud_gbd": {"type": "number", "exclusiveMinimum": 0}, "ui_s": {"type": "number",
+                                                                                                    "exclusiveMinimum": 0},
+                                     "samples_per_ui": {"type": "integer", "minimum": 1}}, ["samples_per_ui"],
+                                    "from='blocks': the time grid, its rate or unit interval and its samples per UI."),
+                   "blocks": _arr(_BLOCK_SPEC, "from='blocks': the through path's blocks in signal order.")},
+                  ["from"]),
+             _obj(_KEPT, _KEPT_REQUIRED),
+             False, _create_link),
+    ToolSpec("describe_link", "Describe a link",
+             "A kept link: its blocks in order on each path (the through path, each crosstalk path, each side chain), their settings "
+             "and stages, what is bypassed, its routes and adapters, its edits (what changed its structure) and the edits that made "
+             "it, its profile, and whether a run of it is a compliance claim. blocks=[names] narrows it.",
+             _obj({"link": _LINK, "blocks": _arr({"type": "string"}, "Only these blocks.")}, ["link"]),
+             _obj({"link": _LINK, "from": {"type": "string"}, "profile": {"type": ["string", "null"]}, "base": {"type": "object"},
+                   "through": _STRS, "aggressors": _arr(_obj({"name": {"type": "string"}, "kind": {"type": "string"},
+                                                              "join_before": {"type": "string"}, "blocks": _STRS},
+                                                             ["name", "kind", "join_before", "blocks"])),
+                   "feeds": _arr(_obj({"input": {"type": "string"}, "blocks": _STRS}, ["input", "blocks"])),
+                   "routes": _arr({"type": "object"}), "adapters": _arr({"type": "object"}), "edits": _STRS,
+                   "history": _arr({"type": "object"}),
+                   "blocks": _arr(_obj({"name": {"type": "string"}, "type": {"type": "string"}, "paths": _STRS,
+                                        "bypass": {"type": "boolean"}, "settings": {"type": "object"},
+                                        "stages": _arr(_obj({"kind": {"type": "string"}, "name": {"type": "string"}}, ["kind", "name"])),
+                                        "input_domain": {"type": ["string", "null"]}, "output_domain": {"type": "string"}},
+                                       ["name", "type", "paths", "bypass", "settings", "stages", "input_domain", "output_domain"])),
+                   "claim": _CLAIM, "claim_reasons": _STRS, "files": _STRS},
+                  ["link", "from", "profile", "base", "through", "aggressors", "feeds", "routes", "adapters", "edits", "history",
+                   "blocks", "claim", "claim_reasons", "files"]),
+             True, _describe_link),
+    ToolSpec("edit_link", "Edit a link",
+             "Apply typed edits to a kept link, in order, and keep the result as a new handle; the link given does not change. "
+             "Edits: set (knobs, {'<block>.<knob>': value}), bypass (a block becomes a through, or is restored with on=false), insert "
+             "(a block by its type and fields, after or before a named one), remove, replace, swap_channel (the link made again on "
+             "another channel handle, then its earlier edits) and swap_profile (with another profile, or the design with other "
+             "values). A bypass, insertion, removal or replacement is an edit of the link's structure: a standard's reference link "
+             "edited so makes no compliance claim. A refusal names the edit and the package's reason.",
+             _obj({"link": _LINK, "edits": {"type": "array", "minItems": 1, "items": _OP_SCHEMA}}, ["link", "edits"]),
+             _obj({"link": _LINK, "from_link": _LINK, "applied": _STRS, **{k: v for k, v in _KEPT.items() if k != "link"}},
+                  ["link", "from_link", "applied", *[k for k in _KEPT_REQUIRED if k != "link"]]),
+             False, _edit_link),
+    ToolSpec("check_link", "Check a link",
+             "Whether a kept link can be configured with its profile and would run in each engine, read before any run: the "
+             "statistical engine (on a standard's sheet, by its walk through the pulse, or by its symbol patterns where a curve is not "
+             "linear) and the time-domain engine (in the mode its routes need), with every reason one would refuse. Says whether a run "
+             "of it is a compliance claim (a standard's reference link, its structure as made) or a design. It runs nothing.",
+             _obj({"link": _LINK, "engine": {"type": "string", "enum": ["statistical", "time_domain", "both"],
+                                             "description": "Default both."}}, ["link"]),
+             _obj({"link": _LINK, "profile": {"type": ["string", "null"]}, "claim": _CLAIM, "claim_reasons": _STRS,
+                   "configure": _obj({"ok": {"type": "boolean"}, "problems": _STRS, "unused": _STRS}, ["ok", "problems", "unused"]),
+                   "engines": _obj({"statistical": _CHECK, "time_domain": _CHECK}), "edits": _STRS, "warnings": _STRS},
+                  ["link", "profile", "claim", "claim_reasons", "configure", "engines", "edits", "warnings"]),
+             True, _check_link),
+    ToolSpec("run", "Run an analysis",
+             "Run one analysis of a kept link in one engine, as a job: it returns at once with the job's id, its estimate (with what "
+             "the estimate is based on) and its memory class; job_status follows it and get_result gives its figures. COST: a run "
+             "takes from seconds to tens of minutes; one estimated above the server's threshold (ten minutes by default), or with no "
+             "estimate, is refused until called again with accept_cost=true, so give the user the estimate first (estimate_only=true "
+             "gives it without starting anything). Heavy runs (up to about 9 GB: the 100G PAM4 pluggable's statistical runs with its "
+             "jitter or laser noise, a time-domain count of more than 8 million symbols) run one at a time. Analyses: ber "
+             "(statistical: the bit error ratio from the distribution at the slicer; time_domain: errors counted with their 99 % "
+             "interval; n_symbols, seed, pattern), sensitivity (the optical designs: receiver sensitivity in OMA and power margin), "
+             "tdecq (the pluggable's transmitter), jitter_transfer and jitter_tolerance (the NRZ reference links; f_hz). A reference "
+             "design searches its receiver first unless settings_from names a finished job whose settings to take (run the other "
+             "engine at the same settings that way); a link of blocks, or one a standard's config sheet configured, runs at the "
+             "settings it holds (no search). A link the engine refuses is refused before any job, with the engine's reasons.",
+             _obj({"link": _LINK, "analysis": {"type": "string", "enum": ["ber", "sensitivity", "tdecq", "jitter_transfer",
+                                                                          "jitter_tolerance"]},
+                   "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
+                   "accept_cost": {"type": "boolean", "description": "Start it even when its estimate is above the server's threshold "
+                                   "or unknown; only once the user has agreed."},
+                   "estimate_only": {"type": "boolean", "description": "Give the estimate and the memory class, start nothing."},
+                   "settings_from": _JOB_ID, "n_symbols": {"type": "integer", "minimum": 1000, "description": "time_domain ber: the "
+                                                           "symbols counted (default 1,000,000)."},
+                   "seed": {"type": "integer", "minimum": 0, "description": "time_domain ber: the seed (default the function's)."},
+                   "pattern": _s("time_domain ber on a link of blocks or a standard's link: the stimulus's pattern (default random; "
+                                 "PRBS31, PRBS13Q, SSPRQ, ...)."),
+                   "f_hz": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1,
+                            "description": "jitter_transfer, jitter_tolerance: the frequencies, Hz (default the function's)."}},
+                  ["link", "analysis"]),
+             _obj({"job": {"type": ["string", "null"]}, "state": {"type": "string"}, "analysis": {"type": "string"},
+                   "engine": {"type": "string"}, "function": {"type": "string"}, "link": _LINK,
+                   "memory_class": {"type": "string", "enum": ["light", "heavy"]}, "memory_why": {"type": "string"},
+                   "memory_gb": {"type": "number"}, "estimate": _ESTIMATE, "cost_gate_minutes": {"type": "number"},
+                   "needs_accept_cost": {"type": "boolean"}, "ahead": {"type": "integer"}},
+                  ["job", "state", "analysis", "engine", "function", "link", "memory_class", "memory_why", "memory_gb", "estimate",
+                   "cost_gate_minutes", "needs_accept_cost", "ahead"]),
+             False, _run, idempotent=False),
+    ToolSpec("job_status", "A job's status",
+             "Where a job is: queued (with the jobs ahead of it), running (its phase and its elapsed time against its estimate), "
+             "finished (get_result gives its figures), failed (with the reason, as a server stopped while it ran) or cancelled. The "
+             "engines report no progress inside a run: the phase and the time are what is known.",
+             _obj({"job": _JOB_ID}, ["job"]),
+             _obj({"job": _JOB_ID, "state": {"type": "string", "enum": ["queued", "running", "finished", "failed", "cancelled"]},
+                   "phase": {"type": "string"}, "analysis": {"type": "string"}, "engine": {"type": ["string", "null"]},
+                   "link": {"type": ["string", "null"]}, "memory_class": {"type": "string"}, "estimate_s": _NUM_OR_NULL,
+                   "elapsed_s": _NUM_OR_NULL, "ahead": {"type": "integer"}, "queued_at": {"type": ["string", "null"]},
+                   "started_at": {"type": ["string", "null"]}, "ended_at": {"type": ["string", "null"]}, "error": {"type": "string"},
+                   "note": {"type": "string"}, "peak_memory_gb": _NUM_OR_NULL, "result": {"type": ["string", "null"]}},
+                  ["job", "state", "phase", "analysis", "engine", "link", "memory_class", "estimate_s", "elapsed_s", "ahead",
+                   "queued_at", "started_at", "ended_at", "error", "note", "peak_memory_gb", "result"]),
+             True, _job_status),
+    ToolSpec("cancel_job", "Cancel a job",
+             "Stop a job: a queued one never starts; a running one's worker process and every process it started are stopped, and "
+             "the tool says so. Its work is lost; a job that has ended cannot be cancelled.",
+             _obj({"job": _JOB_ID}, ["job"]),
+             _obj({"job": _JOB_ID, "was": {"type": "string"}, "state": {"type": "string"}, "stopped": {"type": "string"}},
+                  ["job", "was", "state", "stopped"]),
+             False, _cancel_job, idempotent=False, destructive=True),
+    ToolSpec("get_result", "Get a result",
+             "A finished job's result in the terms its field reads, every figure simulated: a link's bit error ratio against its "
+             "target; an optical link's received OMA, receiver sensitivity and power margin beside it (TDECQ is the transmitter's "
+             "run), the slicer margin second; a time-domain count's errors, bits and 99 % interval; the CTLE by its "
+             "peaking with its g_DC beside it. With them every warning of the run, verbatim (give them to the user), the noise budget, "
+             "the settings the run took, the provenance (the package's version, the link's handle and digest, the seeds, the engine's "
+             "options) and a short Python snippet that reruns it without the server. Arrays are resources "
+             "(linkelf://job/<job>/data/<name>), plots come from plot.",
+             _obj({"job": _JOB_ID}, ["job"]),
+             _obj({"job": _JOB_ID, "analysis": {"type": "string"}, "engine": {"type": "string"}, "state": {"const": "finished"},
+                   "simulated": {"const": True}, "lead": _arr(_FIGURE), "second": _arr(_FIGURE), "verdict": {"type": ["string", "null"]},
+                   "target": _ANY, "ctle": {"type": ["object", "null"]}, "notes": _STRS, "warnings": _STRS,
+                   "budget_v_rms": {"type": "object"}, "settings": {"type": "object"}, "settings_kept": {"type": "boolean"},
+                   "provenance": {"type": "object"}, "snippet": {"type": "string"}, "data": _arr({"type": "object"}), "plots": _STRS,
+                   "notes_on_data": _STRS, "digest": {"type": "string"}},
+                  ["job", "analysis", "engine", "state", "simulated", "lead", "second", "verdict", "target", "ctle", "notes", "warnings",
+                   "budget_v_rms", "settings", "settings_kept", "provenance", "snippet", "data", "plots", "notes_on_data", "digest"]),
+             True, _get_result),
+    ToolSpec("compare_results", "Compare results",
+             "Two or more finished jobs side by side: each figure, the noise budget's terms, the CTLE, the verdicts, the run settings "
+             "that differ, every warning of each, and what differs in their links against the first (profile and design values, how "
+             "each was made, blocks added or removed, each knob changed). Every figure simulated.",
+             _obj({"jobs": {"type": "array", "items": _JOB_ID, "minItems": 2}}, ["jobs"]),
+             _obj({"jobs": _STRS, "analyses": _STRS,
+                   "figures": _arr(_obj({"name": {"type": "string"}, "unit": {"type": "string"}, "what": {"type": "string"},
+                                         "values": {"type": "array"}}, ["name", "unit", "what", "values"])),
+                   "budget_v_rms": _arr(_obj({"term": {"type": "string"}, "values": {"type": "array"}}, ["term", "values"])),
+                   "ctle": {"type": "array"}, "verdicts": {"type": "array"},
+                   "run_settings": _arr(_obj({"setting": {"type": "string"}, "values": {"type": "array"}}, ["setting", "values"])),
+                   "links": _arr(_obj({"job": {"type": "string"}, "link": {"type": "string"}, "against": {"type": "string"},
+                                       "changes": _STRS}, ["job", "link", "against", "changes"])),
+                   "warnings": {"type": "object"}},
+                  ["jobs", "analyses", "figures", "budget_v_rms", "ctle", "verdicts", "run_settings", "links", "warnings"]),
+             True, _compare_results),
+    ToolSpec("plot", "Plot a result",
+             "One plot of a finished job, as an image, drawn from the run's own data with LinkElf's plots: eye (the statistical eye's "
+             "contour), bathtub (the distribution at the slicer against the target), pulse (each path's equalized pulse), budget (the "
+             "noise terms at the slicer), taps (each equalizer's taps), frequency_response (the CTLE's at the run's setting, or the "
+             "clock recovery's jitter transfer). get_result lists the plots a job has.",
+             _obj({"job": _JOB_ID, "kind": {"type": "string", "enum": ["eye", "bathtub", "pulse", "budget", "taps",
+                                                                       "frequency_response"]}}, ["job", "kind"]),
+             _obj({"job": _JOB_ID, "kind": {"type": "string"}, "uri": {"type": "string"}, "kinds": _STRS, "bytes": {"type": "integer"}},
+                  ["job", "kind", "uri", "kinds", "bytes"]),
+             True, _plot),
+)
+
+#: the tools' names, in the order of :data:`TOOLS`
+TOOL_NAMES = tuple(t.name for t in TOOLS)
+
+
+def tool(name: str) -> ToolSpec:
+    """The tool ``name``.
+
+    Raises
+    ------
+    ToolError
+        No such tool.
+    """
+    for t in TOOLS:
+        if t.name == name:
+            return t
+    raise ToolError(f"no tool {name!r}; the tools are {list(TOOL_NAMES)}")
+
+
+def call_tool(workspace: Workspace, name: str, arguments: dict | None = None) -> ToolResult:
+    """Run the tool ``name`` on ``arguments`` in ``workspace``, as the server does, without the protocol.
+
+    The server checks the arguments against the tool's input schema first; called here, a tool checks only what it reads, so give it
+    what its schema describes.
+
+    Parameters
+    ----------
+    workspace : Workspace
+    name : str
+    arguments : dict, optional
+
+    Returns
+    -------
+    ToolResult
+
+    Raises
+    ------
+    ToolError
+        The tool's refusal, its message saying how to put it right.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     r = call_tool(Workspace(d), "list_profiles", {"family": "design"})
+    >>> [p["id"] for p in r.structured["profiles"]]
+    ['design/nrz-25g-reference', 'design/nrz-optical-reference', 'design/pam4-100g-pluggable']
+    """
+    spec = tool(name)
+    try:
+        with workspace.guard():
+            out = spec.handler(workspace, dict(arguments or {}))
+    except StoreError as e:
+        raise ToolError(str(e)) from None
+    return ToolResult(*out)

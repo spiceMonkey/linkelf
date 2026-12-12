@@ -1,7 +1,7 @@
 User guide
 ==========
 
-LinkElf is a high-speed link simulator for IEEE 802.3 links at 100 Gb/s and 200 Gb/s per lane, electrical and optical, with
+LinkElf is a high-speed link simulator for electrical and optical serial links, with
 statistical and time-domain analysis on one description of a link. A link is built from blocks, configured by profiles (the
 standards and a design, as data), and run by one of two engines: a statistical engine, which gives the distribution of the noise and
 interference at the slicer and from it the bathtub, the eye and the error ratio at any target, and a time-domain engine, which runs

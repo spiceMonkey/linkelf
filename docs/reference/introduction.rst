@@ -1,8 +1,9 @@
 Introduction
 ============
 
-LinkElf is a workbench for the architecture of high-speed serial links: the electrical lanes and the optical lanes (intensity
-modulation, direct detection) of IEEE 802.3 at 100 Gb/s and 200 Gb/s per lane.
+LinkElf is a workbench for the architecture of high-speed serial links, electrical and optical (intensity modulation, direct
+detection). Standards are data, as profiles, not code; the ones it ships are the IEEE 802.3 PMDs at 100 Gb/s and 200 Gb/s per lane,
+and other standards and rates are added the same way.
 
 It was built to analyse a link both statistically and in the time domain, in one framework and on one description of the link, with
 an accuracy that is measured rather than assumed. The statistical analysis reaches the low error ratios a link is judged at; the

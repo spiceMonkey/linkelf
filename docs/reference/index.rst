@@ -3,7 +3,8 @@ LinkElf reference manual
 
 LinkElf is a high-speed link simulator: links built from blocks, configured by the standards' and a design's profiles, run by a
 statistical engine and a time-domain engine on one description of the link, the statistical engine benchmarked against the IEEE
-802.3 COM reference code, and judged against the IEEE 802.3 PMDs at 100 Gb/s and 200 Gb/s per lane. New here?
+802.3 COM reference code, and judged against a standard's requirements (the profiles shipped are the IEEE 802.3 PMDs at 100 Gb/s
+and 200 Gb/s per lane). New here?
 Start with the :doc:`introduction <introduction>`, what LinkElf is for and its ideas in plain words, then the
 :doc:`tutorials <tutorials/index>`, seven lessons in order. The :doc:`user guide <guide/index>` has installing, the main objects,
 and one page per workflow.

@@ -4,9 +4,10 @@
 
 <h1 align="center">LinkElf</h1>
 
-LinkElf, the link evaluation framework, is a Python package for the architecture of high-speed serial links: the electrical and
-optical lanes of IEEE 802.3 at 100 Gb/s and 200 Gb/s per lane, modelled down to their building blocks. The package, its import and
-its install are `linkelf`.
+LinkElf, the link evaluation framework, is a Python package for the architecture of high-speed serial links, electrical and optical
+(intensity modulation, direct detection), modelled down to their building blocks. Standards and designs are data, as profiles: it
+ships the profiles of the IEEE 802.3 PMDs at 100 Gb/s and 200 Gb/s per lane, and other standards and rates are added the same way.
+The package, its import and its install are `linkelf`.
 
 It was built to do both kinds of link analysis in one framework, on one description of a link: statistical analysis, which reaches
 the low error ratios a link is judged at, and time-domain analysis, which runs what a probability cannot hold. Their accuracy is

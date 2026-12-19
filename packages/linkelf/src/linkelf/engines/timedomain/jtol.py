@@ -39,7 +39,7 @@ _SJ_MODES = ("edge", "pulse")
 
 
 def sj_runner(conf, stimulus, *, tx="tx", sampler=None, periods=4.0, min_symbols=20000, skip_ui=5000,
-              seed=0, mode=None, engine=None, jitter_mode="edge"):
+              seed=0, mode=None, engine=None, jitter_mode="edge", clustered=False):
     """A ``run(f_hz, amplitude_pp_ui, batch)`` for :func:`linkelf.core.analysis.jtol.jtol_point` on a configured link.
 
     Parameters
@@ -65,6 +65,13 @@ def sj_runner(conf, stimulus, *, tx="tx", sampler=None, periods=4.0, min_symbols
         ``"pulse"`` is for comparison with the jitter model of Annex 93A. Edge mode moves the driver's edges, so it is
         refused on a transmitter whose FFE acts on the jittered hold (``jitter_point="symbol"`` with more
         than one tap).
+
+    clustered : bool, default False
+        True: the run returns ``(symbol errors, symbols, dispersion)``, the count with its measured dispersion
+        (``values["error_clustering"]``), so :func:`~linkelf.core.analysis.jtol.ser_trial` widens its interval
+        where the errors come in bursts. False: the count alone, errors taken as independent, as every recorded tolerance was
+        found. Either way a trial decided on fewer than about 20 error events, or on none (an error-free pass), is in effect
+        binomial and not conservative where the receiver propagates errors (:func:`~linkelf.core.analysis.measure.clustered_interval`'s notes).
 
     Returns
     -------
@@ -108,7 +115,11 @@ def sj_runner(conf, stimulus, *, tx="tx", sampler=None, periods=4.0, min_symbols
         r = eng.run(dataclasses.replace(conf, link=lk), stimulus, n, mode=mode, seed=int(seed) + int(batch), skip_ui=int(skip_ui))
         methods = r.provenance.methods + (("sj_injection", jitter_mode),)
         run.last = dataclasses.replace(r, provenance=dataclasses.replace(r.provenance, methods=methods))
-        return r.values["errors"]
+        count = r.values["errors"]
+        if clustered:
+            spread = r.values.get("error_clustering")
+            return int(count.symbol_errors), int(count.n_symbols), float(spread.dispersion) if spread is not None else 1.0
+        return count
 
     run.last = None
     run.jitter_mode = jitter_mode

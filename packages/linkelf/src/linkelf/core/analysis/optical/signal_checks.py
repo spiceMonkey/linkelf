@@ -8,8 +8,9 @@ modulation off.
   140.7.10 and 151.8.10 follow; P802.3dj D3.3 180.9.12 and its followers). The capture is folded over its periods first, as an
   oscilloscope averages a waveform locked to the pattern, and every occurrence of each sequence is averaged.
 - :func:`rin_xoma`: RIN_xOMA = 10 log10((N0 + N3)^2 / (OMA_outer^2 B)), N0 and N3 the RMS deviation of the power about its mean at
-  the P0 and P3 levels, read where the outer OMA reads them, and B the noise bandwidth of the reference receiver (P802.3dj D3.3
-  Equation (180-21), 180.9.13), the RIN of the 200 Gb/s per lane clauses;
+  the P0 and P3 levels, read in histogram windows 1 UI wide (a setting) placed where the waveform's slope across them is least
+  within the outer OMA's sampling ranges (:func:`rin_xoma_windows`), and B the noise bandwidth
+  of the reference receiver (P802.3dj D3.3 Equation (180-21), 180.9.13), the RIN of the 200 Gb/s per lane clauses;
 - :func:`rin_xoma_modulation_off`: RIN_xOMA = 10 log10(P_N / (BW P_M)) by the method of IEEE Std 802.3-2022 52.9.6 (Equation
   (52-1)), which 121.8.8, 124.8.8, 140.7.11 and 151.8.11 name with their exceptions: P_N the electrical noise power with the
   laser on and its modulation off, P_M the electrical power with the square wave on, both AC-coupled, and BW the noise bandwidth
@@ -31,14 +32,20 @@ modulation off.
 
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 import numpy as np
 
-from linkelf.core.analysis.optical.tdecq import CapturedWaveform, _run_samples, outer_levels
+from linkelf.core.analysis.optical import tdecq as _T
+from linkelf.core.analysis.optical.tdecq import CapturedWaveform, outer_levels
 
-__all__ = ["TransitionTime", "transition_time", "rin_xoma", "rin_xoma_modulation_off", "tone_jitter_pp", "noise_bandwidth_hz",
-           "RISING", "FALLING"]
+__all__ = ["TransitionTime", "transition_time", "RinWindows", "rin_xoma_windows", "rin_xoma", "rin_xoma_modulation_off",
+           "tone_jitter_pp", "noise_bandwidth_hz", "RISING", "FALLING", "RIN_WINDOW_UI"]
+
+#: RIN_xOMA's histogram windows' width, UI (P802.3dj D3.3 180.9.13: 1 UI wide or narrower); 2
+#: reads the outer OMA's whole sampling ranges, the reading before that step
+RIN_WINDOW_UI = 1.0
 
 #: the symbols around the rising edge that is timed: five zeros, then six threes (121.8.7, 180.9.12)
 RISING = (0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3)
@@ -129,13 +136,114 @@ def transition_time(c: CapturedWaveform) -> TransitionTime:
     return TransitionTime(float(rise), float(fall), float(max(rise, fall)), n_r, n_f)
 
 
-def rin_xoma(c: CapturedWaveform, noise_bandwidth_hz: float, *, watts_per_unit: float = 1.0) -> float:
+class RinWindows(NamedTuple):
+    """Where :func:`rin_xoma` reads N3 and N0 (:func:`rin_xoma_windows`): ``i3`` and ``i0`` the flat sample indices (of the
+    capture's rows aligned to whole UIs, as :func:`~linkelf.core.analysis.optical.tdecq.outer_levels` reads them) of every window
+    in every run and period; ``start3_ui`` and ``start0_ui`` each window's start, UI into its run; ``slope3`` and ``slope0`` the
+    rule's measure at the chosen start, the mean absolute slope over the level's runs, in OMA_outer per UI; ``window_ui`` the
+    width as taken, whole samples."""
+
+    i3: np.ndarray
+    i0: np.ndarray
+    start3_ui: float
+    start0_ui: float
+    slope3: float
+    slope0: float
+    window_ui: float
+
+
+def rin_xoma_windows(c: CapturedWaveform, *, window_ui: float = RIN_WINDOW_UI) -> RinWindows:
+    """The histogram windows in which :func:`rin_xoma` reads N3 and N0: placed where the waveform's slope across them is least, as
+    P802.3dj D3.3 180.9.13 asks, within the outer OMA's sampling ranges.
+
+    The rule, fixed before any reading was looked at (the brief):
+
+    - the ranges are those the outer OMA averages (:func:`~linkelf.core.analysis.optical.tdecq.outer_levels`): UI 2.5 to 4.5 of
+      every run of at least 7 threes, UI 2 to 4 of every run of at least 6 zeros;
+    - a window is ``window_ui`` wide, rounded to whole samples (at least 2, at most the range's 2 UI), and may start at every sample
+      from the range's start to where it ends at the range's end;
+    - the waveform is the capture folded over its whole periods (each sample's mean over the periods, as an oscilloscope averages
+      a waveform locked to its pattern), so the noise does not place the window;
+    - at each start, the slope of the least-squares straight line through the folded waveform's samples across the window is taken
+      in each of the level's runs of one period, and its absolute value averaged over those runs;
+    - the start with the least mean is the level's window (the earliest where two are equal), the same in every run and period,
+      for the threes and the zeros apart.
+
+    With ``window_ui`` 2 the window is the whole range, kept for comparison.
+
+    Parameters
+    ----------
+    c : CapturedWaveform
+    window_ui : float, default :data:`RIN_WINDOW_UI`
+        The windows' width, UI: more than 0 and at most 2.
+
+    Returns
+    -------
+    RinWindows
+
+    Raises
+    ------
+    ValueError
+        A width outside (0, 2] UI or under 2 samples; a capture shorter than one period; a pattern with no run of 7 threes or no run
+        of 6 zeros.
+
+    Examples
+    --------
+    A level that rings down across its run is read where it is flattest: the window moves to the run's later part.
+
+    >>> from linkelf.core.analysis.optical.tdecq import capture
+    >>> s = np.r_[[3] * 7, [0] * 6, [1, 2, 1, 2]]
+    >>> y = np.repeat(s / 3.0, 8).astype(float)
+    >>> y[:56] += 0.05 * np.exp(-np.arange(56) / 12.0)                  # the threes' run settling
+    >>> w = rin_xoma_windows(capture(np.tile(y, 3), 8, s, offset=4))
+    >>> w.start3_ui, w.window_ui
+    (3.5, 1.0)
+    """
+    m = int(c.samples_per_ui)
+    w = int(round(float(window_ui) * m))
+    if not (0.0 < float(window_ui) <= 2.0) or w < 2 or w > 2 * m:
+        raise ValueError(f"the RIN window is more than 0 and at most 2 UI, and at least 2 samples wide, not {window_ui!r} UI at {m} "
+                         "samples per UI")
+    period = int(np.asarray(c.symbols).size) * m
+    n_per = c.waveform.size // period
+    if n_per < 1:
+        raise ValueError("the capture is shorter than one period of its pattern")
+    y = np.roll(c.waveform, -(c.offset - m // 2))
+    folded = y[:n_per * period].reshape(n_per, period).mean(axis=0)
+    sym = np.asarray(c.symbols)
+    t = np.arange(w) - (w - 1) / 2.0
+    kernel = t / float(np.sum(t * t))                                   # the least-squares line's slope, per sample
+    n_sym = c.waveform.size // m
+    every = np.resize(sym, n_sym)
+    out = []
+    for level, length, lead in ((3, 7, 2 * m + m // 2), (0, 6, 2 * m)):
+        one = _T._runs(sym, level, length)
+        if one.size == 0:
+            raise ValueError("OMA needs a run of 7 threes and a run of 6 zeros in the pattern")
+        segs = folded[(one[:, None] * m + lead + np.arange(2 * m)[None, :]) % period]
+        slopes = np.array([np.correlate(seg, kernel, mode="valid") for seg in segs])     # (runs, starts)
+        mean = np.mean(np.abs(slopes), axis=0)
+        k = int(np.argmin(mean))
+        runs = _T._runs(every, level, length)
+        idx = ((runs[:, None] * m + lead + k + np.arange(w)[None, :]).ravel()) % c.waveform.size
+        out.append((idx, (lead + k) / m, float(mean[k]) * m))
+    (i3, s3, d3), (i0, s0, d0) = out
+    p3, p0 = outer_levels(c)
+    oma = p3 - p0
+    scale = 1.0 / oma if oma > 0 else math.nan
+    return RinWindows(i3, i0, s3, s0, d3 * scale, d0 * scale, w / m)
+
+
+def rin_xoma(c: CapturedWaveform, noise_bandwidth_hz: float, *, watts_per_unit: float = 1.0,
+             window_ui: float = RIN_WINDOW_UI) -> float:
     """RIN_xOMA in dB/Hz by the noise on the outer levels (P802.3dj D3.3 Equation (180-21)).
 
-    N3 and N0 are the RMS deviations of the capture about its mean in the windows where :func:`~linkelf.core.analysis.optical.tdecq.outer_levels`
-    reads P3 and P0 (the central 2 UI of the first 7 of every run of at least 7 threes; 2 UI of every run of at least 6 zeros):
-    windows where the waveform's slope is small, as 180.9.13 asks. Whatever else moves the levels there, residual ISI or a tone,
-    counts as noise, so a capture taken with only the noise on reads the noise.
+    N3 and N0 are the RMS deviations of the capture about its mean in histogram windows ``window_ui`` wide placed where the
+    waveform's slope across them is least within the outer OMA's sampling ranges (:func:`rin_xoma_windows`, whose docstring states
+    the rule; 180.9.13 asks for windows across which the slope is negligible, 1 UI wide or narrower, and expects them to read lower
+    than other places or wider windows). Whatever else moves the levels there, residual ISI or a
+    tone, counts as noise, so a capture taken with only the noise on reads the noise. ``window_ui`` 2 reads the ranges whole
+    (UI 2.5 to 4.5 of every run of at least 7 threes, UI 2 to 4 of every run of at least 6 zeros): the reading before that step.
 
     Parameters
     ----------
@@ -145,22 +253,29 @@ def rin_xoma(c: CapturedWaveform, noise_bandwidth_hz: float, *, watts_per_unit: 
         B, the reference receiver's noise bandwidth (:func:`noise_bandwidth_hz`).
     watts_per_unit : float, default 1
         The capture's unit in W; the ratio does not depend on it.
+    window_ui : float, default :data:`RIN_WINDOW_UI`
+        The histogram windows' width, UI (:func:`rin_xoma_windows`): more than 0 and at most 2.
+
+    Raises
+    ------
+    ValueError
+        A noise bandwidth that is not positive; P3 not above P0; a window as :func:`rin_xoma_windows` refuses it.
 
     Examples
     --------
     >>> from linkelf.core.analysis.optical.tdecq import capture
     >>> s = np.r_[[3] * 7, [0] * 6, [1, 2, 1, 2]]
     >>> rng = np.random.default_rng(0)
-    >>> y = np.tile(np.repeat(s / 3.0, 4), 400) + 0.01 * rng.standard_normal(400 * 4 * s.size)
-    >>> round(rin_xoma(capture(y, 4, s, offset=2), 1e10), 1)              # (0.02)^2 / (1^2 * 1e10): -134 dB/Hz
+    >>> y = np.tile(np.repeat(s / 3.0, 16), 400) + 0.01 * rng.standard_normal(400 * 16 * s.size)
+    >>> round(rin_xoma(capture(y, 16, s, offset=8), 1e10), 1)             # (0.02)^2 / (1^2 * 1e10): -134 dB/Hz
     -134.0
     """
     b = float(noise_bandwidth_hz)
     if not b > 0:
         raise ValueError("the noise bandwidth is more than 0 Hz")
-    i3, i0 = _run_samples(c)
+    win = rin_xoma_windows(c, window_ui=window_ui)
     y = np.roll(c.waveform, -(c.offset - c.samples_per_ui // 2)) * float(watts_per_unit)
-    n3, n0 = float(np.std(y[i3])), float(np.std(y[i0]))
+    n3, n0 = float(np.std(y[win.i3])), float(np.std(y[win.i0]))
     p3, p0 = (v * float(watts_per_unit) for v in outer_levels(c))
     oma = p3 - p0
     if not oma > 0:

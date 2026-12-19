@@ -41,6 +41,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 from linkelf.core.signal.dsp.taps import (TapLimits, check_tap_limits, check_tap_mask, clip_taps, mmse_ffe_dfe,
                                           mmse_held_taps, mmse_system, pam_symbol_power, tap_violations)
+from linkelf.core.signal.dsp.basis import dfe_factor, ffe_system, is_ideal_dfe
 from linkelf.core.signal.dsp.detection import _interpolate, _rising_levels
 
 __all__ = ["LinearFit", "linear_fit_pulse", "lms_direction", "lms_update", "Lms", "LmsChunk", "lms_new", "lms_chunk",
@@ -115,7 +116,7 @@ def linear_fit_pulse(samples, symbols, samples_per_ui, n_p, d_p):
     >>> x = np.random.default_rng(0).choice([-1.0, 1.0], 200)
     >>> y = np.convolve(x, [0.2, 1.0, 0.5])[1:-1]                 # pre-cursor 0.2, post-cursor 0.5
     >>> fit = linear_fit_pulse(y, x, 1, 4, 1)
-    >>> fit.pulse.round(9).tolist(), bool(fit.error_rms < 1e-12)
+    >>> (fit.pulse.round(9) + 0.0).tolist(), bool(fit.error_rms < 1e-12)   # + 0.0: a rounded -0.0 prints as 0.0
     ([0.2, 1.0, 0.5, 0.0], True)
     """
     y = np.asarray(samples, dtype=float)
@@ -514,14 +515,22 @@ def _held(limits, n, line):
 
 
 def solve_taps(pulse, d_p, n_ffe, cursor, n_dfe, level_v, n_levels, *, noise_var_v2=0.0, noise_autocorr_v2=None,
-               ffe_limits=None, dfe_limits=None, unit_gain=True, ffe_mask=None, dfe_mask=None, solve_limits="check"):
-    """FFE and DFE taps from a UI-spaced pulse.
+               ffe_limits=None, dfe_limits=None, unit_gain=True, ffe_mask=None, dfe_mask=None, solve_limits="check",
+               ffe_basis=None, dfe_basis=None):
+    """FFE and DFE taps from a UI-spaced pulse, on the hardware's own basis.
 
     The DFE taps are the post-cursors left after the FFE, relative to the slicer's level; the FFE is the
     MMSE solution of :func:`~linkelf.core.signal.dsp.taps.mmse_system` and
     :func:`~linkelf.core.signal.dsp.taps.mmse_ffe_dfe`, for the noise at its input, white unless ``noise_autocorr_v2`` says
     otherwise. A plain MMSE, and then a check: the
     taps are compared with their limits, any violation is reported, and the result stays as solved.
+
+    On a basis (``ffe_basis``, ``dfe_basis``: what each tap of the hardware does at the decision, :mod:`~linkelf.core.signal.dsp.basis`)
+    it is the same MMSE for that hardware: the FFE's normal equations from its taps' own responses and noise paths
+    (:func:`~linkelf.core.signal.dsp.basis.ffe_system`), the DFE's taps the least squares of its feedback's shares on the post-cursors
+    the FFE leaves (:func:`~linkelf.core.signal.dsp.basis.dfe_factor`), both through
+    :func:`~linkelf.core.signal.dsp.taps.mmse_ffe_dfe`. None, the default, is the ideal basis (the UI-spaced FIR, the feedback that
+    cancels its own post-cursor): the solve as it was, to the bit.
 
     Parameters
     ----------
@@ -564,11 +573,26 @@ def solve_taps(pulse, d_p, n_ffe, cursor, n_dfe, level_v, n_levels, *, noise_var
         and ``n_dfe`` long, with the cursor inside ``ffe_mask``. The solve runs on those taps alone, a post-cursor
         no DFE tap covers staying in the error, and the result is the flat line, zero on the others. None: every
         tap. The limits stay flat too: a scalar, or one value per tap of the line.
+    ffe_basis : FfeBasis, optional
+        What each FFE tap does at the slicer (:class:`~linkelf.core.signal.dsp.basis.FfeBasis`, a block's
+        :meth:`~linkelf.blocks.equalizer.TapEqualizer.tap_basis`): its rows in place of ``pulse`` shifted one UI per tap, its
+        ``decision`` in place of ``d_p + cursor``, its noise paths and own noise in the noise. None: the ideal UI-spaced FIR. With
+        it ``pulse`` is read only where there is no FFE.
+    dfe_basis : DfeBasis, optional
+        What each DFE tap feeds back at the post-cursors (:class:`~linkelf.core.signal.dsp.basis.DfeBasis`). None, or the identity
+        with no ``share_cov``: the ideal feedback.
 
     Returns
     -------
     SolvedTaps
         With ``violations``, empty when every tap is inside.
+
+    Raises
+    ------
+    ValueError
+        As before, and on a basis: an FFE basis with no FFE taps; a basis whose rows or columns are not one per tap; with a DFE
+        basis that is not the ideal one, a DFE tap held at a value (``lo == hi``) or DFE limits inside the solve
+        (``solve_limits="constrained"``), neither built for a feedback that is not the identity.
 
     Notes
     -----
@@ -601,6 +625,14 @@ def solve_taps(pulse, d_p, n_ffe, cursor, n_dfe, level_v, n_levels, *, noise_var
     >>> s = solve_taps([1.0, 0.5], 0, 0, 0, 1, 1.0, 2, dfe_limits=(-0.2, 0.2))
     >>> float(s.dfe[0]), s.violations[0].tap, s.violations[0].hi
     (0.5, 0, 0.2)
+
+    A feedback that settles to 0.8 of its tap by the next decision and leaves 0.2 on the one after: the tap is the least squares of
+    its two shares on the post-cursors, (0.8 x 0.5 + 0.2 x 0.1) / (0.8^2 + 0.2^2):
+
+    >>> from linkelf.core.signal.dsp.basis import DfeBasis
+    >>> s = solve_taps([1.0, 0.5, 0.1], 0, 0, 0, 1, 1.0, 2, dfe_basis=DfeBasis(np.array([[0.8], [0.2]])))
+    >>> round(float(s.dfe[0]), 12), round(0.42 / 0.68, 12)
+    (0.617647058824, 0.617647058824)
     """
     p = np.asarray(pulse, dtype=float).ravel()
     d_p, n_ffe, cursor, n_dfe = int(d_p), int(n_ffe), int(cursor), int(n_dfe)
@@ -624,6 +656,10 @@ def solve_taps(pulse, d_p, n_ffe, cursor, n_dfe, level_v, n_levels, *, noise_var
         v += () if dfe_limits is None or not n_dfe else tap_violations(s.dfe, *dfe_limits, block="dfe", mask=dfe_mask)
         return s._replace(violations=v)
 
+    if ffe_basis is not None or not is_ideal_dfe(dfe_basis, n_dfe):              # the hardware's own basis
+        return checked(_solve_on_basis(p, d_p, n_ffe, cursor, n_dfe, level, int(n_levels), float(noise_var_v2), noise_autocorr_v2,
+                                       ffe_limits, dfe_limits, unit_gain, ffe_mask, dfe_mask, constrained, ffe_basis,
+                                       None if is_ideal_dfe(dfe_basis, n_dfe) else dfe_basis))
     dfe_line = np.arange(n_dfe) if dfe_mask is None else np.flatnonzero(dfe_mask)
     held_b = _held(dfe_limits, n_dfe, dfe_line)
     if n_ffe == 0:
@@ -674,6 +710,80 @@ def solve_taps(pulse, d_p, n_ffe, cursor, n_dfe, level_v, n_levels, *, noise_var
         limits.update(method="constrained", b_min=lo, b_max=hi)
     w, b = mmse_ffe_dfe(system.R, system.h0, system.Hb, **limits)
     return checked(flat(level * w, b))
+
+
+def _solve_on_basis(p, d_p, n_ffe, cursor, n_dfe, level, n_levels, noise_var_v2, noise_autocorr_v2, ffe_limits, dfe_limits, unit_gain,
+                    ffe_mask, dfe_mask, constrained, ffe_basis, dfe_basis) -> SolvedTaps:
+    """:func:`solve_taps` on a basis that is not the ideal one: the same MMSE, its normal equations from the
+    basis (:mod:`~linkelf.core.signal.dsp.basis`). ``dfe_basis`` None: the ideal feedback. The caller checks the limits."""
+    dfe_line = np.arange(n_dfe) if dfe_mask is None else np.flatnonzero(dfe_mask)
+    held_b = _held(dfe_limits, n_dfe, dfe_line)
+    factor = None
+    if dfe_basis is not None:
+        shares = np.asarray(dfe_basis.shares, dtype=float)
+        if shares.ndim != 2 or shares.shape[1] != n_dfe:
+            raise ValueError(f"the DFE basis has {shares.shape[-1] if shares.ndim else 0} columns, one per DFE tap: {n_dfe}")
+        if held_b:
+            raise ValueError("a DFE tap held at a value (lo == hi) takes the ideal feedback; this DFE's shares are not the identity")
+        if constrained and dfe_limits is not None:
+            raise ValueError("DFE limits inside the solve (solve_limits='constrained') take the ideal feedback; give 'check'")
+        factor = dfe_factor(dfe_basis, dfe_line)
+    n_post = n_dfe if factor is None else factor.shares.shape[0]
+
+    def flat(w, b):
+        return SolvedTaps(w if ffe_mask is None else _on_mask(w, ffe_mask), b if dfe_mask is None else _on_mask(b, dfe_mask))
+
+    if n_ffe == 0:
+        if ffe_basis is not None:
+            raise ValueError("an FFE basis is for FFE taps, and n_ffe is 0")
+        at = d_p + 1 + np.arange(n_post)
+        post = np.where(at < p.size, p[np.minimum(at, p.size - 1)], 0.0)
+        return flat(np.zeros(0), factor.taps(factor.transform(post[:, None])[:, 0]) / level)
+    if not 0 <= cursor < n_ffe:
+        raise ValueError("cursor must be one of the FFE's taps")
+    if ffe_mask is not None and not ffe_mask[cursor]:
+        raise ValueError("the cursor must be a tap of ffe_mask")
+    taps = np.arange(n_ffe) if ffe_mask is None else np.flatnonzero(ffe_mask)
+    s2 = pam_symbol_power(n_levels)
+    if ffe_basis is None:
+        if noise_autocorr_v2 is None:
+            rn = np.zeros(n_ffe)
+            rn[0] = noise_var_v2
+        else:
+            rn = np.asarray(noise_autocorr_v2, dtype=float).ravel()[:n_ffe]
+            if rn.size < n_ffe:
+                raise ValueError(f"noise_autocorr_v2 has {rn.size} lags, the FFE {n_ffe} taps")
+        system = mmse_system(p, rn, d_p + cursor, n_post, taps, s2)
+    else:
+        if np.shape(ffe_basis.responses)[0] != n_ffe or np.shape(ffe_basis.noise_paths)[0] != n_ffe:
+            raise ValueError(f"the FFE basis has {np.shape(ffe_basis.responses)[0]} rows and {np.shape(ffe_basis.noise_paths)[0]} noise "
+                             f"paths, one per FFE tap: {n_ffe}")
+        rn = [noise_var_v2] if noise_autocorr_v2 is None else noise_autocorr_v2
+        system = ffe_system(ffe_basis, rn, n_post, s2, taps)
+    hb = system.Hb if factor is not None or dfe_mask is None else system.Hb[dfe_mask]
+    if factor is not None:
+        hb = factor.transform(hb)
+    back = (lambda b: b) if factor is None else factor.taps
+    if not unit_gain:
+        z = np.linalg.solve(system.R - hb.T @ hb, system.h0)
+        return flat(level * z, back(hb @ z))
+    held_w = _held(ffe_limits, n_ffe, taps)
+    if not constrained:
+        solved = mmse_ffe_dfe(system.R, system.h0, hb)
+        if held_w or held_b:
+            solved = mmse_held_taps(system.R, system.h0, hb, w_held={k: v / level for k, v in held_w.items()}, b_held=held_b)
+        w = level * solved.w
+        w[list(held_w)] = list(held_w.values())
+        return flat(w, back(solved.b))
+    limits = {}
+    if ffe_limits is not None:
+        lo, hi = ffe_limits if ffe_mask is None else (_limit_at(v, ffe_mask) for v in ffe_limits)
+        limits.update(method="constrained", w_min=np.asarray(lo, dtype=float) / level, w_max=np.asarray(hi, dtype=float) / level)
+    if dfe_limits is not None:
+        lo, hi = dfe_limits if dfe_mask is None else (_limit_at(v, dfe_mask) for v in dfe_limits)
+        limits.update(method="constrained", b_min=lo, b_max=hi)
+    w, b = mmse_ffe_dfe(system.R, system.h0, hb, **limits)
+    return flat(level * w, back(b))
 
 
 # ------------------------------------------------------------------ the tap loop

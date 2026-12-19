@@ -19,7 +19,10 @@ __all__: list[str] = []
 #: the builders of the package's design profiles, by the name a profile gives (the module that defines its ``BUILDER``)
 BUILDERS = {"pam4_pluggable": "linkelf.system._designs.pam4_pluggable",
             "nrz_reference": "linkelf.system._designs.nrz_reference",
-            "nrz_optical_reference": "linkelf.system._designs.nrz_optical_reference"}
+            "nrz_optical_reference": "linkelf.system._designs.nrz_optical_reference",
+            "siph_pluggable": "linkelf.system._designs.siph_pluggable",
+            "mrm_cpo_nrz": "linkelf.system._designs.mrm_cpo_nrz",
+            "cpx_400g": "linkelf.system._designs.cpx_400g"}
 
 
 @dataclass(frozen=True)
@@ -45,12 +48,16 @@ class Builder:
         The options ``run`` takes beside ``settings``.
     settings : callable, optional
         ``settings(conf, profile) -> dict``: the settings the profile's search finds, which the clock recovery's analyses take.
-    ber_at_power : callable, optional
-        ``ber_at_power(conf, settings, profile, engine, x_db) -> float``: the bit error ratio with the received power moved by
-        ``x_db`` (dB, 10 log10 of the power's ratio), the receiver following as the design's does; ``conf`` the configured link and
-        ``settings`` those its run ran at.
+    count_at_power : callable, optional
+        ``count_at_power(conf, settings, profile, engine, x_db, n_symbols, seed) -> Count``: the time domain's count of errors
+        with the received power moved by ``x_db`` (dB, 10 log10 of the power's ratio), the receiver following as the design's does,
+        over ``n_symbols`` symbols; ``conf`` the configured link and ``settings`` those its run ran at (a design with
+        a curve runs in the time domain, so its sensitivity is counted).
     tdecq_profile : str
         The TDECQ profile the design's transmitter is judged against; empty: none.
+    tdec_profile : str
+        The TDEC profile (NRZ) the design's transmitter is judged against, whose limit its receiver sensitivity is read against too;
+        empty: none.
     """
 
     name: str
@@ -61,8 +68,9 @@ class Builder:
     run: Callable | None = None
     run_options: tuple = ()
     settings: Callable | None = None
-    ber_at_power: Callable | None = None
+    count_at_power: Callable | None = None
     tdecq_profile: str = ""
+    tdec_profile: str = ""
 
 
 def builder_of(profile) -> Builder | None:

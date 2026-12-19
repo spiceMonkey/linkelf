@@ -13,3 +13,10 @@ linkelf.core.signal.ams.sampler
    SamplerChunk
    sampler_new
    sampler_chunk
+   SlicerOffsets
+   slicer_offsets
+   offset_decisions
+   offset_dfe_chunk
+   slicer_budget_v
+   offset_power_penalty_db
+   track_coefficients

@@ -47,12 +47,14 @@ import numpy as np
 from linkelf.blocks.analog import Tia
 from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.linear import RationalFilter
+from linkelf.blocks.network import touchstone_checks
 from linkelf.blocks.noise import NoiseAdder
 from linkelf.blocks.optical import PmFiber, Photodetector, ReflectionPair, Reflections, SingleModeFiber
 from linkelf.core.analysis.optical import tdecq as T
 from linkelf.core.operators.filters import bessel_thomson_zpk, zpk_response
 from linkelf.core.signal.dsp.taps import MainTapRule, RatioTapRule
 from linkelf.core.types import NoiseSource, Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import SOLVERS, Result, Solvers, check_solver_inputs
 from linkelf.engines.timedomain.objective import TECQ, Limit, Tdecq, TdecqReport
 from linkelf.engines.timedomain.solvers import ROLE, capture_from_run
@@ -363,6 +365,7 @@ def _which(p: Profile, tecq) -> bool:
                or (dict(r).get("when") or ("",))[0] == "tdecq_or_tecq_db" for r in p.value("limits"))
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_tdecq(tx: Link, profile, *, tx_profiles=(), engine=None, corners=("min", "max"), tecq: bool | None = None,
               stimulus: Stimulus | None = None, periods: int | None = None, settle_periods: int | None = None, seed: int = 0,
               wavelength_nm: float | None = None) -> TdecqRun:
@@ -439,6 +442,7 @@ def run_tdecq(tx: Link, profile, *, tx_profiles=(), engine=None, corners=("min",
     if np.floor(float(p.value("window_shift_ui")) * m + 1e-9) < 1:
         warnings.append(f"at {m} samples per UI a step of the windows is 1/{m} UI, more than window_shift_ui "
                         f"({float(p.value('window_shift_ui')):g} UI), so they cannot move and TDECQ is overstated: run 32 samples per UI or more")
+    warnings += touchstone_checks(tx)                  # what the transmitter's Touchstone files hold, if it reads any
     scored = {k: v for k, v in captures.items() if k != TECQ or with_tecq}
     report = objective.measure(scored, power=captures[TECQ])
     overrides = tuple(p.replaced)

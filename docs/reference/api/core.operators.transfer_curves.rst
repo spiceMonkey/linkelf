@@ -17,3 +17,8 @@ linkelf.core.operators.transfer_curves
    tanh_limit_from_thd
    CurveInverse
    curve_inverse
+   DifferentialPairLaw
+   TanhSaturation
+   SaturationFit
+   saturation_fit
+   saturation_harmonics

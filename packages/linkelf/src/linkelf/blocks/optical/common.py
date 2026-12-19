@@ -36,9 +36,11 @@ class OpticalNoise:
     quantity : {"intensity", "phase", "current"}
         What it disturbs: the optical power (relative intensity noise), the field's phase (a laser's linewidth), or the
         photocurrent (shot noise).
-    level : float, pair or callable
-        RIN: one-sided density in dB/Hz, flat, or a pair ``(f_hz, dB/Hz)`` or a callable; phase: the Lorentzian linewidth in
-        Hz; shot noise: 2 q, the one-sided density per ampere of the instantaneous current.
+    level : float, pair, callable or profile
+        RIN: one-sided density in dB/Hz, flat, or a pair ``(f_hz, dB/Hz)``, a callable or a
+        :class:`~linkelf.core.noise.optical.laser.RinProfile`; phase: the Lorentzian linewidth in Hz, or a
+        :class:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile` (unit ``"dBc/Hz"``); shot noise: 2 q, the one-sided density
+        per ampere of the instantaneous current.
     unit : str
         Of ``level``.
     signal_dependent : bool, default True

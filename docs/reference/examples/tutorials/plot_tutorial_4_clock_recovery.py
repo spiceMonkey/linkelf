@@ -14,6 +14,14 @@ jitter it leaves, its jitter transfer, and its jitter tolerance. To keep the les
 narrowed to the CTLE's most peaking gain, where the full search lands on this channel. The loop's operating point is the slow part:
 expect some seconds.
 
+The lesson's link is the design with a shorter backplane: 600 mm of the synthetic line in place of the design's 830 mm, some 5.2 dB
+less loss at f_b / 2 (about 21.3 dB in place of 26.5 dB, the packages the same), the profile itself unchanged. The design's
+transmitter moves its edges by its jitter (``jitter_mode="edge"``). On its own 830 mm the link keeps 0.32 dB of slicer margin at
+1e-12 and tolerates about 0.08 UI peak to peak of sinusoidal jitter from the mask's corner up, short of the illustrative mask; on
+700 mm it meets the mask from the corner up but misses it by 1.5 dB at a quarter of the corner, where the bang-bang loop slews; on
+600 mm it keeps about 2.5 dB of slicer margin and meets the mask at every frequency, so the plots below show a loop with room to
+work. :doc:`/guide/nrz_link` gives the design's own figures.
+
 :doc:`/guide/nrz_link` is the task page.
 """
 
@@ -21,7 +29,7 @@ expect some seconds.
 # The link and its loop
 # ---------------------
 #
-# The reference link's loop is a :class:`~linkelf.blocks.ClockRecovery` block, off the through path, routed to the sampler's timing
+# The reference link's loop is a :class:`~linkelf.blocks.clock.digital.DigitalCdr` block, off the through path, routed to the sampler's timing
 # input. Its design values are in the profile, as data: the loop's bandwidth and damping, how often it updates and how late an update
 # lands, the phase interpolator's steps, and the receiver clock's own random jitter and frequency offset.
 
@@ -38,7 +46,7 @@ from linkelf.system import build_link, configure, link_jitter_tolerance, link_ji
 
 profile = nrz_reference_profile()
 narrow = profile.apply(design_profile("narrow search", limits={"g_DC": (-12.0, -12.0)}))
-link = build_link(narrow)                                   # the link the profile describes
+link = build_link(narrow, length_mm=600.0)                  # the link the profile describes, its backplane 600 mm (the notes above)
 conf = configure(link, narrow)
 print("through path:", " -> ".join(link.through), "; crosstalk:", [p.name for p in link.aggressors])
 routes = [f"{r.source} -> {r.target}.{r.setting}, {r.latency_ui:g} UI" for r in link.routes]
@@ -60,7 +68,7 @@ for name in ("cdr_bandwidth_hz", "cdr_damping", "cdr_update_ui", "cdr_latency_ui
 stat = run_system(conf, StatisticalEngine())
 td = run_system(conf, TimeDomainEngine(), optimizer=NoSearch(stat.settings), n_symbols=100_000)
 op, t = stat.values["clock"], td.values
-print(f"search: CTLE {stat.search['ctle_db']:g} dB, Tx FFE {stat.search['tx_ffe']}; BER {stat.values['ber']:.2e} against "
+print(f"search: CTLE {stat.search['ctle_db']:g} dB, Tx FFE ({', '.join(f'{c:g}' for c in stat.search['tx_ffe'])}); BER {stat.values['ber']:.2e} against "
       f"{stat.target:g}: {stat.verdict}; slicer margin {stat.values['margin_db']:.2f} dB")
 print(f"statistical: lock {op.lock_ui:+.4f} UI, detector gain {op.gain:.2f} per UI, random jitter {op.random_ui:.4f} UI RMS")
 print(f"time domain: lock {t['lock_ui']:+.4f} UI, wander {t['wander_ui']:.4f} UI RMS over {t['n_bits']:,} bits "
@@ -95,7 +103,14 @@ for fk, h_td, h_walk in zip(td_h.f_hz, np.abs(td_h.h), np.abs(walk_h.h[::6])):
 # :func:`~linkelf.system.link_analysis.link_jitter_tolerance` finds the statistical engine's tolerance at the target, here at the
 # corner of the mask the profile holds, an illustrative one (:func:`~linkelf.profiles.nrz_reference.nrz_jtol_mask`; no clause sets
 # one for this link). Through the transfer the tolerance at one frequency gives an estimate at the others (:func:`~linkelf.core.analysis.jtol.jtol_linear`): the
-# margin the eye leaves, divided by the part of the jitter the loop does not follow, :math:`|1 - H|`.
+# margin the eye leaves, divided by the part of the jitter the loop does not follow, :math:`|1 - H|`. Below the loop's bandwidth the
+# estimate reads high: there the bang-bang loop slews, and its gain falls as the jitter it follows grows.
+#
+# To keep the lesson short the walk runs at the corner only: the curve through its point is the linear estimate, not the walk, and
+# below the loop's bandwidth it reads higher than the walk would. Run at the mask's frequencies from 1.5 to 124 MHz, the walk on this
+# lesson's 600 mm backplane meets the mask at every one, by 0.75 dB at the least, at 2.7 and 3.9 MHz (a sixth to a quarter of the
+# corner, where the loop slews), and by 7.5 dB from the corner up. On the design's own 830 mm it tolerates about 0.08 UI from the
+# corner up at 1e-12, less than the mask's 0.1 UI, a result of that link and the illustrative mask (:doc:`/guide/nrz_link`).
 
 mask = nrz_jtol_mask(narrow)
 corner = mask.f_hz[-1]
@@ -116,7 +131,7 @@ ax[1].axhline(-3, color="#9aa4b1", ls=":")
 ax[1].set(xlabel="jitter frequency (MHz)", ylabel="|H| (dB)", title="Jitter transfer")
 ax[1].legend(fontsize=7, frameon=False)
 ax[2].loglog(f_tol / 1e6, mask.amplitude_ui(f_tol), color="#9aa4b1", ls="--", label="illustrative mask")
-ax[2].loglog(f_tol / 1e6, linear, color="#2a78d6", lw=0.8, label="estimated from the transfer")
+ax[2].loglog(f_tol / 1e6, linear, color="#2a78d6", lw=0.8, label="linear estimate (high below the bandwidth)")
 ax[2].loglog(jt.f_hz / 1e6, jt.tolerance, "o", color="#2a78d6", label=f"statistical, at {stat.target:g}")
 ax[2].set(xlabel="jitter frequency (MHz)", ylabel="UI peak to peak", title="Jitter tolerance")
 ax[2].legend(fontsize=7, frameon=False)

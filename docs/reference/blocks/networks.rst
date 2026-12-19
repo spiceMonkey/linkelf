@@ -2,7 +2,7 @@ S-parameter networks
 ====================
 
 The blocks are in ``linkelf.blocks.network``: :class:`~linkelf.blocks.network.S2pNetwork`, :class:`~linkelf.blocks.network.TouchstoneNetwork`,
-:class:`~linkelf.blocks.network.PackageNetwork`, :class:`~linkelf.blocks.network.BoardNetwork`, the passive parts :class:`~linkelf.blocks.network.SeriesImpedance` and :class:`~linkelf.blocks.network.ShuntAdmittance`, the terminations :class:`~linkelf.blocks.network.TxPort` and :class:`~linkelf.blocks.network.RxPort`, and
+:class:`~linkelf.blocks.network.PackageNetwork`, :class:`~linkelf.blocks.network.BoardNetwork`, :class:`~linkelf.blocks.network.ConnectorNetwork`, :class:`~linkelf.blocks.network.RlgcLine`, the pad's ESD network :class:`~linkelf.blocks.network.EsdNetwork`, the passive parts :class:`~linkelf.blocks.network.SeriesImpedance` and :class:`~linkelf.blocks.network.ShuntAdmittance`, the terminations :class:`~linkelf.blocks.network.TxPort` and :class:`~linkelf.blocks.network.RxPort`, and
 :class:`~linkelf.blocks.network.NetworkSection`, with the function :func:`~linkelf.blocks.network.network_section`.
 
 What it models
@@ -78,6 +78,15 @@ the port, so matched ends give S21 exactly:
 
 **The load.** With ``sense="current"`` the output is H divided by the load's impedance at each frequency, in A, so
 with a C it is the current into R and C together.
+
+**A port from a .s1p**. A ``.s1p`` is one port, and the reference on its option line (50 ohm when it states
+none) says what it holds. In ``z0_ohm`` it is one leg's reflection, the usual way a photodiode's or a TIA's port is written: for
+two equal legs one leg's reflection in ``z0_ohm`` is the pair's in 2 ``z0_ohm``, the same number, so it is taken as is. In
+2 ``z0_ohm`` it is the pair's port. In any other reference it is read as one leg, renormalized to ``z0_ohm``, and a warning
+names the reference, the reading taken and the other. ``s1p_as`` (``"single_ended"`` or ``"differential"``) reads a file the
+other way, in any reference, and warns where the reference is not that reading's. The reading matters: a leg's 50 ohm file read
+as the pair's puts the pair at one leg's impedance, half the true one (on the 100G pluggable's photodiode, 10 kohm across 40 fF
+per leg, its reflection more than 0.5 off), and a pair's file read as one leg puts it at twice. A ``.s1p`` has no common mode.
 
 **Blocks.** :class:`~linkelf.blocks.network.PackageNetwork` is :func:`~linkelf.core.signal.analog.channel.package_chain_s2p`: shunt capacitances (93A-8), a
 series inductance (93A-9a, 802.3ck), transmission lines (93A-9 to 93A-14), assembled as in (93A-15), (93A-16) and,
@@ -191,11 +200,143 @@ each section its profile's rule:
 
 A design's values are ``section_truncation_threshold`` and ``section_truncation_length_ui``, None for no limit; a standard's threshold
 is its sheet's when the sheet states one. On a 40 mm lossy line 1e-3 keeps 90 taps and loses 2.6 % of the DC gain to the slow skin-effect
-tail; 1e-5 keeps 21,249 taps, the whole FFT window at the 10 MHz step, and its DC gain is off by 5e-6. Each run reports every section in
+tail; 1e-5 keeps 761 taps, 95 UI at 8 samples per UI, and loses 0.2 %. Each run reports every section in
 ``values["sections"]`` (:class:`~linkelf.blocks.network.SectionTruncation`: the length, what the threshold alone keeps, whether the limit
-cut, the tail energy dropped) and warns when the limit cuts, so a cut is never silent. ``with_sections()`` called by hand takes the
+cut, the tail energy dropped, and the dropped tail read as ISI: the sum of magnitudes and the RMS of its UI-spaced samples at the
+cursor's phase, over the cursor of the section's own pulse). It warns when the limit cuts, and when the dropped tail's sum is above
+0.05 of the cursor (a 100 mm board at 1e-3 drops 0.074 and a 250 mm one 0.19, and both keep it at a design's 1e-5), so a
+cut is never silent. ``with_sections()`` called by hand takes the
 no-profile row unless it is given the profile's rules, ``with_sections(rules=section_rules(profile))``, and a link that holds its
 sections runs with them, so sections built by hand with no rules can give another figure than the run's (:doc:`/guide/block_link`).
+
+**A precursor that wraps**. The inverse transform is circular: whatever the response holds before time 0 lands at
+the end of the record. A delay that falls between samples, or an inductance whose response is still large at half the sample rate,
+gives a sinc-like ripple on both sides of the main sample, and the part before it wraps. Above the threshold at the record's end,
+it used to keep the whole record: a FIR as long as the FFT window (5,312 UI at 53.125 GBd with a 10 MHz step) with the precursor a
+window late. A section now tapers such a response over the top eighth of its band (a raised cosine to half the sample rate), finds
+the precursor (the run above the threshold that reaches the record's end), drops it there and puts its sum and its first moment on the first
+two taps, which keeps the DC gain and the low-frequency delay; the error grows as the frequency squared. The FIR is then as long
+as the response. Measured against the section's own H(f), as the largest distance over H's peak: a lossless line of 136.5 samples
+2e-5 up to 1.5 :math:`f_b`, in 18 UI; a bond wire's 0.3 nH in series, in a 100 ohm differential reference, 7e-4 up to :math:`f_b / 2` and 7e-3 up to 1.5
+:math:`f_b` at 16 samples per UI (0.1 nH: 1.3e-3 and 1.2e-2, and 5e-3 and 4e-2 at 8 samples per UI, where its response is still
+large at half the sample rate: such a section wants 16 samples per UI or more). A section whose record does not wrap is
+transformed as before, to the bit. ``SectionTruncation`` reports the precursor (``wrapped_samples``, ``wrapped_abs_sum``).
+
+Only a precursor is folded. A first moment is a lever: content k samples before the record's end puts k times its
+size on the first two taps, so a stray sample of 2e-5 of the peak at 0.7 of a measured file's record, taken for a precursor, gave
+taps of half the peak, and an echo of 1e-3 at 0.6 of the record +16.6 dB at :math:`f_b / 2`. The run at the record's end is folded
+only if it is what the taper's own kernel can leave before time 0: every sample under four times the kernel's envelope (so no
+longer than 41 samples at a threshold of 1e-3, 193 at 1e-5), its sum and first moment within a quarter of the peak (a unit sample's
+are at most 0.21 and 0.14), and a stretch below the threshold before it that is longer than the run and the response together.
+Otherwise the record is left as it was (``SectionTruncation.unfolded_samples`` counts the run), and a run warns whenever the
+threshold's cut falls in the second half of the record (``late_ui``): an echo that long, a spur of a measured file, or a response
+the record does not hold; a higher threshold or a length limit drops it, a finer frequency step gives a response room to end. With
+the precursor gone the threshold cuts such a section like any other, so its DC gain is short by its dropped tail (below).
+
+**The cut and the DC gain**. A lossy line's response falls as t\ :sup:`-3/2` (the skin effect), so what a threshold
+drops is small sample by sample and not in sum, and the FIR reads a constant level, and content below about 1 / (its length), low
+by that sum. ``SectionTruncation.dc_shortfall`` is the dropped samples' signed sum over the response's largest gain, and a run
+warns once per section above 1 % (``SECTION_DC_LIMIT``); the linear view is exact, and a link that is AC coupled after the
+section is unaffected. A lower threshold or a longer limit keeps more of the response.
+
+.. list-table:: The DC gain a section's FIR keeps (a board of the loss the tests use, 53.125 GBd)
+   :header-rows: 1
+
+   * - section, threshold
+     - samples per UI
+     - taps
+     - DC gain kept
+   * - 10 mm of board, 1e-3
+     - 16
+     - 84
+     - 0.9816
+   * - 10 mm of board, 1e-3
+     - 32
+     - 145
+     - 0.9755
+   * - 10 mm of board, 1e-5
+     - 16
+     - 450
+     - 0.9956
+   * - 40 mm of board, 1e-3
+     - 16
+     - 312
+     - 0.9630
+   * - 40 mm of board, 1e-5
+     - 16
+     - 2,095
+     - 0.9923
+   * - 250 mm of board, 1e-3
+     - 16
+     - 2,676
+     - 0.9432
+   * - the 100G pluggable's host channel, 1e-5
+     - 16
+     - 8,096
+     - 0.9925
+
+**The DC gain against H(0), and a resonance near the half rate**. ``dc_shortfall`` is a share of the response's
+largest gain, so a section that peaks far above its H(0) reads small there however far its DC gain is off. A photodiode's 25 fF
+and 10 kΩ, a bond of 15 pH a leg and a TIA's 20 fF input resonate at 392 GHz, a gain of 19.9 against an H(0) of 0.990. At
+53.125 GBd and 16 samples per UI the half rate is 425 GHz, so the resonance lies in the band's top eighth, and the response
+there is 2.5 times H(0). Its precursor wraps to the record's end, but its sum, -0.250, is above the fold's bound (0.25 of the
+tapered peak, 0.220), so the record is left as it is; the threshold keeps the whole record and the limit of 4,096 UI cuts it,
+dropping the wrapped precursor, whose sum is -0.145. The FIR's DC gain is then 1.135, 14.6 % over H(0), while ``dc_shortfall``
+reads -0.0073, under the limit. The record itself sums to H(0): what is off is a response the grid does not hold. At 32 samples
+per UI the resonance is below the top eighth, the fold takes the precursor, and the FIR's DC gain is H(0) to 3e-7.
+
+Two fields and two notes follow from it. ``SectionTruncation.dc_error`` is the FIR's DC gain less H(0), over :math:`|H(0)|`;
+H(0) is the response's own value, or where it has no DC point the value the section's rules carry it to. Where :math:`|H(0)|` is
+under 1 % of the response's largest up to the symbol rate (a null at DC: a path that blocks DC, a crosstalk path) the share is
+over that largest instead; a resonance above the band does not make H(0) a null. A run warns above 1 % in either sign, says over
+or short, and parts the cut's share from the rest. ``SectionTruncation.half_rate_share`` is the response's largest magnitude over
+the band's top eighth (the band the fold tapers), as the record holds it, over its largest to the half rate. ``peak_over_band``
+is the response's largest to twice the half rate over the larger of its largest up to the symbol rate and its value at twice the
+half rate: above 1 where the response peaks and falls again, a resonance, and 1 on a response flat or falling from its band or
+rising to a plateau. A run warns of a resonance near the half rate where ``peak_over_band`` is above 1.1
+(``SECTION_RESONANCE_OVER_BAND``) and ``half_rate_share`` above 0.02 (``SECTION_HALF_RATE_LIMIT``), says the sample rate is too
+low for the section's response, and names the fewest samples per UI that hold it
+(:meth:`~linkelf.blocks.network.NetworkSection.half_rate_clearance`: 25 for the section above).
+
+The note asks for a resonance because size at the half rate alone does not part the sections the fold holds from those it does
+not. A lossless line is as large at the half rate as at DC, a shunt inductor of 0.1 nH rises to its plateau there, a 0.3 nH bond
+is 0.24 of its gain there at 16 samples per UI, and the fold holds each within the accuracy above. Of a sweep of 385 series-L,
+shunt-C sections from 12 to 64 samples per UI, the fold could not hold 33, each a resonance in or just above the top eighth that
+peaks 4.2 times or more over its band; the note warns of all 33, and every section it leaves quiet is within 1.3e-3 of
+:math:`|H(0)|` up to :math:`f_b / 2` and 1.2e-2 up to :math:`1.5 f_b`, as the 0.1 nH bond at 16 samples per UI on which the
+fold's accuracy was accepted. At 0.05 in place of 0.02 the quiet ones would reach 2.9e-3 and 2.6e-2. The DC note fires on the same 33 and no other.
+Every design's sections are quiet at their 32 samples per UI, the fields are reported for every section, and no tap moves; the
+micro-ring design's 2.5D interposer crossing, its default, is the exception: its receive side's microbumps
+resonate with the pads near 480 GHz, which leaves 2.3 % of the peak in the grid's top eighth, so a run warns (34 samples per UI
+clear it; the TIA's own response holds the resonance far below the slicer's band).
+
+**A sheet's channel is cut as before**. The fold is for the sections of a design's or a hand-built link. The
+channel of a sheet, a :class:`~linkelf.blocks.channel.PackagedChannel` (what a sheet lowers or configures into a link, each
+crosstalk path of it too), follows the truncation the annex's method states: its record as the inverse transform gives it, cut at
+the threshold (``wrapped_precursor="keep"`` is that class's default), so a sheet's figures are to the bit what they were. The same
+networks in a ``NetworkSection`` get the fold, and either class takes the other's rule by that parameter. A run gives the notes
+above (content late in the record, a DC gain off, a resonance near the half rate) only for a section that folds.
+
+**A piece from data**. A package, a board trace, a connector or a passive part is its parametric model or
+its S-parameters from data, never both and never neither: the same class, given its values or ``sparams=``. ``sparams=`` takes a
+path, a :class:`~linkelf.blocks.network.TouchstoneFile` entry (its path, port order, ``s2p_as``, upper frequency and ``reverse``) or a
+mapping of its fields, a network block already in memory, or a list of those, which the piece cascades in signal order as a
+:class:`~linkelf.blocks.network.NetworkGroup`. Each file is read as :class:`~linkelf.blocks.network.TouchstoneNetwork` reads one and
+renormalized to the piece's ``z0_ohm``, and a ``.s2p`` reads the way the piece's numbers read: one leg's,
+``single_ended``, for a lumped part with ``per_leg=True``, and a pair's, ``differential``, elsewhere, unless its entry's ``s2p_as``
+says otherwise; a 50 ohm two-port read as a pair's warns that each impedance in it then acts at half its value on each leg; ``ports=4`` asks for both modes of every part and a differential two-port refuses it;
+``flip`` turns the whole piece round, its parts in reverse order and each turned, and an entry's ``reverse`` turns that file only. A
+piece from data has no knob but ``bypass``: its values are the data's, so a search cannot move them. Its ``measured_f_hz`` is its
+data's grid (several files: their overlap), and its section works on the overlap of its measured grids, as any section does.
+:class:`~linkelf.blocks.network.ConnectorNetwork` is a connector's parametric model, a series inductance then a shunt capacitance,
+or its data. :func:`~linkelf.blocks.network.touchstone_checks` says what a link's or a piece's files hold, and a run puts the same
+sentences in its warnings, with each piece's model and each section's modes in ``provenance.methods``: each file's span against the
+run's half sample rate, its lowest frequency and how the section's rules extend it to DC, its reference, its port order (given,
+detected, or doubted where the through paths do not tell), its passivity (the largest singular value of S over 1 by more than 1e-3),
+the phase step of its through path (a median turn between points of more than a quarter turn, or a phase that rises with
+frequency, says the grid is too coarse for the delay), and the passivity of each section's cascade of pieces in the modes it is
+cascaded in. Nothing is repaired, and causality is not checked. The user guide's page :doc:`/guide/sparameter_sections` shows the
+whole flow.
 
 Knobs
 -----
@@ -448,22 +589,22 @@ PackageNetwork
      - Block name.
    * - ``length_mm``
      - mm
-     - required
+     - ``None``
      - per segment, die side first; 0 leaves the line out
      - Trace length.
    * - ``z_pkg_ohm``
      - ohm
-     - required
+     - ``None``
      - per segment
      - Differential trace impedance.
    * - ``gamma_coeffs_per_mm``
      - —
-     - required
+     - ``None``
      - ``[gamma_0, a_1, a_2]``
      - Loss, see :func:`~linkelf.core.signal.analog.sparams.line_propagation_per_mm`.
    * - ``tau_ns_per_mm``
      - ns/mm
-     - required
+     - ``None``
      - not checked
      - Trace delay.
    * - ``c_pad_f``
@@ -501,11 +642,6 @@ PackageNetwork
      - ``()``
      - must stay empty in a section
      - A section realizes no noise.
-   * - ``measured_f_hz``
-     - Hz
-     - derived
-     - —
-     - None: a computed block takes any grid.
    * - ``ports``
      - —
      - ``2``
@@ -516,6 +652,11 @@ PackageNetwork
      - ``None``
      - >0, or ``None``
      - Common-mode impedance of the trace. ``None`` uses ``z_pkg_ohm``.
+   * - ``sparams``
+     - —
+     - ``None``
+     - keyword only
+     - The piece's S-parameters from data in place of its parametric model: a path, a :class:`~linkelf.blocks.network.TouchstoneFile` entry or a mapping of its fields, a network block in memory, or a list of those cascaded in signal order. Its parametric model or this, never both; from data it has only ``bypass``. See "A piece from data" under "Model and equations" and :doc:`/guide/sparameter_sections`.
 
 BoardNetwork
 ~~~~~~~~~~~~
@@ -538,22 +679,22 @@ BoardNetwork
      - Block name.
    * - ``length_mm``
      - mm
-     - required
+     - ``None``
      - 0 leaves the line out
      - Trace length.
    * - ``z_c_ohm``
      - ohm
-     - required
+     - ``None``
      - not checked
      - Differential trace impedance.
    * - ``gamma_coeffs_per_mm``
      - —
-     - required
+     - ``None``
      - ``[gamma_0, a_1, a_2]``
      - Loss, see :func:`~linkelf.core.signal.analog.sparams.line_propagation_per_mm`.
    * - ``tau_ns_per_mm``
      - ns/mm
-     - required
+     - ``None``
      - not checked
      - Trace delay.
    * - ``c_near_f``
@@ -581,11 +722,6 @@ BoardNetwork
      - ``()``
      - must stay empty in a section
      - A section realizes no noise.
-   * - ``measured_f_hz``
-     - Hz
-     - derived
-     - —
-     - None: a computed block takes any grid.
    * - ``ports``
      - —
      - ``2``
@@ -596,6 +732,259 @@ BoardNetwork
      - ``None``
      - >0, or ``None``
      - Common-mode impedance of the trace. ``None`` uses ``z_c_ohm``.
+   * - ``sparams``
+     - —
+     - ``None``
+     - keyword only
+     - The piece's S-parameters from data in place of its parametric model: a path, a :class:`~linkelf.blocks.network.TouchstoneFile` entry or a mapping of its fields, a network block in memory, or a list of those cascaded in signal order. Its parametric model or this, never both; from data it has only ``bypass``. See "A piece from data" under "Model and equations" and :doc:`/guide/sparameter_sections`.
+
+ConnectorNetwork
+~~~~~~~~~~~~~~~~
+
+A connector: a series inductance then a shunt capacitance across the pair, the host's side first
+(:func:`~linkelf.blocks.network.series_l` then :func:`~linkelf.blocks.network.shunt_c`, the same to the bit), or its S-parameters
+from data. Both values are what the differential mode sees, as the passive parts' are by default. A section folds the parametric
+model as its two parts, in the section's order, so it is bit for bit the two parts in a row; a connector from data is one block.
+
+.. block-knobs: ConnectorNetwork
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 8 14 22 40
+
+   * - Field
+     - Unit
+     - Default
+     - Range
+     - Meaning
+   * - ``name``
+     - —
+     - required
+     - unique in the link
+     - Block name.
+   * - ``l_h``
+     - H
+     - ``None``
+     - finite, not negative
+     - Series inductance, what the differential mode sees. Required without ``sparams``.
+   * - ``c_f``
+     - F
+     - ``None``
+     - finite, not negative
+     - Shunt capacitance across the pair, after the inductance. Required without ``sparams``.
+   * - ``z0_ohm``
+     - ohm
+     - ``50.0``
+     - one value per section
+     - Single-ended reference; with ``sparams``, the reference every file is renormalized to.
+   * - ``flip``
+     - —
+     - ``False``
+     - —
+     - False: port 1 is the host's side, the inductance first. True: turned round, the capacitance first, a receive side's connector in signal order.
+   * - ``noise``
+     - —
+     - ``()``
+     - must stay empty in a section
+     - A section realizes no noise.
+   * - ``ports``
+     - —
+     - ``2``
+     - 2 or 4
+     - 4 adds the four-port view.
+   * - ``sparams``
+     - —
+     - ``None``
+     - keyword only
+     - The connector's S-parameters from data in place of ``l_h`` and ``c_f``, as :class:`PackageNetwork`'s.
+
+RlgcLine
+~~~~~~~~
+
+A short uniform line from its per-length RLGC law, exact at every frequency: an interposer's redistribution line,
+whose characteristic impedance rises towards DC where a thin line's resistance dominates, which a line of one impedance does not
+hold. The law is :math:`Z'(f) = R_{dc}\sqrt{1 + j f/f_d} + j 2\pi f L` and :math:`Y'(f) = 2\pi f C (\tan\delta + j)` per mm,
+causal, and the line's ABCD matrix is taken whole, :math:`A = D = \cosh\gamma l`, :math:`B = Z' l\,\sinh(\gamma l)/(\gamma l)`,
+:math:`C = Y' l\,\sinh(\gamma l)/(\gamma l)`, :math:`\gamma = \sqrt{Z'Y'}`
+(:func:`~linkelf.core.signal.analog.sparams.rlgc_line_s2p`); a lossless line in its own impedance is a delay of
+:math:`l\sqrt{LC}`, and at DC it is :math:`R_{dc} l` in series. Its tests check it against an independent cascade (scikit-rf's
+defined-gamma line) to 1e-14. It holds no noise of its own (its thermal noise through its loss is not modelled), no coupling to a
+neighbour, and nothing past a uniform line: the bumps' pads at its ends are parts of their own.
+
+.. block-knobs: RlgcLine
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 8 14 22 40
+
+   * - Field
+     - Unit
+     - Default
+     - Range
+     - Meaning
+   * - ``name``
+     - —
+     - required
+     - unique in the link
+     - Block name.
+   * - ``length_mm``
+     - mm
+     - required
+     - 0 or more
+     - The line's length; 0 is a through. A knob.
+   * - ``r_dc_ohm_per_mm``
+     - ohm/mm
+     - required
+     - 0 or more
+     - Series resistance at DC, per mm.
+   * - ``l_h_per_mm``
+     - H/mm
+     - required
+     - 0 or more
+     - Series inductance at high frequency, per mm.
+   * - ``c_f_per_mm``
+     - F/mm
+     - required
+     - 0 or more
+     - Shunt capacitance, per mm.
+   * - ``skin_corner_hz``
+     - Hz
+     - ``None``
+     - above 0
+     - :math:`f_d`, where the skin effect starts; None: :math:`R_{dc}` at every frequency.
+   * - ``tan_delta``
+     - —
+     - ``0.0``
+     - 0 or more
+     - The dielectric's loss tangent.
+   * - ``z0_ohm``
+     - ohm
+     - ``50.0``
+     - one value per section
+     - Single-ended reference.
+   * - ``per_leg``
+     - —
+     - ``False``
+     - —
+     - False: the numbers are the differential mode's line. True: one line on each leg, as a single-ended drive's, the
+       differential mode seeing twice its :math:`Z'` and half its :math:`Y'`.
+   * - ``noise``
+     - —
+     - ``()``
+     - must stay empty in a section
+     - A section realizes no noise.
+   * - ``ports``
+     - —
+     - ``2``
+     - 2 or 4
+     - 4 adds the four-port view, the two legs uncoupled.
+
+EsdNetwork
+~~~~~~~~~~
+
+A pad's ESD network: the clamp a high-speed pad needs against electrostatic discharge and the network that hides its
+capacitance, built from the pad's specification over a topology contract
+(:class:`~linkelf.core.signal.analog.esd_contract.EsdCircuit`), not from element values. Its system level
+is the clamp's capacitance, the pad's and the core's own, the termination it is designed against and a damping; the topology's
+element values follow in closed form or the block refuses with the reason. Four topologies:
+``"lumped"`` (:class:`~linkelf.core.signal.analog.esd_circuit.LumpedEsd`, the clamp and pad as one shunt capacitance, the earlier build), ``"peaking"`` (:class:`~linkelf.core.signal.analog.esd_circuit.SeriesPeakingEsd`, a series coil between the clamp
+and the core), ``"tcoil"``, the default (:class:`~linkelf.core.signal.analog.esd_circuit.BridgedTCoilEsd`, the bridged T-coil of
+Galal and Razavi, 2003: for a load C and termination R at damping :math:`\zeta`,
+:math:`L_1 = L_2 = (C R^2 / 4)(1 + 1 / (4\zeta^2))`, :math:`k = (4\zeta^2 - 1) / (4\zeta^2 + 1)`,
+:math:`C_B = C / (16\zeta^2)`, its input a constant R at every frequency for ideal coils) and ``"distributed"``
+(:class:`~linkelf.core.signal.analog.esd_circuit.DistributedEsd`, the clamp split into sections of an artificial line). Each is
+one leg's two-port, cascaded with the crossing's other pieces in 2 ``z0_ohm`` as :class:`ShuntAdmittance` with ``per_leg=True``.
+A coil-bearing topology takes its coils' Q in ``device``. ``figures()`` gives the element values, the bandwidth ratio over the
+lumped clamp, the return loss over ``band_hz`` and the group delay's ripple. Its law and tests are in
+each topology against an independent nodal solve, the T-coil's constant input
+resistance, its closed form's round trip, the refusals, planted faults.
+
+What a TIA sees through the network is :func:`~linkelf.blocks.network.network_norton`: the source through the section's pieces
+as its exact Norton equivalent per frequency, its admittance :math:`Y_s(f)` and its current gain :math:`H(f)`
+from the pieces' chain matrices, not a sum of capacitances; a TIA is solved on it by
+:meth:`~linkelf.blocks.analog.Tia.from_network` (:doc:`tia`).
+
+.. block-knobs: EsdNetwork
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 8 14 22 40
+
+   * - Field
+     - Unit
+     - Default
+     - Range
+     - Meaning
+   * - ``name``
+     - —
+     - required
+     - unique in the link
+     - Block name.
+   * - ``c_esd_f``
+     - F
+     - required
+     - 0 or more
+     - The clamp's capacitance its protection needs.
+   * - ``termination_ohm``
+     - ohm
+     - required
+     - above 0
+     - The resistance the network is designed against: a source-series-terminated driver's output resistance, a TIA's input resistance.
+   * - ``c_pad_f``
+     - F
+     - ``0.0``
+     - 0 or more
+     - The pad's own capacitance, at the pad's side.
+   * - ``c_core_f``
+     - F
+     - ``0.0``
+     - 0 or more
+     - The core's own capacitance at its terminal; the core holds it (a TIA's ``c_in_f``), the T-coil's closed form counts it at its centre tap.
+   * - ``topology``
+     - —
+     - ``'tcoil'``
+     - ``"lumped"``, ``"peaking"``, ``"tcoil"``, ``"distributed"`` or a class
+     - The network's topology over the contract.
+   * - ``damping``
+     - —
+     - ``0.8660254037844386``
+     - 0.6 to 1 for the T-coil
+     - The response target's damping, sqrt(3) / 2 the T-coil's maximally flat group delay.
+   * - ``sections``
+     - —
+     - ``4``
+     - 1 or more
+     - A distributed network's sections.
+   * - ``band_hz``
+     - Hz
+     - ``None``
+     - above 0
+     - The band of its return-loss figure.
+   * - ``device``
+     - —
+     - ``None``
+     - a mapping
+     - The topology's device values: a coil's ``coil_q`` at ``coil_q_f_hz``.
+   * - ``core_port``
+     - —
+     - ``2``
+     - 2 or 1
+     - The core's terminal: 2 for a receiver's input, 1 for a transmitter's output.
+   * - ``z0_ohm``
+     - ohm
+     - ``50.0``
+     - one value per section
+     - Single-ended reference.
+   * - ``noise``
+     - —
+     - ``()``
+     - must stay empty in a section
+     - A section realizes no noise.
+   * - ``ports``
+     - —
+     - ``2``
+     - 2 or 4
+     - 4 adds the four-port view, the two legs uncoupled.
 
 NetworkGroup
 ~~~~~~~~~~~~
@@ -703,6 +1092,11 @@ A part in series with the pair. Build one with :func:`~linkelf.blocks.network.se
      - ``2``
      - 2 or 4
      - 4 adds the four-port view.
+   * - ``sparams``
+     - —
+     - ``None``
+     - keyword only
+     - The part's S-parameters from data in place of its numbers or table, as :class:`PackageNetwork`'s; give no numbers or table with it. ``per_leg=True`` reads its files as one leg's. A part has no ``flip``: an entry's ``reverse`` turns a file.
 
 ShuntAdmittance
 ~~~~~~~~~~~~~~~
@@ -761,6 +1155,11 @@ A part across the pair, or from each leg to ground. Build one with :func:`~linke
      - ``2``
      - 2 or 4
      - 4 adds the four-port view.
+   * - ``sparams``
+     - —
+     - ``None``
+     - keyword only
+     - The part's S-parameters from data in place of its numbers or table, as :class:`PackageNetwork`'s; give no numbers or table with it. ``per_leg=True`` reads its files as one leg's. A part has no ``flip``: an entry's ``reverse`` turns a file.
 
 TxPort
 ~~~~~~
@@ -795,7 +1194,7 @@ TxPort
      - —
      - ``None``
      - a ``.s1p`` or ``.s2p`` file
-     - Instead of ``r_ohm`` and ``c_f``.
+     - Instead of ``r_ohm`` and ``c_f``. A ``.s1p`` is one leg's or the pair's by its reference, see ``s1p_as``.
    * - ``z0_ohm``
      - ohm
      - ``50.0``
@@ -825,7 +1224,10 @@ TxPort
      - —
      - ``None``
      - :class:`~linkelf.blocks.network.GaussianEdge`, Thevenin only
-     - The driver's transition, Eq. (93A-46), in the section's one transfer function. A waveform that has its edge needs none.
+     - The driver's transition, Eq. (93A-46), in the section's one transfer function: a sheet's reference link's (its die port,
+       whenever the sheet gives T_r above 0). A transmitter's own edge lives on the transmitter
+       (:class:`~linkelf.blocks.transmitter.PamTransmitter` ``edge``); both on one lane warn
+       (:class:`~linkelf.blocks.analog.TxFrontEndDoubleCountWarning`).
    * - ``side``
      - —
      - derived
@@ -851,6 +1253,16 @@ TxPort
      - ``None``
      - >=0, or ``None``
      - Common-mode capacitance. ``None`` follows ``c_f``.
+   * - ``z_ohm``
+     - ohm
+     - ``None``
+     - a function of frequency or a circuit; keyword only
+     - The impedance per leg as a function of frequency, in place of ``r_ohm`` and ``c_f`` or a file; one leg's, so no common mode.
+   * - ``s1p_as``
+     - —
+     - ``None``
+     - ``"single_ended"``, ``"differential"``, or ``None``; a ``.s1p`` only; keyword only
+     - What a ``.s1p`` holds: one leg's reflection, or the pair's port. ``None``: its reference says, one leg's in ``z0_ohm``, the pair's in 2 ``z0_ohm``, one leg's with a warning in any other.
 
 RxPort
 ~~~~~~
@@ -885,7 +1297,7 @@ RxPort
      - —
      - ``None``
      - a ``.s1p`` or ``.s2p`` file
-     - Instead of ``r_ohm`` and ``c_f``.
+     - Instead of ``r_ohm`` and ``c_f``. A ``.s1p`` is one leg's or the pair's by its reference, see ``s1p_as``.
    * - ``z0_ohm``
      - ohm
      - ``50.0``
@@ -936,6 +1348,16 @@ RxPort
      - ``None``
      - >=0, or ``None``
      - Common-mode capacitance. ``None`` follows ``c_f``.
+   * - ``z_ohm``
+     - ohm
+     - ``None``
+     - a function of frequency or a circuit; keyword only
+     - The impedance per leg as a function of frequency, in place of ``r_ohm`` and ``c_f`` or a file: a modelled input, a shunt-feedback TIA's Z_in(f), which :meth:`Tia.from_shunt_feedback <linkelf.blocks.analog.Tia.from_shunt_feedback>` gives its own port. No port carries thermal noise here: a modelled input carries none, the TIA's own noise being its own.
+   * - ``s1p_as``
+     - —
+     - ``None``
+     - ``"single_ended"``, ``"differential"``, or ``None``; a ``.s1p`` only; keyword only
+     - What a ``.s1p`` holds: one leg's reflection, or the pair's port. ``None``: its reference says, one leg's in ``z0_ohm``, the pair's in 2 ``z0_ohm``, one leg's with a warning in any other.
 
 NetworkSection
 ~~~~~~~~~~~~~~
@@ -1000,7 +1422,14 @@ NetworkSection
      - —
      - ``()``
      - —
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
+   * - ``wrapped_precursor``
+     - —
+     - ``'fold'``
+     - ``"fold"``, ``"keep"``
+     - A precursor that wraps to the record's end is folded onto the first taps before the cut, or the record is kept as
+       the inverse transform gives it (a sheet's channel's rule).
    * - ``response``
      - —
      - derived
@@ -1125,6 +1554,26 @@ Unit tests:
 - 18 tests: finding sections, refusals, the views.
 - 46 tests: the functions underneath.
 - 8 tests: sections in a run.
+- Tests: a piece from data: every piece class from a path, an entry, a block
+  and a list, the list in order, the refusals (both models, neither, a table of settings, a reference that differs, ``ports=4`` on a
+  differential two-port), ``flip`` turning the whole piece and ``reverse`` one file, a two-port read differential and single ended,
+  the renormalization, the port order given, detected and doubted, the passivity of a file and of a section's cascade at their
+  tolerance, the phase step on a coarse long trace and its silence on a short one, and the run's provenance.
+  The cascades against scikit-rf's, in the tests only, within
+  1e-13. Every parametric piece of the 100G PAM4 pluggable written to a file and read back in
+  its place, its sections equal to the bit on the run's grid.
+- Their
+  planted faults, twenty-one, each caught
+  (a
+  ``.s1p`` in ``z0_ohm`` read as the pair's, one in
+  2 ``z0_ohm`` read as one leg, the warning's condition inverted, ``s1p_as`` ignored).
+- Tests: a section's FIR against its response's H(0) and a resonance near the
+  half rate, by the items as they apply to a report and two run notes: the DC gain and the resonance
+  against closed forms on an RC and a series RLC, the PD-to-TIA section built by hand to the cause's numbers, the old fields
+  and the taps to the bit, the reads at 12 to 32 samples per UI and the rate the note names built and one below it, the notes'
+  texts in a run, every design's sections quiet at 32 (the micro-ring design's on its recorded crossing, its 2.5D one read on its own), a line, a wire, an RC, a board and a shunt inductor never warned of, a
+  null at DC. Its planted faults, nine, each caught; the sweep behind the
+  two limits, 385 sections.
 - Tests: the passive parts against closed forms, against a single-ended 4-port built by nodal
   analysis and read through :func:`~linkelf.io.touchstone.mixed_mode`, in a section against a cascade by hand, and through a link
   spec.
@@ -1146,7 +1595,8 @@ From the docstrings:
 - coupled lanes: 8 ports and more, with crosstalk flowing through one network. An aggressor is a path of its own, and a crosstalk channel a file of its own on that path;
 - a common-mode waveform on the path, and finite common-mode rejection at the receiver;
 - the noise of a lossy network or trace;
-- passivity or causality repair of measured data;
+- passivity or causality repair of measured data, and a check of causality; a rational fit of data; de-embedding;
+- crosstalk through a piece's 2N-port data: a piece reads one lane of a file;
 - anything time-varying in a section;
 - vias beyond the two capacitances of a board;
 - anything the 93A package model leaves out;

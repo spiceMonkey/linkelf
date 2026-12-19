@@ -52,7 +52,8 @@ requests (180 to 183 only). One run per lane under test, each judged on its own:
 
 - Clauses 121 to 151: the BER against the target of 121.1.1 (2.4e-4), by a Clopper-Pearson interval
   (:func:`~linkelf.core.analysis.jtol.ser_verdict`) on the bits counted: a pass when its upper bound is under the target, a fail when its
-  lower bound is above it, at the profile's confidence; the bits an error-free run needs to prove a pass are reported;
+  lower bound is above it, at the profile's confidence (the interval widened by the run's own dispersion where its errors come in
+  bursts); the bits an error-free run needs to prove a pass are reported;
 - Clauses 180 to 183: the block error ratio of Annex 174A with the clause's BERadded and mask
   (:func:`~linkelf.core.analysis.error_ratio.error_ratio_report` with :func:`~linkelf.profiles.error_ratio.error_ratio_arguments`):
   174A.9.5 (the mask) or 174A.9.6 (the BLER per lane), either of them (the clause lets the test use either), never 174A.9.7.
@@ -73,6 +74,7 @@ from typing import Mapping, NamedTuple, Sequence
 
 import numpy as np
 
+from linkelf.blocks.clock.base import _require_live
 from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.linear import RationalFilter
 from linkelf.blocks.noise import NoiseAdder, SineInterferer
@@ -82,12 +84,14 @@ from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.blocks.tx_dsp import TxPrecoder
 from linkelf.core.analysis import error_ratio as E
 from linkelf.core.analysis.jtol import ser_verdict
+from linkelf.core.analysis.measure import count_dispersion
 from linkelf.core.analysis.optical import signal_checks as S
 from linkelf.core.analysis.optical import tdecq as T
 from linkelf.core.noise.jitter import PeriodicJitter
 from linkelf.core.operators.filters import bessel_thomson_zpk
 from linkelf.core.signal.sources.symbols import square_wave
 from linkelf.core.types import NoiseSource, Stimulus, TimeBase
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.objective import TECQ, Bler, Check, decided_and_sent
 from linkelf.engines.timedomain.solvers import capture_from_run
@@ -300,6 +304,7 @@ def _capture(link: Link, tp: Profile, *, engine, seed, pattern, periods, settle)
     return _captured(conf, tp, engine=engine, seed=seed, pattern=pattern, periods=periods, settle=settle)
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _captured(conf: ConfiguredLink, tp: Profile, *, engine, seed, pattern, periods, settle) -> T.CapturedWaveform:
     """The capture of a configured reference receiver (:func:`_capture`), its clock recovered as the profile says."""
     period = pattern_period(pattern)
@@ -347,6 +352,7 @@ class _RinReading(NamedTuple):
     noise_bandwidth_analog_hz: float
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _rin(p: Profile, tp: Profile, st: StressSettings, tb: TimeBase, kw, method: str) -> _RinReading:
     """RIN_xOMA of the source at ``st`` with its sinusoidal jitter and interferer off and its noise on (121.8.10.2; P802.3dj D3.3
     180.9.15): by Equation (180-21) on the SECQ capture (the reference receiver, the return loss of the RIN's x), or by IEEE Std
@@ -820,6 +826,7 @@ def measure_stressed_signal(profile, settings: StressSettings, *, samples_per_ui
     return _measure(p, tp, settings, tb, run, kw=kw, verify_sj=verify_sj, overrides=overrides, rin_method=method)
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _measured_sj(st: StressSettings, tb: TimeBase, tp: Profile, engine, seed) -> float:
     """The sinusoidal jitter on the square wave of eight threes and eight zeros against a clean clock (121.8.10.2): the source with
     its filter, no interferer and no noise, through TDECQ's O/E and oscilloscope response (no clock recovery), at least four jitter
@@ -881,14 +888,22 @@ class StressedRxRun(Result):
     links: Mapping[str, ConfiguredLink] = field(default_factory=dict)
 
 
-def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 0.99, source: str = "") -> tuple[Check, int]:
+def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 0.99, source: str = "",
+              dispersion: float = 1.0) -> tuple[Check, int]:
     """A lane's BER against a target, as a check a run of its length proves or not, and the bits an error-free run
     needs to prove a pass.
 
     The Clopper-Pearson interval at ``confidence`` on each side (:func:`~linkelf.core.analysis.jtol.ser_verdict`): a fail is proven when
-    its lower bound is above the target, a pass when its upper bound is at or under it. The interval takes the errors as independent;
-    errors in bursts (a DFE's) make it too narrow, which the stressed receiver test of IEEE Std 802.3-2022 121.1.1 assumes away (its
-    BER holds for errors random enough).
+    its lower bound is above the target, a pass when its upper bound is at or under it. The interval takes the errors as independent
+    unless the count's ``dispersion`` is given (a time-domain run's ``values["error_clustering"].dispersion``):
+    errors in bursts (a DFE's) make the plain interval too narrow, and with a dispersion above 1 it is widened
+    (:func:`~linkelf.core.analysis.measure.clustered_interval`), so a count near the target is proven later. The dispersion is of
+    the symbol errors, taken for the bits. The stressed receiver test of IEEE Std 802.3-2022 121.1.1 states its BER for errors
+    random enough. A check proven from fewer than about 20 error events, or from none, is in effect binomial and not
+    conservative where errors propagate: the run's dispersion needs events to measure and the bits needed are
+    not scaled by any; with the true BER at the target and bursts of 2 errors on average an error-free run of the bits needed
+    occurs with probability 0.10 (0.25 with bursts of 3.3) against the nominal 0.01
+    (:func:`~linkelf.core.analysis.measure.clustered_interval`'s notes).
 
     Returns
     -------
@@ -902,6 +917,8 @@ def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 
     (True, False, 19186)
     >>> ber_check(40, 10_000, 2.4e-4)[0].proven, ber_check(0, 30_000, 2.4e-4)[0].proven
     (True, True)
+    >>> ber_check(8, 10_000, 2.4e-4)[0].proven, ber_check(8, 10_000, 2.4e-4, dispersion=3.0)[0].proven          # bursts of three
+    (True, False)
     """
     k, n, t = int(bit_errors), int(bits), float(target)
     if n < 1 or k < 0 or k > n:
@@ -912,7 +929,7 @@ def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 
     if not 0.0 < alpha < 0.5:
         raise ValueError("confidence is in (0.5, 1)")
     measured = k / n
-    said = ser_verdict(k, n, t, alpha)
+    said = ser_verdict(k, n, t, alpha, dispersion=dispersion)
     passed = measured < t
     need = int(math.ceil(math.log(alpha) / math.log1p(-t)))
     return Check("ber", "max", t, measured, t - measured, passed, source, said == ("pass" if passed else "fail")), need
@@ -1031,10 +1048,12 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
     ValueError
         An OMA the source cannot reach (above its own); no lane.
     LinkError
-        As :func:`stressed_receiver_link`.
+        As :func:`stressed_receiver_link`; a receiver whose clock recovery is not live (a locked or stated loop has
+        no slew limit or slip, which the test exists to find).
     """
     from linkelf.engines.timedomain.engine import TimeDomainEngine
 
+    _require_live(rx, "a stressed receiver test")
     p = _profile(signal.profile)
     tp = _secq_profile(p)
     engine = TimeDomainEngine() if engine is None else engine
@@ -1176,6 +1195,7 @@ def bler_figures(report: E.ErrorRatioReport, allocation: Mapping, *, confidence:
             "bler_limit": float(allocation["bler_limit"]), "estimate": est, "estimate_note": note}
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_symbols, tx_profiles, engine, seed, mode, skip_ui):
     """Each lane's link run on the time-domain engine (lane i with ``seed + i``) and judged by the profile's family: the BER
     against its target (:func:`ber_check`), or Annex 174A with either method (and the figures, :func:`bler_figures`). Returns
@@ -1196,7 +1216,7 @@ def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_s
         if family == "ber":
             bits = int(res.values["errors"].n_bits)
             chk, need = ber_check(int(res.values["errors"].bit_errors), bits, float(p.value("ber_target")), confidence=conf_level,
-                                  source=p.parameters["ber_target"].source)
+                                  source=p.parameters["ber_target"].source, dispersion=count_dispersion(res.values))
             verdicts[f"lane{i}"] = ("fail" if not chk.passed else "pass") if chk.proven else "not proven"
             values_lane.append({"ber": float(res.values["ber"]), "ber_check": chk, "held": bits, "needed": need})
     out = {"decided": decided_all, "sent": sent_all}

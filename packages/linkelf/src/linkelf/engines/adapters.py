@@ -3,7 +3,7 @@
 The FFE, the DFE, the CTLE and the VGA hold their values and take updates. Everything that decides those values is an
 :class:`Adapter` here, in the optimization engine, not a block. A link holds its adapters beside its blocks
 (:attr:`Link.adapters <linkelf.blocks.link.Link>`), and the routes it already has say what each one drives. The clock is the
-exception: :class:`~linkelf.blocks.receiver.ClockRecovery` stays a loop block, since it is fast and runs on its own hardware loop.
+exception: :class:`~linkelf.blocks.clock.base.ClockRecovery` stays a loop block, since it is fast and runs on its own hardware loop.
 
 **One interface, two moments.** An adapter declares what it reads, :meth:`Adapter.probes`, what it sets, :attr:`Adapter.sets`, how
 often, :attr:`Adapter.interval_ui`, and how long a decision takes to act, ``latency_ui``. :meth:`Adapter.step` takes what it
@@ -38,6 +38,7 @@ from linkelf.core.signal.dsp.adapt import (SOLVE_LIMITS, TAP_RULES, ctle_loop_ch
                                            pulse_at_phase, solve_taps, tap_loop_chunk, tap_loop_new, tap_loop_taps,
                                            tap_loop_violations)
 from linkelf.core.signal.ams.sampler import _SUPPORT
+from linkelf.core.signal.dsp.basis import SolvePulse
 from linkelf.core.signal.dsp.agc import AGC_DETECTORS, agc_chunk, agc_gains, agc_new
 from linkelf.core.analysis.clipping import vga_solve_gain
 from linkelf.core.operators.lut import Lut1d, Lut2d, lut2d_window_index
@@ -46,6 +47,7 @@ from linkelf.core.signal.dsp.dpd import (DPD_RULES, drive_response, ends_line, i
 from linkelf.core.types import Chunk, SettingUpdate, TimeBase
 from linkelf.blocks.analog import Ctle
 from linkelf.blocks.base import Knob, Probe, ProcessResult
+from linkelf.blocks.equalizer import TapEqualizer
 from linkelf.blocks.gain import Vga
 from linkelf.blocks.link import LinkError
 from linkelf.blocks.paths import noise_autocorrelation
@@ -54,13 +56,16 @@ from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.engines.base import SOLVERS, EngineOptions
 
 __all__ = ["Adapter", "Wired", "EqualizerAdaptation", "CtleAdaptation", "GainControl", "DpdAdaptation", "ADAPT_MODES",
-           "ADAPT_ERRORS", "GAIN_MODES", "DPD_SETTINGS", "settle_adaptation", "limit_warning"]
+           "ADAPT_ERRORS", "GAIN_MODES", "DPD_SETTINGS", "SOLVE_ON", "settle_adaptation", "limit_warning"]
 
 #: the modes of the adaptation loops
 ADAPT_MODES = ("off", "fixed", "live")
 
 #: where an adaptation loop's target comes from
 ADAPT_ERRORS = ("decisions", "known")
+
+#: what Fixed by solve solves on: each driven block's own basis, or the ideal one
+SOLVE_ON = ("hardware", "ideal")
 
 #: the modes of a gain control
 GAIN_MODES = ("off", "fixed", "live")
@@ -263,7 +268,9 @@ class EqualizerAdaptation(Adapter):
     noise_autocorr_v2 : array_like or "carried", optional
         Fixed by solve: the noise at the FFE's input as an autocorrelation in V^2 at UI lags 0, 1, ..., in place of the white
         ``noise_var_v2``. ``"carried"`` takes it from the spectra of what the link's blocks declare
-        (:func:`~linkelf.blocks.paths.noise_autocorrelation`), which is the noise a statistical run solves against.
+        (:func:`~linkelf.blocks.paths.noise_autocorrelation`), which is the noise a statistical run solves against: at the sampler,
+        and for an FFE in the continuous-time path before the sampler (an :class:`~linkelf.blocks.receiver.AnalogFfe`) with that
+        FFE taken out, the noise at its input, over as many lags as its basis's noise paths reach.
     ffe_taps, dfe_taps : array_like, optional
         Fixed: the taps given.
     observe : str, optional
@@ -273,6 +280,14 @@ class EqualizerAdaptation(Adapter):
         Bound by the engine: the profile's tap limits on the blocks this drives
         (:func:`linkelf.profiles.design.tap_limits_from_profile`), which every update is checked against and which
         move nothing.
+    solve_on : {"hardware", "ideal"}, default "hardware"
+        What Fixed by solve solves on: ``"hardware"``, each driven block's own basis, what each of its taps
+        does at the decision (:meth:`~linkelf.blocks.equalizer.TapEqualizer.tap_basis`), as a hardware loop converges on what the
+        hardware does; ``"ideal"``, the ideal UI-spaced FIR and feedback whatever the blocks are. The same for a block whose
+        hardware is ideal (the DSP blocks), whose basis is the ideal one.
+    ffe_basis, dfe_basis : FfeBasis, DfeBasis, optional
+        Bound by the engine for Fixed by solve with ``solve_on="hardware"``: the driven blocks' bases
+        (:mod:`~linkelf.core.signal.dsp.basis`), None for the ideal one.
 
     Notes
     -----
@@ -319,6 +334,13 @@ class EqualizerAdaptation(Adapter):
     adaptation take no anchor. The run says which tap, in ``values["loops"][name]["anchor_taps"]`` and the provenance,
     and warns of a run where the phase can still walk.
 
+    The blocks it drives are any of the equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`): one of
+    role ``"ffe"`` and one of role ``"dfe"``, the DSP blocks or mixed-signal ones. It sets the taps they are asked for and each block
+    applies what its hardware realizes (:meth:`~linkelf.blocks.equalizer.TapEqualizer.realized_taps`). Fixed by solve solves on the
+    blocks' own bases (``solve_on``); ``pulse_v`` is then the pulse at the sampler's input with the driven blocks taken out, which for
+    an FFE after the sampler is the pulse at the sampler's input as before. A Tx FFE (role ``"tx_ffe"``) takes its taps from its
+    design's solve, not from this block. Live adaptation of a block whose hardware is not ideal is not built.
+
     Not modelled: everything a hardware loop adds beyond the update interval and the latency (tap
     quantization, accumulator width, tap leakage). The loop's stability is the caller's: mu well below 2 /
     (the regressor's power times the number of taps). The interaction with a bang-bang CDR is measured, not
@@ -362,8 +384,11 @@ class EqualizerAdaptation(Adapter):
     dfe_mask: np.ndarray | None = field(default=None, repr=False)
     compliance: TapLimits | None = field(default=None, repr=False)
     noise_autocorr_v2: object = field(default=None, repr=False)
+    solve_on: str = "hardware"
+    ffe_basis: object = field(default=None, repr=False)
+    dfe_basis: object = field(default=None, repr=False)
     KNOBS = (Knob("mode", "choice"), Knob("mu_ffe", "value"), Knob("mu_dfe", "value"),
-             Knob("update_ui", "value", "UI"), Knob("latency_ui", "value", "UI"))
+             Knob("update_ui", "value", "UI"), Knob("latency_ui", "value", "UI"), Knob("solve_on", "choice"))
     sets = {"taps": "taps"}
     kind = "taps"
 
@@ -390,6 +415,8 @@ class EqualizerAdaptation(Adapter):
             raise ValueError(f"{self.name}: give noise_var_v2 or noise_autocorr_v2, not both")
         if isinstance(self.noise_autocorr_v2, str) and self.noise_autocorr_v2 != "carried":
             raise ValueError(f"{self.name}: noise_autocorr_v2 is an autocorrelation or 'carried', not {self.noise_autocorr_v2!r}")
+        if self.solve_on not in SOLVE_ON:
+            raise ValueError(f"{self.name}: solve_on must be one of {SOLVE_ON}, not {self.solve_on!r}")
 
     @property
     def solves_fixed(self) -> bool:
@@ -400,15 +427,28 @@ class EqualizerAdaptation(Adapter):
         """This block with the first taps, the slicer's levels and the sampler's phase of the blocks around it.
 
         ``ffe`` and ``dfe`` are the blocks it drives, or None; ``slicer`` is what it observes; ``sampler`` may
-        be None for a link fed with samples.
+        be None for a link fed with samples. For Fixed by solve with ``solve_on="hardware"``, also the blocks' bases
+        (:meth:`~linkelf.blocks.equalizer.TapEqualizer.tap_basis`), None for the ideal one.
         """
-        return dataclasses.replace(
+        bound = dataclasses.replace(
             self, ffe0=() if ffe is None else tuple(np.asarray(ffe.taps, dtype=float).tolist()),
             dfe0=() if dfe is None else tuple(np.asarray(dfe.taps, dtype=float).tolist()), levels_v=slicer.levels_v,
             cursor=0 if ffe is None else int(ffe.cursor), phase_samples=0.0 if sampler is None else sampler.phase_samples,
             interp="cubic" if sampler is None else sampler.interp,
             moving_phase=self.rule == "oracle" and sampler is not None and (sampler.timing_input or sampler.has_jitter),
             ffe_mask=None if ffe is None else ffe.tap_mask, dfe_mask=None if dfe is None else dfe.tap_mask)
+        if not (bound.solves_fixed and bound.solve_on == "hardware"):
+            return bound
+        pulse = bound.solve_pulse()
+        basis = [None if b is None or not isinstance(b, TapEqualizer) else b.tap_basis(pulse) for b in (ffe, dfe)]
+        return dataclasses.replace(bound, ffe_basis=basis[0], dfe_basis=basis[1])
+
+    def solve_pulse(self) -> SolvePulse:
+        """The pulse Fixed by solve works from, on a bound block (:class:`~linkelf.core.signal.dsp.basis.SolvePulse`): ``pulse_v``
+        at the sampler's phase and interpolation, ``d_p`` UI before the cursor and ``n_p`` UI long."""
+        m = self.timebase.samples_per_ui
+        d_p = int(np.ceil(self.phase_samples / m)) + 1
+        return SolvePulse(self.pulse_v, m, self.phase_samples, d_p + int(np.ceil(np.size(self.pulse_v) / m)) + 1, d_p, self.interp)
 
     def fixed_taps(self):
         """Fixed's taps, ``(ffe, dfe)``, on a bound block: given, or solved once at the sampler's fixed phase."""
@@ -416,15 +456,15 @@ class EqualizerAdaptation(Adapter):
         if (self.ffe_taps is not None and not n_ffe) or (self.dfe_taps is not None and not n_dfe):
             raise ValueError(f"{self.name}: taps are given for a block with no route from this loop")
         if self.solves_fixed:
-            m = self.timebase.samples_per_ui
-            d_p = int(np.ceil(self.phase_samples / m)) + 1
-            p = pulse_at_phase(self.pulse_v, m, self.phase_samples, d_p + int(np.ceil(np.size(self.pulse_v) / m)) + 1, d_p,
-                               interp=self.interp)
+            sp = self.solve_pulse()
+            p = pulse_at_phase(sp.pulse_v, sp.samples_per_ui, sp.phase_samples, sp.n_p, sp.d_p, interp=sp.interp)
             noise = {"noise_var_v2": self.noise_var_v2} if self.noise_autocorr_v2 is None else {"noise_autocorr_v2": self.noise_autocorr_v2}
-            s = solve_taps(p, d_p, n_ffe, self.cursor, n_dfe, self.levels_v[-1], np.size(self.levels_v),
+            hardware = self.solve_on == "hardware"
+            s = solve_taps(p, sp.d_p, n_ffe, self.cursor, n_dfe, self.levels_v[-1], np.size(self.levels_v),
                            ffe_limits=self.ffe_limits if n_ffe else None,
                            dfe_limits=self.dfe_limits if n_dfe else None, ffe_mask=self.ffe_mask, dfe_mask=self.dfe_mask,
-                           solve_limits=self.solve_limits, **noise)
+                           solve_limits=self.solve_limits, ffe_basis=self.ffe_basis if hardware else None,
+                           dfe_basis=self.dfe_basis if hardware else None, **noise)
             return s.ffe, s.dfe
         if (n_ffe and self.ffe_taps is None) or (n_dfe and self.dfe_taps is None):
             raise ValueError(f"{self.name}: Fixed gives the taps of every block it drives, or solves them all")
@@ -977,17 +1017,21 @@ def _tap_blocks(link, source: str, routes: list, options: EngineOptions) -> dict
         target = link.blocks.get(r.target)
         if r.target not in through:
             raise LinkError(f"route target {r.target!r} is not on the through path")
-        if isinstance(target, SymbolFFE) and ffe is None:
+        role = target.equalizer_role if isinstance(target, TapEqualizer) else None      # the equalizer contract
+        if role == "ffe" and ffe is None:
             ffe = r.target
-        elif isinstance(target, DecisionFeedback) and dfe is None:
+        elif role == "dfe" and dfe is None:
             dfe = r.target
+        elif role == "tx_ffe":
+            raise LinkError(f"{source!r} drives a receiver's FFE and DFE; {r.target!r} is a Tx FFE, whose taps come from its design's "
+                            "solve (zf_ffe or solve_taps on its basis)")
         else:
             raise LinkError(f"{source!r} drives one SymbolFFE and one DecisionFeedback; {r.target!r} is another block")
     observe = el.observe or through[-1]
     # taps given or kept read nothing but the levels; a Live loop and a solve need a slicer (a sequence detector has its own target)
     given = el.mode == "off" or (el.mode == "fixed" and not el.solves_fixed)
     readable = (DecisionFeedback, MlseDetector) if given else DecisionFeedback
-    if observe not in through or not isinstance(link.blocks[observe], readable):
+    if observe not in through or not (isinstance(link.blocks[observe], readable) or getattr(link.blocks[observe], "equalizer_role", None) == "dfe"):
         raise LinkError(f"{source!r} observes {observe!r}, which is not a DecisionFeedback on the through path")
     if dfe is not None and dfe != observe:
         raise LinkError(f"{source!r} drives the DFE {dfe!r} but observes the slicer {observe!r}")
@@ -1016,6 +1060,21 @@ def _check_solve(link, source: str, b: dict, from_pulse: bool) -> None:
     if after or (from_pulse and others):
         raise LinkError(f"{source!r} solves on the pulse, which does not cross the FFE {(after or others)[0]!r}: "
                         "drive it from this loop, or take rule 'lms'")
+
+
+def _carried_noise(link, b: dict) -> np.ndarray:
+    """The noise a solve takes as ``"carried"``: at the sampler, over the FFE's length of UI lags. For an FFE in the continuous-time
+    path before the sampler (one that takes a waveform) the noise at its input: at the sampler with that FFE taken
+    out (bypassed), over as many lags as its basis's noise paths reach, since the basis takes the noise through each of its taps'
+    paths (a block between it and the sampler is then read as if before it)."""
+    bound = b["bound"]
+    n = max(1, len(bound.ffe0))
+    ffe = None if b["ffe"] is None else link.blocks[b["ffe"]]
+    if ffe is None or "waveform" not in ffe.input_kinds:
+        return noise_autocorrelation(link, n_lags=n)
+    if bound.ffe_basis is not None:
+        n = max(n, int(np.shape(bound.ffe_basis.noise_paths)[1]))
+    return noise_autocorrelation(link.replace(b["ffe"], dataclasses.replace(ffe, bypass=True)), n_lags=n)
 
 
 def limit_warning(name: str, rows) -> str:
@@ -1064,7 +1123,7 @@ def settle_adaptation(link, options: EngineOptions) -> tuple:
         if b["bound"].solves_fixed:
             _check_solve(link, name, b, True)
         if isinstance(b["bound"].noise_autocorr_v2, str):
-            b["bound"] = dataclasses.replace(b["bound"], noise_autocorr_v2=noise_autocorrelation(link, n_lags=max(1, len(b["bound"].ffe0))))
+            b["bound"] = dataclasses.replace(b["bound"], noise_autocorr_v2=_carried_noise(link, b))
         ffe, dfe = b["bound"].fixed_taps() if el.mode == "fixed" else (b["bound"].ffe0, b["bound"].dfe0)
         found = b["bound"].limit_violations(ffe, dfe) if el.mode == "fixed" else ()
         if b["ffe"] is not None:
@@ -1104,8 +1163,11 @@ def _settle_dpd(blocks: dict, el: DpdAdaptation, mine: list) -> dict:
 
 
 def _mm_cdr(link) -> bool:
-    """Whether a Mueller-Mueller CDR times the link."""
-    return any(r.setting == "timing" and getattr(link.blocks.get(r.source), "detector", "") == "mm" for r in link.routes)
+    """Whether a CDR whose detector reads the slicer's input (a Mueller-Muller one) times the link, through the contract."""
+    from linkelf.blocks.clock import ClockRecovery
+
+    return any(r.setting == "timing" and isinstance(link.blocks.get(r.source), ClockRecovery)
+               and link.blocks[r.source].phase_detector.reads_slicer_input for r in link.routes)
 
 
 def _ffe_moves(el: EqualizerAdaptation) -> bool:

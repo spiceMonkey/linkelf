@@ -24,6 +24,7 @@ Methods
    Filter.response
    TransferCurve.output
    TransferCurve.slope
+   TransferCurve.saturation
    TransferCurve.compression
    TransferCurve.compression_from_thd
    TransferCurve.from_points

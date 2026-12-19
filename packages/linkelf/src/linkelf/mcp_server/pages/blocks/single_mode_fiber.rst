@@ -6,7 +6,8 @@ SingleModeFiber
 What it models
 --------------
 
-A length of standard single-mode fiber: its loss and its chromatic dispersion, which act on the field. After a square-law
+A length of standard single-mode fiber: its loss, its chromatic dispersion and, on request, its polarization mode dispersion (PMD),
+which act on the field. After a square-law
 detector dispersion fades the detected response to notches, which is why the optical signal is a field and not a power.
 
 Model and equations
@@ -26,6 +27,25 @@ record of N samples its output is :func:`~linkelf.core.signal.optical.fiber.appl
 frequencies it ripples by about 1e-3. The default design, ``"window"``, is the same under a Tukey window; in band it is
 within about 1e-6 of H. N is by default a power of 2 of at least four times the response's length
 (:func:`~linkelf.core.signal.optical.fiber.fiber_spread_s`) and at least 256; a fiber with no length or no dispersion is one tap, the loss.
+
+**Polarization mode dispersion** (:mod:`linkelf.core.signal.optical.pmd`). To first order a fiber carries light in two orthogonal
+principal states that part by the differential group delay :math:`\Delta\tau` (DGD). With the mean delay taken out, its Jones matrix is
+
+.. math::
+
+   J(f) = \cos(\pi f \Delta\tau)\, I - j \sin(\pi f \Delta\tau)\; \hat{s}\cdot\vec{\sigma},
+
+:math:`\hat{s}` the slow state's Stokes vector. The photodiode adds the two states' powers, so light with a share g of its power in the
+slow state is detected with the response :math:`|H(f)|^2 = 1 - 4g(1-g)\sin^2(\pi f \Delta\tau)`, worst at a half:
+:math:`|\cos(\pi f \Delta\tau)|`. At 106.25 GBd a DGD of 2.24 ps costs 0.62 dB at the Nyquist frequency, and at 212.5 GBd 2.7 dB (20 log of the detected amplitude).
+
+- ``dgd_ps`` states the DGD, between linear states with the slow one at ``launch_angle_deg`` to the light's x (:math:`g = \cos^2`).
+- ``pmd_ps_per_sqrt_km`` gives the fiber's PMD coefficient: the mean DGD is the coefficient times the root of the length, and each run
+  draws its own fiber from its seed, three Gaussian components per section, so its DGD is Maxwellian (above 3 times the mean with a
+  probability of 4.2e-5). One section is first-order PMD; with more, the DGD and the states change with frequency.
+
+A fiber's PMD drifts over minutes to hours, so it stands still in a run: run several seeds for the spread, or state the DGD an
+allowance is written for. It runs as four FIRs after the dispersion's, which hold J within about 1.5e-5 to a quarter of the sample rate.
 
 Knobs
 -----
@@ -96,6 +116,31 @@ Knobs
      - ``'window'``
      - ``"window"`` or ``"periodic"``
      - As :func:`~linkelf.core.signal.optical.fiber.fiber_fir`.
+   * - ``dgd_ps``
+     - ps
+     - ``None``
+     - 0 or more
+     - A stated DGD, whatever the length; ``None`` or 0: none. A knob.
+   * - ``launch_angle_deg``
+     - deg
+     - ``45.0``
+     - any
+     - With ``dgd_ps``: the slow state's angle to x; 45 splits the power in half. A knob.
+   * - ``pmd_ps_per_sqrt_km``
+     - ps/√km
+     - ``0.0``
+     - 0 or more
+     - The PMD coefficient, its DGD drawn per run; not with ``dgd_ps``. A knob.
+   * - ``pmd_sections``
+     - —
+     - ``1``
+     - 1 or more
+     - With the coefficient: the sections drawn.
+   * - ``output_rotation_deg``
+     - deg
+     - ``0.0``
+     - any
+     - Turns both polarizations at the output, for a part that takes one only. A knob.
 
 Noise
 -----
@@ -105,14 +150,16 @@ None.
 Engine views
 ------------
 
-**Time-domain engine (process view).** A ``"field"`` chunk in and out; every polarization component gets the same transfer.
+**Time-domain engine (process view).** A ``"field"`` chunk in and out; every polarization component gets the same transfer, unless
+the fiber has PMD or an output rotation: then it is polarization-dependent, configure gives the link two components, and the four
+FIRs' centre adds to its delay.
 The last N - 1 inputs stay in its state, so the result does not depend on the chunk size, and a carrier that moves during a
 run is refused.
 
-**Statistical engine.** An optical link is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the block runs in a noiseless
-pass of the time-domain engine, and the laser's noise riding on the field crosses it as the field does.
+**Statistical engine.** An optical link's curves are not linear (the modulator's, the photodiode's square law), so the statistical
+engine refuses it, its message naming the curved blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`); there the laser's noise riding on the field crosses the fiber as the field does.
 
-**Linear view.** With ``wavelength_nm``, the FIR's response on the field at two-sided offsets from the carrier, delay
+**Linear view.** With ``wavelength_nm`` and no PMD, the FIR's response on the field at two-sided offsets from the carrier, delay
 included.
 
 Loop and modes
@@ -136,11 +183,17 @@ Validation
 - Tests: through the engine, the dispersion notch of a Mach-Zehnder's detected response
   where :func:`~linkelf.core.signal.optical.fiber.dispersion_notch_frequencies_hz` puts it, without chirp and with, and the chunked fiber
   against the one-shot transfer on the same record.
+- Tests: PMD. The detected power of a random waveform is the two states' shares, each by its own delay, within
+  3e-5; a null where the halves are half a cycle apart; the DGD read back from the Jones matrix; the Maxwellian's tail at 3 to 4 times
+  the mean and the mean and spread of 20,000 drawn fibers, at 1 and 20 sections; the chunks; off, the fiber without it to the bit.
+- Tests: a Mach-Zehnder link's detected response with 4 and 6 ps of DGD, through the engine.
 
 Not modelled
 ------------
 
-PMD (about 0.3 ps over 10 km against a 9.4 ps symbol at 106 GBd), fiber nonlinearity, reflections and MPI.
+The rotation of the light's polarization but for ``output_rotation_deg`` (the light leaves in its launched polarization at the
+carrier, as through an ideal polarization controller), a PMD that drifts during a run, polarization-dependent loss, fiber
+nonlinearity, and reflections, which :doc:`reflections` adds.
 
 Example
 -------
@@ -153,3 +206,5 @@ Example
 (-3.958, 1024, 512)
 >>> SingleModeFiber("short", tb).n_taps_at(1271e-9)
 1
+>>> SingleModeFiber("split", tb, length_m=2e3, pmd_ps_per_sqrt_km=0.1).mean_dgd_ps     # ps, the mean of the drawn DGD
+0.14142135623730953

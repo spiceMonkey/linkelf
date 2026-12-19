@@ -23,7 +23,7 @@ from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.signal.dsp.cdr import jitter_transfer, loop_gains, mm_lock_point, mm_pd_gain
 from linkelf.core.analysis.jtol import jtol_linear, jtol_sweep
 from linkelf.core.types import NoiseSource, Stimulus, TimeBase
-from linkelf.blocks import ClockRecovery, ConvolutionFIR, DecisionFeedback, Link, NoiseAdder, PamTransmitter, Sampler
+from linkelf.blocks import DigitalCdr, ConvolutionFIR, DecisionFeedback, Link, NoiseAdder, PamTransmitter, Sampler
 from linkelf.engines.timedomain.jtol import sj_runner
 from linkelf.profiles.base import Parameter, Profile
 from linkelf.profiles.jtol import illustrative_jtol_mask
@@ -49,7 +49,7 @@ noise = NoiseAdder("noise", (NoiseSource.voltage("rx", f_hz=[0, 1 / tb.dt_s / 2]
                                                  psd_v2_per_hz=[2 * 0.012**2 * tb.dt_s] * 2),), tb)
 link = Link.chain(tx, ch, noise, Sampler("sampler", tb, phase_samples=peak, timing_input=True, max_offset_ui=cap),
                   DecisionFeedback("dfe", pulse[peak] * pam_levels(nl), tb, taps=(b1,)))
-link.blocks["cdr"] = ClockRecovery("cdr", tb, kp=kp, ki=ki, update_ui=U, latency_ui=1, n_levels=nl,
+link.blocks["cdr"] = DigitalCdr("cdr", tb, kp=kp, ki=ki, update_ui=U, latency_ui=1, n_levels=nl,
                                      pd_gain=mm_pd_gain(pulse, int(round(lock)), m, nl), phase0_ui=(lock - peak) / m)
 link.add_route("cdr", "sampler", "timing", 1)
 

@@ -34,6 +34,13 @@ linkelf.blocks.network
    NetworkResponse
    network_section
    NetworkSection
+   ConnectorNetwork
+   TouchstoneFile
+   touchstone_checks
+   FrontEndBeyondDataWarning
+   RlgcLine
+   EsdNetwork
+   network_norton
 
 Methods
 -------
@@ -52,3 +59,8 @@ Methods
    SparamsOption.two_port
    TxPort.drive
    TxPort.drive_modes
+   TouchstoneFile.of
+   NetworkSection.half_rate_clearance
+   EsdNetwork.abcd
+   EsdNetwork.y_matrix
+   EsdNetwork.figures

@@ -88,7 +88,7 @@ def overlap_save_chunk(x, plan, history):
     >>> plan = overlap_save_plan([1.0, 0.5, 0.25])
     >>> a = overlap_save_chunk([1.0, 0.0], plan, overlap_save_init(plan))
     >>> b = overlap_save_chunk([0.0, 0.0, 2.0], plan, a.state)
-    >>> np.r_[a.y, b.y].round(12).tolist()
+    >>> (np.r_[a.y, b.y].round(12) + 0.0).tolist()                 # + 0.0: a rounded -0.0 prints as 0.0 on every platform
     [1.0, 0.5, 0.25, 0.0, 2.0]
     """
     x = np.asarray(x, dtype=float)

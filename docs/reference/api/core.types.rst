@@ -17,11 +17,14 @@ linkelf.core.types
    NoiseSource
    SettingUpdate
    Stimulus
+   FigureSource
 
 Constants
 ---------
 
 .. autodata:: Quantity
+
+.. autodata:: FIGURE_SOURCE_KINDS
 
 Methods
 -------

@@ -1,8 +1,9 @@
 """A clock's phase noise: one profile, read by both engines.
 
 A phase-noise profile is the single-sideband phase noise L(f) of a clock, in dBc/Hz against the offset f from its carrier
-f_0, the curve of a datasheet, a phase-noise analyzer or a simulator. For now it is the PLL's overall output phase noise, given:
-a model of the PLL itself is a later session.
+f_0, the curve of a datasheet, a phase-noise analyzer or a simulator, at one point of the clock's path (``point``): the PLL's output,
+given or from LinkElf's PLL model (:func:`~linkelf.core.noise.pll.pll_noise`), or a reference's or an
+oscillator's, which that model takes.
 
 **Conventions.**
 
@@ -15,8 +16,20 @@ a model of the PLL itself is a later session.
 - Between the points: straight lines in dB against log frequency. Each segment is then a power law,
   S_phi = S_i (f / f_i)^a_i with a_i = (L_(i+1) - L_i) / (10 log10(f_(i+1) / f_i)), whose integral has a closed form.
 - Beyond the points, ``beyond``: ``"flat"`` (the default) holds the first level below the first point and the last
-  above the last, a noise floor; ``"mathworks"``, the rule MathWorks documents for a phase-noise mask, holds the last level
-  above the last point and extends the first below it at -30 dB per decade (1/f^3), for like-for-like checks.
+  above the last, a noise floor; ``"flicker_fm"`` holds the last level
+  above the last point and extends the first below it at -30 dB per decade (1/f^3, flicker frequency noise), a common rule for a
+  phase-noise mask, for like-for-like checks; ``"white_fm"``,
+  a laser's rule, extends both ends as white frequency noise, L falling 20 dB per decade
+  below the first point and above the last, so the frequency noise S_nu = f^2 S_phi is held at its end values.
+- **A laser's phase noise** is entered the same way, on its optical carrier c / lambda: from a linewidth
+  (:meth:`PhaseNoiseProfile.from_linewidth`: white frequency noise of Delta_nu / pi Hz^2/Hz, so L(f) = (Delta_nu / pi) / (2 f^2),
+  -68.0 dBc/Hz at 1 MHz for 1 MHz), or from a frequency-noise spectrum S_nu(f) in Hz^2/Hz
+  (:meth:`PhaseNoiseProfile.from_frequency_noise`, S_phi = S_nu / f^2; a file's ``unit="Hz2/Hz"``). The frequency noise is
+  delta_nu = phi' / (2 pi), so S_phi(f) = S_nu(f) / f^2 (:meth:`PhaseNoiseProfile.frequency_noise` gives it back). The
+  laser's profile extends as white frequency noise (``"white_fm"``, those constructors' default): a flat L below the first
+  point would drop the low-frequency frequency noise that a ring or an echo turns into intensity noise. The laser takes S_phi
+  as its optical phase (:class:`~linkelf.blocks.optical.CwLaser`'s ``phase_noise``): not a timing jitter, so nothing is turned
+  into UI.
 - Spurs are lines, not noise: ``(offset_hz, dBc)``, each one sideband of a sinusoidal phase modulation. A peak
   phase deviation beta puts J_1(beta) / J_0(beta) of the carrier's amplitude in each of its two sidebands, about beta / 2
   (Bessel's expansion of cos(w_0 t + beta sin(w_m t))), so a spur of P dBc is beta = 2 * 10^(P / 20) rad, within 0.5 % for a
@@ -25,11 +38,13 @@ a model of the PLL itself is a later session.
 **One interface, four suppliers**: anchor points (:meth:`PhaseNoiseProfile.from_points`), a measured or
 simulated trace (:meth:`PhaseNoiseProfile.from_file`), the power-law form of an oscillator, 1/f^3, 1/f^2 and a floor
 (:meth:`PhaseNoiseProfile.from_power_law`), and a white Gaussian RMS, which stays a block's ``jitter_rj_ui``: an RMS sigma in UI,
-white from 0 to f_baud / 2, is the flat profile at :func:`white_level_dbc_hz` dBc/Hz. LinkElf's own PLL model will be a fifth
-way to the same profile. Each profile records the offsets its points cover (:attr:`PhaseNoiseProfile.covers_hz`), so a run can
+white from 0 to f_baud / 2, is the flat profile at :func:`white_level_dbc_hz` dBc/Hz. LinkElf's own PLL model is a fifth way
+to the same profile (:func:`~linkelf.core.noise.pll.pll_noise`, its output's profile). Each profile records the offsets its points cover (:attr:`PhaseNoiseProfile.covers_hz`), so a run can
 say how much of its jitter comes from beyond them, and which point of the clock path it describes (``point``): the
-engines take the clock's output; a reference or oscillator curve becomes the output only through a PLL model, a later session,
-and :meth:`~PhaseNoiseProfile.timing_source` and :meth:`~PhaseNoiseProfile.spur_jitter` refuse it.
+engines take the clock's output; a reference or oscillator curve becomes the output only through the PLL model
+(:func:`~linkelf.core.noise.pll.pll_noise`), and :meth:`~PhaseNoiseProfile.timing_source` and :meth:`~PhaseNoiseProfile.spur_jitter`
+refuse it. A clock recovery takes an output's profile, or the PLL model's result, as its reference clock
+(:class:`~linkelf.blocks.clock.base.ReferenceClock`).
 
 **Into the engines.** :meth:`~PhaseNoiseProfile.timing_source` tabulates the profile as a timing
 :class:`~linkelf.core.types.NoiseSource` in UI^2/Hz (a :class:`PhaseNoiseSource`) for a sampler's or a transmitter's
@@ -58,14 +73,16 @@ __all__ = ["POINTS", "BEYOND", "FILE_UNITS", "SHARE_REPORTED", "PhaseNoiseProfil
 
 #: which point of a clock path a profile describes; the engines take ``"output"`` only
 POINTS = ("output", "reference", "oscillator")
-#: the rules beyond a profile's first and last points
-BEYOND = ("flat", "mathworks")
-#: the units of a file's second column
-FILE_UNITS = ("dBc/Hz", "rad2/Hz")
+#: the rules beyond a profile's first and last points (``"white_fm"`` a laser's)
+BEYOND = ("flat", "flicker_fm", "white_fm")
+#: the units of a file's second column: L(f), S_phi one-sided, or a laser's frequency noise S_nu one-sided
+FILE_UNITS = ("dBc/Hz", "rad2/Hz", "Hz2/Hz")
 #: a share of a clock's variance (from beyond its points, or left out by the time-domain generator) above this is reported
 SHARE_REPORTED = 0.10
 
-_BELOW_MATHWORKS = -3.0                         # S_phi ~ f^-3 below the first point: -30 dB per decade
+_BELOW_FLICKER_FM = -3.0                         # S_phi ~ f^-3 below the first point: -30 dB per decade
+_WHITE_FM = -2.0                                # S_phi ~ f^-2 beyond the points: white frequency noise, -20 dB per decade
+_WHITE_FM_TOL = 1e-9                            # a segment within this of -2 in its exponent is white frequency noise
 _COMMENTS = ("#", "%", "!", "//")
 _SEPARATORS = re.compile(r"[,;\t ]+")
 
@@ -80,6 +97,64 @@ def _is_number(text) -> bool:
 
 def _float_tuple(values) -> tuple:
     return tuple(float(v) for v in np.atleast_1d(np.asarray(values, dtype=float)).ravel())
+
+
+def _read_table(path, *, first="offset", rule="offsets from the carrier are positive", positive_unit=None) -> list:
+    """The rows ``(x, y)`` of a two-column table file, sorted by x: text (comma, semicolon, tab or space separated; the module
+    notes of :meth:`PhaseNoiseProfile.from_file`) or JSON (``.json``: a list of pairs, or an object holding one under
+    ``"points"``). ``first`` names the first column in the messages and ``rule`` says why it is positive; ``positive_unit``, when
+    given, refuses a second column that is not positive, naming that unit. Shared by :meth:`PhaseNoiseProfile.from_file` and
+    :meth:`~linkelf.core.noise.optical.laser.RinProfile.from_file`."""
+    path = Path(path)
+    article = "an" if first[:1] in "aeiou" else "a"
+    rows = []
+
+    def take(where, k, values, text):
+        if len(values) != 2:
+            raise ValueError(f"{path.name}, {where} {k}: a row is two numbers, {article} {first} in Hz and a level, not {len(values)}")
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError(f"{path.name}, {where} {k}: {text!r} holds a value that is not finite")
+        if values[0] <= 0:
+            raise ValueError(f"{path.name}, {where} {k}: {first} {values[0]:g} Hz; {rule}")
+        if positive_unit is not None and values[1] <= 0:
+            raise ValueError(f"{path.name}, {where} {k}: density {values[1]:g} {positive_unit}; a density in {positive_unit} is positive")
+        rows.append((values[0], values[1]))
+
+    if path.suffix.lower() == ".json":
+        import json
+
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if isinstance(data, dict):
+            if "points" not in data:
+                raise ValueError(f"{path.name}: a JSON table is a list of pairs, or an object with one under \"points\"")
+            data = data["points"]
+        for k, row in enumerate(data if isinstance(data, list) else [data], 1):
+            if not isinstance(row, (list, tuple)) or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in row):
+                raise ValueError(f"{path.name}, row {k}: {row!r} is not a row of two numbers")
+            take("row", k, [float(v) for v in row], repr(row))
+    else:
+        started = False
+        for k, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+            text = raw.strip()
+            if not text or text.startswith(_COMMENTS):
+                continue
+            parts = [p for p in _SEPARATORS.split(text.split("#", 1)[0].strip()) if p]
+            if not parts:
+                continue
+            try:
+                values = [float(p) for p in parts]
+            except ValueError:
+                if not started and not _is_number(parts[0]):
+                    continue                                     # a header line
+                raise ValueError(f"{path.name}, line {k}: {text!r} is not a row of two numbers") from None
+            take("line", k, values, text)
+            started = True
+    if not rows:
+        raise ValueError(f"{path.name}: no rows of numbers")
+    rows.sort()
+    if any(b[0] == a[0] for a, b in zip(rows, rows[1:])):
+        raise ValueError(f"{path.name}: two rows at one {first}")
+    return rows
 
 
 def _power_integral(s_ref, f_ref, alpha, a, b) -> float:
@@ -141,6 +216,7 @@ class PhaseNoiseSource(NoiseSource):
     covers_hz: tuple = ()
     beyond: str = ""
     profile_source: str = ""
+    supply_parts: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -157,12 +233,16 @@ class PhaseNoiseProfile:
         f_0, the frequency of the clock the profile was measured on. Needed: it turns phase into time.
     point : {"output", "reference", "oscillator"}, default "output"
         Which point of the clock path the profile describes. The engines take the clock's output only.
-    beyond : {"flat", "mathworks"}, default "flat"
-        The rule beyond the first and last points (see the module notes).
+    beyond : {"flat", "flicker_fm", "white_fm"}, default "flat"
+        The rule beyond the first and last points (see the module notes); ``"white_fm"`` is a laser's.
     spurs : sequence of (offset_hz, dBc), default ()
         Lines, each one sideband of a sinusoidal phase modulation, kept as tones rather than noise.
     source : str, default ""
         Where the profile came from, free text.
+    supply_parts : tuple of str, default ()
+        The supply parts the profile holds that another source may hold too (a PLL's oscillator supply): its
+        timing source carries them, and a clock that holds two sources with one part refuses them
+        (:func:`~linkelf.core.noise.jitter.supply_counted_twice`).
 
     Raises
     ------
@@ -184,6 +264,7 @@ class PhaseNoiseProfile:
     beyond: str = "flat"
     spurs: tuple = ()
     source: str = ""
+    supply_parts: tuple = ()
     _f: np.ndarray = field(init=False, repr=False, compare=False)
     _s: np.ndarray = field(init=False, repr=False, compare=False)
     _alpha: np.ndarray = field(init=False, repr=False, compare=False)
@@ -269,17 +350,22 @@ class PhaseNoiseProfile:
                    source=source)
 
     @classmethod
-    def from_file(cls, path, carrier_hz=None, *, unit="dBc/Hz", point="output", beyond="flat", spurs=(), source=None):
+    def from_file(cls, path, carrier_hz=None, *, unit="dBc/Hz", point="output", beyond=None, spurs=(), source=None):
         """A profile from a two-column text file: offset in Hz, then the level.
 
         Parameters
         ----------
         path : str or path-like
         carrier_hz : float
-            f_0 of the clock the trace was measured on: a trace of phase alone does not say it.
-        unit : {"dBc/Hz", "rad2/Hz"}, default "dBc/Hz"
-            The second column: L(f), or S_phi(f) one-sided (turned to L = 10 log10(S_phi / 2)).
-        point, beyond, spurs
+            f_0 of the clock the trace was measured on: a trace of phase alone does not say it. A laser's: its optical carrier
+            c / lambda.
+        unit : {"dBc/Hz", "rad2/Hz", "Hz2/Hz"}, default "dBc/Hz"
+            The second column: L(f), S_phi(f) one-sided (turned to L = 10 log10(S_phi / 2)), or a laser's frequency noise
+            S_nu(f) one-sided in Hz^2/Hz (turned to L = 10 log10(S_nu / (2 f^2)), as :meth:`from_frequency_noise`).
+        beyond : {"flat", "flicker_fm", "white_fm"}, optional
+            As :class:`PhaseNoiseProfile`. None: ``"white_fm"`` for a frequency-noise file (``unit="Hz2/Hz"``, a laser's, as
+            :meth:`from_frequency_noise` takes it), ``"flat"`` for the others (a clock's).
+        point, spurs
             As :class:`PhaseNoiseProfile`. A trace's spurs are not found for you: list them here, as tones.
         source : str, optional
             Default: the file's name.
@@ -299,7 +385,8 @@ class PhaseNoiseProfile:
         Columns are separated by commas, semicolons, tabs or spaces; Windows, Unix and old Mac line ends are all read, and a
         UTF-8 byte-order mark is skipped. Blank lines and lines starting with ``#``, ``%``, ``!`` or ``//`` are comments, as is
         anything after a ``#``. Lines before the first row of numbers that do not start with a number are a header and are skipped;
-        any other line that is not two numbers is refused. Rows are sorted by offset.
+        any other line that is not two numbers is refused. Rows are sorted by offset. A ``.json`` file holds a list of pairs, or
+        an object with one under ``"points"``.
 
         Examples
         --------
@@ -316,38 +403,111 @@ class PhaseNoiseProfile:
             raise ValueError(f"{path.name}: give carrier_hz, the frequency of the clock the trace was measured on")
         if unit not in FILE_UNITS:
             raise ValueError(f"unit is one of {FILE_UNITS}, not {unit!r}")
-        rows, started = [], False
-        for k, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
-            text = raw.strip()
-            if not text or text.startswith(_COMMENTS):
-                continue
-            parts = [p for p in _SEPARATORS.split(text.split("#", 1)[0].strip()) if p]
-            if not parts:
-                continue
-            try:
-                values = [float(p) for p in parts]
-            except ValueError:
-                if not started and not _is_number(parts[0]):
-                    continue                                     # a header line
-                raise ValueError(f"{path.name}, line {k}: {text!r} is not a row of two numbers") from None
-            if len(values) != 2:
-                raise ValueError(f"{path.name}, line {k}: a row is two numbers, an offset in Hz and a level, not {len(values)}")
-            if not all(math.isfinite(v) for v in values):
-                raise ValueError(f"{path.name}, line {k}: {text!r} holds a value that is not finite")
-            if values[0] <= 0:
-                raise ValueError(f"{path.name}, line {k}: offset {values[0]:g} Hz; offsets from the carrier are positive")
-            if unit == "rad2/Hz" and values[1] <= 0:
-                raise ValueError(f"{path.name}, line {k}: density {values[1]:g} rad^2/Hz; a density in rad^2/Hz is positive")
-            started = True
-            rows.append((values[0], values[1]))
-        if not rows:
-            raise ValueError(f"{path.name}: no rows of numbers")
-        rows.sort()
-        if any(b[0] == a[0] for a, b in zip(rows, rows[1:])):
-            raise ValueError(f"{path.name}: two rows at one offset")
-        levels = [v if unit == "dBc/Hz" else 10.0 * math.log10(v / 2.0) for _, v in rows]
+        rows = _read_table(path, positive_unit={"dBc/Hz": None, "rad2/Hz": "rad^2/Hz", "Hz2/Hz": "Hz^2/Hz"}[unit])
+        if unit == "dBc/Hz":
+            levels = [v for _, v in rows]
+        elif unit == "rad2/Hz":
+            levels = [10.0 * math.log10(v / 2.0) for _, v in rows]
+        else:
+            levels = [10.0 * math.log10(v / (2.0 * f * f)) for f, v in rows]
+        if beyond is None:
+            beyond = "white_fm" if unit == "Hz2/Hz" else "flat"
         return cls(tuple(r[0] for r in rows), tuple(levels), carrier_hz, point=point, beyond=beyond, spurs=spurs,
                    source=f"file {path.name}" if source is None else source)
+
+    @classmethod
+    def from_linewidth(cls, linewidth_hz, carrier_hz, *, at_hz=1e6, point="output", source=None):
+        """A laser's phase noise from its linewidth: white frequency noise of Delta_nu / pi Hz^2/Hz.
+
+        The Wiener phase of a Lorentzian line of full width Delta_nu has S_phi(f) = (Delta_nu / pi) / f^2, so
+        L(f) = (Delta_nu / pi) / (2 f^2): -68.0 dBc/Hz at 1 MHz for 1 MHz, falling 20 dB per decade. One point at ``at_hz``,
+        extended both ways as white frequency noise (``beyond="white_fm"``), so the profile is that line at every offset; a laser
+        given it draws the same phase as ``linewidth_hz=Delta_nu`` (to the rounding of the level's logarithm).
+
+        Parameters
+        ----------
+        linewidth_hz : float
+            Delta_nu, the Lorentzian full width at half maximum, Hz, more than 0.
+        carrier_hz : float
+            The optical carrier c / lambda (the laser's :attr:`~linkelf.blocks.optical.CwLaser.carrier_hz`).
+        at_hz : float, default 1e6
+            Where the one point sits; any offset gives the same profile.
+        point, source
+            As :class:`PhaseNoiseProfile`; ``source`` defaults to the linewidth.
+
+        Returns
+        -------
+        PhaseNoiseProfile
+
+        Raises
+        ------
+        ValueError
+            A linewidth or offset that is not positive and finite, or what :class:`PhaseNoiseProfile` refuses.
+
+        Examples
+        --------
+        >>> p = PhaseNoiseProfile.from_linewidth(1e6, 228.85e12)
+        >>> round(float(p.l_dbc_hz(1e6)), 2), round(float(p.l_dbc_hz(1e7)), 2), p.beyond
+        (-67.98, -87.98, 'white_fm')
+        >>> round(p.white_fm_linewidth_hz / 1e6, 12)
+        1.0
+        """
+        lw, at = float(linewidth_hz), float(at_hz)
+        if not (math.isfinite(lw) and lw > 0 and math.isfinite(at) and at > 0):
+            raise ValueError(f"a linewidth and its offset are positive and finite, not {linewidth_hz!r} at {at_hz!r}")
+        level = 10.0 * math.log10(lw / math.pi / (2.0 * at * at))
+        return cls((at,), (level,), carrier_hz, point=point, beyond="white_fm",
+                   source=f"linewidth {lw:g} Hz (white frequency noise)" if source is None else source)
+
+    @classmethod
+    def from_frequency_noise(cls, points, carrier_hz, *, point="output", beyond="white_fm", spurs=(), source="frequency noise"):
+        """A laser's phase noise from its frequency-noise spectrum: points ``(f_hz, S_nu in Hz^2/Hz)``, one-sided.
+
+        S_phi(f) = S_nu(f) / f^2, so L(f) = 10 log10(S_nu / (2 f^2)). Straight lines of L in dB against log frequency are straight
+        lines of S_nu too, so the spectrum keeps its shape between its points (a relaxation-oscillation peak given by a few
+        points). Beyond its points it extends as white frequency noise by default (``"white_fm"``): S_nu held at its end values. A
+        flat white floor Delta_nu / pi is a linewidth Delta_nu (:meth:`from_linewidth`).
+
+        Parameters
+        ----------
+        points : sequence of (float, float)
+            ``(f_hz, S_nu)``, any order; f and S_nu positive.
+        carrier_hz : float
+            The optical carrier c / lambda.
+        point, beyond, spurs, source
+            As :class:`PhaseNoiseProfile`.
+
+        Returns
+        -------
+        PhaseNoiseProfile
+
+        Raises
+        ------
+        ValueError
+            A point that is not a pair, two points at one frequency, a density that is not positive and finite, or what
+            :class:`PhaseNoiseProfile` refuses.
+
+        Examples
+        --------
+        White frequency noise of 1 MHz / pi with a 1/f term equal to it at 1 MHz (flicker frequency noise):
+
+        >>> f = np.geomspace(1e4, 1e9, 6)
+        >>> p = PhaseNoiseProfile.from_frequency_noise(list(zip(f, 1e6 / np.pi * (1 + 1e6 / f))), 228.85e12)
+        >>> np.round(p.frequency_noise([1e6, 1e9]) / (1e6 / np.pi), 4).tolist()
+        [2.0, 1.001]
+        >>> p.white_fm_linewidth_hz is None
+        True
+        """
+        rows = [tuple(p) for p in points]
+        if any(len(r) != 2 for r in rows):
+            raise ValueError("a frequency-noise point is (f_hz, Hz^2/Hz)")
+        rows = sorted((float(a), float(b)) for a, b in rows)
+        if any(b[0] == a[0] for a, b in zip(rows, rows[1:])):
+            raise ValueError("two frequency-noise points at one frequency")
+        if not all(math.isfinite(f) and f > 0 and math.isfinite(s) and s > 0 for f, s in rows):
+            raise ValueError("a frequency-noise point's frequency and density are positive and finite")
+        return cls(tuple(f for f, _ in rows), tuple(10.0 * math.log10(s / (2.0 * f * f)) for f, s in rows), carrier_hz,
+                   point=point, beyond=beyond, spurs=spurs, source=source)
 
     @classmethod
     def from_power_law(cls, l2_dbc_hz, at_hz, carrier_hz, *, f_lo_hz, f_hi_hz, flicker_corner_hz=0.0, floor_dbc_hz=None,
@@ -436,7 +596,7 @@ class PhaseNoiseProfile:
         Parameters
         ----------
         f_hz : array_like
-            Offsets, 0 or above. At 0 a flat rule gives the first level and MathWorks' rule +inf.
+            Offsets, 0 or above. At 0 a flat rule gives the first level, and the flicker-FM and white-FM rules +inf.
 
         Returns
         -------
@@ -449,20 +609,25 @@ class PhaseNoiseProfile:
 
         Examples
         --------
-        >>> p = PhaseNoiseProfile.from_points([(1e3, -90.0), (1e5, -110.0)], 1e9, beyond="mathworks")
+        >>> p = PhaseNoiseProfile.from_points([(1e3, -90.0), (1e5, -110.0)], 1e9, beyond="flicker_fm")
         >>> p.l_dbc_hz([1e1, 1e3, 1e7]).tolist()                # -30 dB per decade below, flat above
         [-30.0, -90.0, -110.0]
+        >>> PhaseNoiseProfile.from_points([(1e3, -90.0), (1e5, -110.0)], 1e9, beyond="white_fm").l_dbc_hz([1e1, 1e7]).tolist()
+        [-50.0, -150.0]
         """
         f = np.asarray(f_hz, dtype=float)
         if np.any(f < 0) or np.any(np.isnan(f)):
             raise ValueError("offsets are 0 or positive")
         lv = np.asarray(self.levels_dbc_hz)
-        with np.errstate(divide="ignore"):
+        with np.errstate(divide="ignore", invalid="ignore"):
             logf = np.log10(f)
-        out = np.interp(logf, np.log10(self._f), lv)                   # np.interp holds the ends: the flat rule
-        if self.beyond == "mathworks":
-            low = f < self._f[0]
-            out = np.where(low, lv[0] + 10.0 * _BELOW_MATHWORKS * (logf - math.log10(self._f[0])), out)
+            out = np.interp(logf, np.log10(self._f), lv)                   # np.interp holds the ends: the flat rule
+            if self.beyond == "flicker_fm":
+                low = f < self._f[0]
+                out = np.where(low, lv[0] + 10.0 * _BELOW_FLICKER_FM * (logf - math.log10(self._f[0])), out)
+            elif self.beyond == "white_fm":
+                out = np.where(f < self._f[0], lv[0] + 10.0 * _WHITE_FM * (logf - math.log10(self._f[0])), out)
+                out = np.where(f > self._f[-1], lv[-1] + 10.0 * _WHITE_FM * (logf - math.log10(self._f[-1])), out)
         return out
 
     def s_phi(self, f_hz) -> np.ndarray:
@@ -486,15 +651,61 @@ class PhaseNoiseProfile:
         """
         return self.s_phi(f_hz) * self.ui_per_rad(f_baud_hz) ** 2
 
+    def frequency_noise(self, f_hz) -> np.ndarray:
+        """A laser's frequency noise S_nu(f) = f^2 S_phi(f), one-sided, in Hz^2/Hz: the density of
+        delta_nu = phi' / (2 pi), the carrier's frequency offset.
+
+        Parameters
+        ----------
+        f_hz : array_like
+            Offsets, 0 or above. At 0 the white-FM rule gives the first point's S_nu, the flat rule 0 and the flicker-FM rule +inf.
+
+        Returns
+        -------
+        numpy.ndarray
+
+        Examples
+        --------
+        >>> p = PhaseNoiseProfile.from_linewidth(2e6, 228.85e12)
+        >>> np.round(p.frequency_noise([0.0, 1e3, 1e9]) * np.pi / 2e6, 12).tolist()       # Delta_nu / pi at every offset
+        [1.0, 1.0, 1.0]
+        """
+        f = np.asarray(f_hz, dtype=float)
+        s = self.s_phi(f)
+        with np.errstate(invalid="ignore"):
+            out = np.where(f > 0, f * f * s, 0.0)
+        if self.beyond == "white_fm":
+            out = np.where(f < self._f[0], float(self._f[0] ** 2 * self._s[0]), out)
+        elif self.beyond == "flicker_fm":
+            out = np.where(f == 0, math.inf, out)
+        return out
+
+    @property
+    def white_fm_linewidth_hz(self) -> float | None:
+        """The linewidth Delta_nu = pi S_nu where the profile is white frequency noise at every offset (``beyond="white_fm"`` and
+        every segment falling 20 dB per decade, as :meth:`from_linewidth` gives), else None. A laser given such a profile draws
+        the linewidth's Wiener phase.
+
+        Examples
+        --------
+        >>> PhaseNoiseProfile.from_points([(1e6, -67.98)], 1e9, beyond="white_fm").white_fm_linewidth_hz > 0
+        True
+        >>> PhaseNoiseProfile.from_points([(1e6, -67.98)], 1e9).white_fm_linewidth_hz is None              # flat beyond
+        True
+        """
+        if self.beyond != "white_fm" or np.any(np.abs(self._alpha - _WHITE_FM) > _WHITE_FM_TOL):
+            return None
+        return float(math.pi * self._f[0] ** 2 * self._s[0])
+
     # ------------------------------------------------------------------ integrals
 
     def _pieces(self) -> list:
         """Every power-law piece of S_phi from 0 to inf: ``(lo, hi, f_ref, s_ref, alpha)``, S = s_ref (f / f_ref)^alpha."""
         f, s = self._f, self._s
-        below = 0.0 if self.beyond == "flat" else _BELOW_MATHWORKS
+        below = {"flat": 0.0, "flicker_fm": _BELOW_FLICKER_FM, "white_fm": _WHITE_FM}[self.beyond]
         out = [(0.0, float(f[0]), float(f[0]), float(s[0]), below)]
         out += [(float(f[i]), float(f[i + 1]), float(f[i]), float(s[i]), float(self._alpha[i])) for i in range(f.size - 1)]
-        out.append((float(f[-1]), math.inf, float(f[-1]), float(s[-1]), 0.0))
+        out.append((float(f[-1]), math.inf, float(f[-1]), float(s[-1]), _WHITE_FM if self.beyond == "white_fm" else 0.0))
         return out
 
     def _variance_rad2(self, f_lo, f_hi, *, beyond_only=False) -> float:
@@ -506,9 +717,12 @@ class PhaseNoiseProfile:
             pieces = [pieces[0], pieces[-1]]
         total = sum(_power_integral(s, fr, a, max(lo, a_), min(hi, b_)) for a_, b_, fr, s, a in pieces)
         if math.isinf(total):
-            if lo == 0 and self.beyond == "mathworks":
-                raise ValueError("with beyond='mathworks' the profile rises as 1/f^3 below its first point, and its variance from "
+            if lo == 0 and self.beyond == "flicker_fm":
+                raise ValueError("with beyond='flicker_fm' the profile rises as 1/f^3 below its first point, and its variance from "
                                  "0 Hz diverges: give f_lo above 0")
+            if lo == 0 and self.beyond == "white_fm":
+                raise ValueError("with beyond='white_fm' the profile rises as 1/f^2 below its first point (a laser's phase is a "
+                                 "random walk), and its variance from 0 Hz diverges: give f_lo above 0")
             raise ValueError("the profile is flat above its last point, a floor with no end: give a finite f_hi")
         return float(total)
 
@@ -538,7 +752,7 @@ class PhaseNoiseProfile:
         ------
         ValueError
             A bad band, an unknown unit, UI with no symbol rate, or a band whose variance diverges (from 0 Hz under
-            MathWorks' rule, to an infinite f_hi over the floor).
+            the flicker-FM rule, to an infinite f_hi over the floor).
 
         Examples
         --------
@@ -580,7 +794,7 @@ class PhaseNoiseProfile:
     def _check_output(self, what: str) -> None:
         if self.point != "output":
             raise ValueError(f"{what}: this profile describes the clock's {self.point}, and the engines take its output; a "
-                             f"{self.point} curve becomes the output only through a PLL model, a later session")
+                             f"{self.point} curve becomes the output only through the PLL model (linkelf.core.noise.pll.pll_noise)")
 
     def spur_jitter(self, f_baud_hz) -> PeriodicJitter:
         """The spurs as tones of timing jitter in UI, for a block's ``jitter_extra``.
@@ -630,8 +844,8 @@ class PhaseNoiseProfile:
             variance and 6.6e-5 of a 1/f^2 segment's.
         f_min_hz : float, optional
             The table's first frequency, below which both engines hold its first value. Default: the first point under the flat
-            rule, which then holds exactly what the profile says; a hundredth of it under MathWorks' rule, whose 1/f^3 has no
-            finite variance from 0 Hz and is cut there.
+            rule, which then holds exactly what the profile says; a hundredth of it under the flicker-FM rule, whose 1/f^3 has no
+            finite variance from 0 Hz and is cut there, and under the white-FM rule, whose 1/f^2 has none either.
 
         Returns
         -------
@@ -673,7 +887,8 @@ class PhaseNoiseProfile:
             grid = np.unique(np.r_[grid[~near], knots])
         grid[0], grid[-1] = lo, nyq
         return PhaseNoiseSource(str(name), "timing", Spectrum(grid, self.timing_psd(grid, f_baud_hz), "UI^2/Hz"), None,
-                                covers_hz=self.covers_hz, beyond=self.beyond, profile_source=self.source)
+                                covers_hz=self.covers_hz, beyond=self.beyond, profile_source=self.source,
+                                supply_parts=tuple(self.supply_parts))
 
 
 # ------------------------------------------------------------------ tabulated spectra

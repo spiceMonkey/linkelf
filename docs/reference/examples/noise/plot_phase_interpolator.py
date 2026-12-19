@@ -16,7 +16,8 @@ k f_rot: at 100 ppm and 53.125 GBd f_rot is 1.33 MHz and the quadrant's tone is 
 error transfer :math:`1 - H` (:func:`~linkelf.core.analysis.clock_path.interpolator_jitter`). The third panel draws :math:`|1 - H|` for second-order
 CDRs of a few bandwidths (proportional plus integral, updated every 16 UI, 8 UI of latency) and for IEEE 802.3's reference clock
 recovery unit (:func:`~linkelf.core.analysis.clock_recovery.reference_cru_transfer`, first order, a 4 MHz corner), with the table's
-tones marked at their amplitudes. The quadrant tone sits just above that corner, where a loop neither tracks nor filters it.
+tones marked at their amplitudes. The quadrant tone sits just above that corner, where a loop neither tracks nor filters it: the case
+to watch.
 
 The fourth panel is what each CDR leaves of the table at its sampling instants, against its bandwidth: the quadrant tone to first order
 (:math:`a_4 |1 - H|`), and the peak of the waveform the loop leaves with the table inside it, which the statistical engine adds as a dual-Dirac

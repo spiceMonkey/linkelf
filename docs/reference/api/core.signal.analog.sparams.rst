@@ -18,6 +18,7 @@ linkelf.core.signal.analog.sparams
    shunt_admittance_s2p
    line_propagation_per_mm
    tline_s2p
+   rlgc_line_s2p
    package_s2p
    resistive_termination_s2p
    MixedS4p

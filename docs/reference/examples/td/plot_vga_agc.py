@@ -42,12 +42,12 @@ print("the knob: 7.3 dB asked of a 0.5 dB step, limited to 6 dB:", vga_gain(7.3,
 F_B, M, U = 26.5625e9, 16, 64
 tb = TimeBase(ui_s=1 / F_B, samples_per_ui=M)
 tx = PamTransmitter("tx", tb, n_levels=2)
-level = float(tx.symbol_response()[M // 2])
+level = float(tx.symbol_response()[M // 2 + tx.delay_samples])        # mid-UI, after the transmitter's half-UI hold
 profile = Profile("nrz", "design", {"n_levels": Parameter("n_levels", 2)})
 
 fig, ax = plt.subplots(figsize=(6.4, 3.2))
 for i, (kp, latency, color) in enumerate([(0.2, U, "#2a78d6"), (0.1, 3 * U, "#eb6834")]):
-    link = Link.chain(tx, Vga("vga", tb, gain_db=-6.0, gain_input=True), Sampler("s", tb, phase_samples=M // 2),
+    link = Link.chain(tx, Vga("vga", tb, gain_db=-6.0, gain_input=True), Sampler("s", tb, phase_samples=M // 2 + tx.delay_samples),
                       DecisionFeedback("dfe", level * pam_levels(2), tb))
     link.adapters["agc"] = GainControl("agc", tb, mode="live", target=level, kp=kp, update_ui=U, latency_ui=latency)
     link.add_route("agc", "vga", "gain", latency)

@@ -28,6 +28,32 @@ is :func:`~linkelf.core.signal.optical.laser.cw_laser_new` read chunk by chunk (
 field :func:`~linkelf.core.signal.optical.laser.cw_laser_field` gives on the whole run. With two polarization components the light is in the
 first.
 
+**Each noise as a number or a spectrum** (:doc:`/guide/laser_noise`). The RIN is a level in dB/Hz, a table
+``(f_hz, dB/Hz)`` (straight in dB against linear frequency, as before), a callable, or a
+:class:`~linkelf.core.noise.optical.laser.RinProfile`, the RIN spectrum type: one-sided, straight in dB against log frequency between its
+points, so that a relaxation-oscillation peak given by a few points keeps its shape, with its integrated RIN over a band in closed
+form. A table is held flat beyond its ends inside the run's band, 0 to :math:`f_s/2`, and the block warns when a held part, above
+its last point or below its first, gives more than a tenth of the RIN's variance there, with that share
+(:class:`~linkelf.core.noise.optical.laser.RinTableRangeWarning`). The run's shaper samples the RIN at :math:`k f_s/4096`, so it
+resolves nothing below :math:`f_s/4096`. A RIN given as a string is refused, one that reads as a number too;
+a table's frequencies increase. The phase noise is a linewidth, or ``phase_noise``, a
+:class:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile` on the optical carrier built from a linewidth or from a frequency-noise
+spectrum :math:`S_\nu(f)` in Hz²/Hz, :math:`S_\phi = S_\nu/f^2`, :math:`\mathcal{L} = S_\phi/2`, so a linewidth
+:math:`\Delta\nu` is :math:`S_\nu = \Delta\nu/\pi` and :math:`\mathcal{L}(f) = (\Delta\nu/\pi)/(2f^2)`, -68.0 dBc/Hz at 1 MHz for 1
+MHz. Beyond its points the profile is white frequency noise, :math:`\mathcal{L}` falling 20 dB a decade (``beyond="white_fm"``):
+held flat below its first point it would drop the slow frequency noise that a ring or an echo turns into intensity noise. The
+phase is the running sum of the frequency noise, :math:`\phi[k] = \phi[k-1] + 2\pi\,\delta\nu[k]/f_s`, the noise drawn by a
+multirate stream (:func:`~linkelf.core.noise.streams.multirate_noise_new`) from :math:`f_{min}` (``phase_noise_f_min_hz``,
+:math:`f_s/2^{24}` by default) to :math:`f_s/2`; below that the frequency noise is left out, a carrier offset a run cannot tell from
+a fixed one, and the stream reports the variance it leaves out. A profile that is white frequency noise at every offset draws the
+linewidth's Wiener phase. Where the frequency noise rises to low frequencies (flicker, :math:`1/f`), the phase's change over a delay
+grows with the band's reach, :math:`\ln(1/(f_{min}\tau))`, and :func:`~linkelf.core.noise.optical.laser.phase_noise_variance_rad2`
+gives it over a stated band. The block warns when the part below :math:`f_{min}` gives more than a tenth of the phase's change over
+the line's coherence delay, the delay over which that change reaches 1 rad²
+(:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseBandWarning`), and when the profile's table, held as white frequency noise
+beyond its points, ends inside the band or starts above :math:`f_{min}` and that held part gives more than a tenth
+(:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseTableRangeWarning`).
+
 Knobs
 -----
 
@@ -70,7 +96,7 @@ Knobs
    * - ``rin_db_per_hz``
      - dB/Hz
      - ``None``
-     - a level, a table ``(f_hz, dB/Hz)`` or a callable
+     - a level, a table ``(f_hz, dB/Hz)``, a callable or a :class:`~linkelf.core.noise.optical.laser.RinProfile`
      - One-sided relative intensity noise; ``None``: none. A knob.
    * - ``polarizations``
      - —
@@ -82,6 +108,18 @@ Knobs
      - ``0.0``
      - any
      - Phase of the first sample.
+   * - ``phase_noise``
+     - dBc/Hz
+     - ``None``
+     - a :class:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile` with ``beyond="white_fm"`` and no spurs; keyword only
+     - The phase noise as a profile on the optical carrier, in place of ``linewidth_hz``; not with a linewidth above
+       0. ``None``: the linewidth.
+   * - ``phase_noise_f_min_hz``
+     - Hz
+     - ``None``
+     - :math:`f_s/2^{48}` to :math:`f_s/4096`, with a profile not white at every offset; keyword only
+     - The lowest frequency of the profile's frequency noise a run draws; ``None``: :math:`f_s/2^{24}`. Lower draws more of a
+       flicker's slow wander, for a few more of the stream's slower bands.
 
 Noise
 -----
@@ -89,7 +127,8 @@ Noise
 Its RIN and its phase noise are declared once, in its :class:`~linkelf.blocks.stages.Source` stage, as
 :class:`~linkelf.blocks.optical.OpticalNoise` (``<name>.rin``, quantity ``"intensity"``; ``<name>.phase``, quantity
 ``"phase"``), and realized by its own code from the generator the engine spawns for the block from the run's seed, so a run
-is reproducible from (seed, link) and does not depend on the chunk size.
+is reproducible from (seed, link) and does not depend on the chunk size. A phase-noise profile is declared the same way, its level
+the profile (unit ``"dBc/Hz"``).
 
 Engine views
 ------------
@@ -98,17 +137,10 @@ Engine views
 the laser is stepped with a chunk of the samples the drive holds (its values unused) and gives a ``"field"`` chunk of the
 same start and length.
 
-**Statistical engine.** An optical link is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the laser runs, quiet (no RIN,
-no phase noise), in a noiseless pass of the time-domain engine, and its RIN, given as a number, a table or a function alike, and its
-phase noise are given to each pattern to first order on the field at the modulator's curve, through the modulator's own optical
-output filter and the optical blocks after it as they act on the field. With two polarization components the
-noise rides on both and each component's term is summed before the variance, as the photodiode adds their powers; into a
-:doc:`micro_ring` it rides on the carrier and crosses the ring's resonator along each pattern's own drive. The labelled
-linearized screen (``nonlinear="linearized"``, :func:`~linkelf.engines.statistical.patterns.linearized_walk`) takes the RIN and the
-phase noise at one field, a carrier at the mean received power, through what the optical blocks do to a small intensity and phase change
-of it: dispersion, an echo or a ring's resonator turns the phase noise into intensity noise there too, a ring taken at its mean drive and
-a Jones block per component; the two terms are uncorrelated, since the laser draws them apart, and add.
-``Link.check("statistical")`` still asks for linear views, which the pattern path does not need.
+**Statistical engine.** An optical link's curves are not linear (the modulator's, the photodiode's square law), so the statistical
+engine refuses it, its message naming the curved blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`). There the laser's RIN, given as a number, a table or a function alike, and its phase noise ride on its
+field through the modulator, its optical filter and every block after it, as they act on the field. A RIN spectrum and a
+phase-noise profile are drawn there too.
 
 **Linear view.** None: it is a source.
 
@@ -130,12 +162,24 @@ Validation
   stream read in pieces is the one-read field, two components hold the light in the first, its declarations, its refusals.
 - Tests: through the engine, the phase-noise variance against the linewidth per sample and
   over a lag, the RIN's level, a run reproducible from its seed, the side chain over the drive's samples whatever the chunks.
+- each RIN form (a level, a table, a callable, a profile)
+  realizes its closed-form variance over 0 to :math:`f_s/2` and its density; a level and a table draw the field they drew before,
+  sample for sample; a profile's log-frequency interpolation against a Lorentzian, its integrated RIN against the closed form of its
+  power laws; the warning and its held share; a white profile draws the linewidth's phase; the stream draws a white spectrum as the
+  linewidth does, the Lorentzian width read back from the field, and a :math:`1/f` frequency noise's phase change over a window
+  against its closed form; RIN_xOMA of a shaped RIN against its density averaged over the method's band; the refusals.
+- the block alone, and the EML's, for each form of each noise against
+  its closed form; the refusals and the three warnings; a level, a table and a callable drawing the field the primitives drew before,
+  sample for sample; a link of the laser alone through the time-domain engine against the same closed forms; the pattern walk's
+  linewidth from a white profile.
 
 Not modelled
 ------------
 
-A relaxation-oscillation peak beyond what a RIN table states, wavelength drift and chirp of the laser itself, light
-reflected back into the cavity (optical feedback, which comes with the directly modulated laser).
+A relaxation-oscillation peak beyond what a RIN table or profile states, wavelength drift and chirp of the laser itself, light
+reflected back into the cavity (optical feedback, which comes with the directly modulated laser). The RIN and the phase noise are
+drawn independently: where dispersion, a ring or a reflection turns the phase noise into intensity noise, the cross
+term of a real laser's correlated noise is missing.
 
 Example
 -------

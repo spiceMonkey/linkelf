@@ -91,6 +91,10 @@ __all__ = ["pdf_of_budget", "pdf_with_gaussian", "clip_probability", "input_nois
 #: FFT 0.016 s. Only a walk whose bin is held at its floor
 #: takes it: walks with no floor reach it too (the gate's walk of a receiver calibration's sheet, 3.3e11), and stay direct
 _FFT_SIZE_PRODUCT = 1e10
+#: the size product above which the walk of a link of blocks convolves by the FFTs that keep the tails (:func:`_convolve_fast`): about
+#: where they and the direct sum cost the same, from 1e8 on x86 to 1e9 on an Apple M-series chip. One value for every machine, so that a link's
+#: figures do not depend on it
+_FAST_SIZE_PRODUCT = 5e8
 
 
 def _fft_convolve(a, b) -> np.ndarray:
@@ -138,11 +142,7 @@ def _convolve_large(a, b, *, snap_to_grid=False):
     sum starts, which is where the direct sum would start."""
     if a.y.size * b.y.size <= _FFT_SIZE_PRODUCT:
         return P.pdf_convolve(a, b, snap_to_grid=snap_to_grid)
-    if a.bin_v != b.bin_v:
-        raise ValueError("bin size must be equal")
-    start = P.pdf_convolve(P.BinnedPdf(a.min_bin, np.ones(1), a.bin_v), P.BinnedPdf(b.min_bin, np.ones(1), b.bin_v),
-                           snap_to_grid=snap_to_grid).min_bin
-    return P.BinnedPdf(start, _fft_convolve(fvec(a.y), fvec(b.y)), a.bin_v)
+    return _placed(a, b, _fft_convolve, snap_to_grid)
 
 
 def _selected(table, index, reference_size):
@@ -839,8 +839,7 @@ def cancelled_cursors(sbr, cursor, M, par):
     coefficient limits (the floating banks' ``par.run.bmax`` and ``bmin`` with floating taps, else ``par.dfe.bmax`` and ``bmin``;
     :func:`~linkelf.core.signal.dsp.taps.dfe_limited_cursors`), so that it is h(t_s) b(n) with b(n) of IEEE Std 802.3-2022
     93A.1.6 b), Equation (93A-26), which bounds the ratio of each post-cursor to the cursor: with a negative cursor (an inverting
-    link) the two products swap, and a pulse's negation cancels its values negated (until then such a cursor took every
-    post-cursor at a limit, and a step negated the values).
+    link) the two products swap, and a pulse's negation cancels its values negated.
 
     Parameters
     ----------
@@ -1207,11 +1206,34 @@ def pdf_of_budget(par, fom, chans, ns, sigma_ne):
     return _pdf_of_budget(par, fom, chans, ns, sigma_ne)
 
 
-def _pdf_of_budget(par, fom, chans, ns, sigma_ne, *, large=False):
+def _convolve_fast(a, b, *, snap_to_grid=False):
+    """:func:`convolve`, but two PDFs whose sizes multiply to more than :data:`_FAST_SIZE_PRODUCT` are convolved by the FFTs that keep the
+    tails (:func:`~linkelf.core.operators.distributions._tail_exact_convolve`): every tail within 1e-10 of itself, as far down as a double
+    reaches. The walk of a link of blocks takes it; a sheet's stays with the direct sum, to the bit. A direct sum of 26,000 bins by
+    133,000 takes 0.07 s on an Apple M-series chip and 5.3 s on x86 with the common BLAS, which starts its threads at each output bin once the
+    shorter PDF passes about 10,000 (0.6 s with one thread); this one 0.04 and 0.25 s.
+
+    ``snap_to_grid``: verification switch (``noise-conv-grid-snap``), as in :func:`convolve`."""
+    if a.y.size * b.y.size <= _FAST_SIZE_PRODUCT:
+        return P.pdf_convolve(a, b, snap_to_grid=snap_to_grid)
+    return _placed(a, b, P._tail_exact_convolve, snap_to_grid)
+
+
+def _placed(a, b, method, snap_to_grid):
+    """The convolution of two PDFs by ``method`` on their masses, starting where the direct sum starts."""
+    if a.bin_v != b.bin_v:
+        raise ValueError("bin size must be equal")
+    start = P.pdf_convolve(P.BinnedPdf(a.min_bin, np.ones(1), a.bin_v), P.BinnedPdf(b.min_bin, np.ones(1), b.bin_v),
+                           snap_to_grid=snap_to_grid).min_bin
+    return P.BinnedPdf(start, method(fvec(a.y), fvec(b.y)), a.bin_v)
+
+
+def _pdf_of_budget(par, fom, chans, ns, sigma_ne, *, large=False, fast=False):
     """:func:`pdf_of_budget`; with ``large`` its convolutions of PDFs whose sizes multiply to more than :data:`_FFT_SIZE_PRODUCT` by
-    FFT (:func:`_convolve_large`), as a walk whose PDFs' bin is held at its floor asks. The quantizer's adjustment
-    after it is not changed."""
-    convolve = _convolve_large if large else globals()["convolve"]
+    FFT (:func:`_convolve_large`), as a walk whose PDFs' bin is held at its floor asks; with ``fast`` those above
+    :data:`_FAST_SIZE_PRODUCT` by the FFTs that keep the tails (:func:`_convolve_fast`), as the walk of a link of blocks asks. The
+    quantizer's adjustment after it is not changed."""
+    convolve = _convolve_large if large else _convolve_fast if fast else globals()["convolve"]
     qk = quirks(par)
     snap, floor = qk.conv_grid_snap, qk.gaussian_eps_floor
     ber, delta_y = par.signal.der_target, par.run.delta_y_v

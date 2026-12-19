@@ -5,7 +5,7 @@ as a spectrum (a :class:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile` or a
 supplied spectrum and a CDR design, what the loop does with it:
 
 - **the loop** (:class:`LoopDesign`, :func:`loop_design`): proportional plus integral gains per update (``kp``, ``ki``; no derivative
-  path), the update interval, the latency and the decision delay, as :class:`~linkelf.blocks.receiver.ClockRecovery` holds them; its
+  path), the update interval, the latency and the decision delay, as :class:`~linkelf.blocks.clock.base.ClockRecovery` holds them; its
   jitter transfer H(f) and error transfer 1 - H(f), exact for the sampled loop
   (:func:`~linkelf.core.signal.dsp.cdr.jitter_transfer`), the -3 dB bandwidth and the peaking (:func:`loop_peaking`);
 - **the residual jitter** at the sampling instants: each spectrum through |1 - H|^2 (:func:`spectrum_residual_ui2`, as the statistical
@@ -52,7 +52,7 @@ whole of it.
 
 **Hunting** (:func:`bb_hunting`). When the loop linearized at the gain its jitter allows is unstable, the detector acts as a relay and
 the loop settles on a limit cycle. For a first-order loop with a sharp detector and a latency of D updates the cycle has a period of
-4D + 2 updates and a peak to peak of (2D + 1) Delta, Delta = kp p_t / pd_gain the phase step (T20; Da Dalt, "A design-oriented study
+4D + 2 updates and a peak to peak of (2D + 1) Delta, Delta = kp p_t / pd_gain the phase step (Da Dalt, "A design-oriented study
 of the nonlinear dynamics of digital bang-bang PLLs", IEEE Trans. Circuits Syst. I 52(1), 2005), and over a period its values are
 spaced by Delta, the two extremes once and the others twice, so its standard deviation is Delta sqrt((4 D^2 + 4 D + 3) / 12)
 (derived here: Delta / 2, sqrt(11/12) Delta and 1.5 Delta at D = 0, 1, 2, T20's numbers). :func:`bb_limit_cycle` gives these
@@ -93,17 +93,22 @@ per update and 4 UI per turn) is read over that many updates with no synchronous
 (1e-5 UI at 1 ppm). Its cost on a walk: 0.02 to 0.08 s at 100 ppm, 0.16 s at 10 ppm and 0.1 s at 1 ppm. A slip and acquisition are time-domain only: an
 orbit that leaves the curve read around the lock (``held`` False) is not taken.
 
-**Slewing** (T21; :func:`bb_slew_bound`). A bang-bang loop moves its phase by at most its step per update: kp p_t / pd_gain per update
+**Slewing** (:func:`bb_slew_bound`). A bang-bang loop moves its phase by at most its step per update: kp p_t / pd_gain per update
 for the proportional path, and the integral path changes the phase's slope by at most ki p_t / pd_gain per update. A sinusoidal jitter
 of peak A at f needs a slope 2 pi f A, and its slope changes at (2 pi f)^2 A; a first-order loop cannot follow a frequency offset whose
-drift per update exceeds its step. Beyond these the loop slews and the linear model does not hold.
+drift per update exceeds its step, and a second-order loop one past what its frequency register holds and its proportional path adds,
+and from a step at its lock one past its lock-in range (the clock recovery's ``slew_bound_ui_per_ui``). Beyond these the loop slews
+and the linear model does not hold. Each is an upper estimate (an ideal saturated detector, the eye open to the unstable point half a
+UI away): near its lock a detector's output is a noisy mean in its linear region, not its saturated value, and a drift near the
+estimate walks the phase out of it; PAM4's decisions fail before half a UI. The walk's notes (:func:`bb_slew_notes`) take
+:data:`SLEW_SAFE_SHARE` of each, held with no slip in every closed-loop time-domain run of the module record.
 
 **The phase interpolator** (:func:`interpolator_jitter`). The interpolator applies phase(c) = c Delta + e(c mod N)
 for the code c the loop's phase rounds to. Its table's error e enters the loop where the applied phase leaves it: the sampling error is
 theta - phi - e, and the loop moves phi on that error, so phi follows theta - e within its bandwidth and the sampling instants keep
 (theta - e)(1 - H). An error of the table is therefore taken through the error transfer exactly as the data's jitter is:
 
-- **under a frequency offset** the code turns at f_rot (T27), and harmonic k of the table is a tone at k f_rot of amplitude a_k, left at
+- **under a frequency offset** the code turns at f_rot, and harmonic k of the table is a tone at k f_rot of amplitude a_k, left at
   the sampling instants as a_k |1 - H(k f_rot)| to first order. The harmonics of one table are locked in phase, so their sum is one
   periodic waveform, and its peak over a turn, not the sum of the peaks, is the bounded term (the dual-Dirac amplitude, as a tone is
   taken at its peak). The first order is not enough for a table of a few hundredths of a UI: what indexes the table is the loop's own
@@ -159,13 +164,13 @@ from scipy.special import ndtr
 from linkelf.core.analysis.bb_detector import BbEdgeCurve, _lock, bb_curve_at, gaussian_edge_curve
 from linkelf.core.noise.phase_noise import PhaseNoiseProfile, spectrum_variance
 from linkelf.core.signal.ams.phase_interpolator import rotation_hz
-from linkelf.core.signal.dsp.cdr import jitter_transfer, jitter_transfer_bandwidth, loop_gains
+from linkelf.core.signal.dsp.cdr import jitter_transfer, jitter_transfer_bandwidth, loop_gains, vote_gain, vote_mean, vote_variance
 
 __all__ = ["LoopDesign", "loop_design", "loop_transfer", "loop_peaking", "loop_is_stable", "loop_noise_gain", "white_residual_ui",
            "spectrum_residual_ui2", "Hunting", "NO_HUNTING", "bb_limit_cycle", "bb_hunting", "bb_describing_gain", "bb_slew_bound",
-           "bb_slew_notes", "BbOrbit", "bb_orbit", "ORBIT_SETTLE_TURNS", "ORBIT_READ_TURNS", "ORBIT_MAX_UPDATES",
+           "bb_slew_notes", "SLEW_SAFE_SHARE", "BbOrbit", "bb_orbit", "ORBIT_SETTLE_TURNS", "ORBIT_READ_TURNS", "ORBIT_MAX_UPDATES",
            "BbOperatingPoint", "bb_operating_point", "ClockPathStudy", "clock_path_study", "ClockPathTable", "clock_path_sweep",
-           "PI_CARRIED", "InterpolatorJitter", "held_rounding_ui2", "interpolator_quantization", "interpolator_jitter"]
+           "PI_CARRIED", "InterpolatorJitter", "held_rounding_ui2", "interpolator_quantization", "interpolator_jitter", "update_gain"]
 
 _STARTS = (0.3090, 1.1710, 2.6180)          # the hunting recursion's starting offsets, in phase steps: none a multiple of another
 _ITERATION_PASSES = 12                      # passes of the fixed-point iteration before it bisects
@@ -175,7 +180,7 @@ _MARGINAL = 1e-9                            # a pole this close to the unit circ
 # ------------------------------------------------------------------ the loop
 
 class LoopDesign(NamedTuple):
-    """A clock recovery loop's design: what :class:`~linkelf.blocks.receiver.ClockRecovery` holds of its loop.
+    """A clock recovery loop's design: what :class:`~linkelf.blocks.clock.base.ClockRecovery` holds of its loop.
 
     Attributes
     ----------
@@ -197,6 +202,11 @@ class LoopDesign(NamedTuple):
         The phase interpolator with its code-to-phase table, in place of ``pi_steps_per_ui``
         (:class:`~linkelf.core.signal.ams.phase_interpolator.PhaseInterpolator`); None: the rounding of ``pi_steps_per_ui``, an ideal
         interpolator of that step.
+    vote : bool
+        Each update's error is the majority vote of its sign detector's outputs, not their mean: its small-signal
+        gain against the mean's is :func:`update_gain`, its large-signal law :func:`~linkelf.core.signal.dsp.cdr.vote_mean`, its
+        variance at the lock :func:`~linkelf.core.signal.dsp.cdr.vote_variance`, which the bang-bang analyses here take.
+        False: the mean.
     """
 
     kp: float
@@ -207,6 +217,7 @@ class LoopDesign(NamedTuple):
     pi_steps_per_ui: float | None = None
     name: str = ""
     interpolator: object = None
+    vote: bool = False
 
     def scaled(self, factor) -> "LoopDesign":
         """The same loop with both gains times ``factor``: a detector of gain K behind a ``pd_gain`` of G is the loop at K / G."""
@@ -214,16 +225,19 @@ class LoopDesign(NamedTuple):
 
 
 def _design(d) -> LoopDesign:
-    """A :class:`LoopDesign` from one, or from any object with its attributes (a ClockRecovery)."""
+    """A :class:`LoopDesign` from one, from a clock recovery through its contract (its ``loop_design()``), or from any
+    object with its attributes."""
     if isinstance(d, LoopDesign):
         return d
     if getattr(d, "decision_delay_ui", 0) is None:
         raise TypeError(f"{getattr(d, 'name', 'a loop')}: a loop design has its decision_delay_ui, a whole number of UI; a clock "
                         "recovery's None is the wiring's, which an engine binds")
+    if callable(getattr(d, "loop_design", None)):
+        return d.loop_design()
     try:
         return LoopDesign(float(d.kp), float(getattr(d, "ki", 0.0)), int(d.update_ui), int(getattr(d, "latency_ui", 0)),
                           int(getattr(d, "decision_delay_ui", 0)), getattr(d, "pi_steps_per_ui", None), str(getattr(d, "name", "")),
-                          getattr(d, "interpolator", None))
+                          getattr(d, "interpolator", None), bool(getattr(d, "vote", False)))
     except AttributeError as e:
         raise TypeError(f"a loop design has kp, ki, update_ui, latency_ui and decision_delay_ui, not {type(d).__name__}") from e
 
@@ -315,7 +329,7 @@ def loop_is_stable(design) -> bool:
 
     Examples
     --------
-    A first-order loop with one update of latency is stable for kp < 1 (T15):
+    A first-order loop with one update of latency is stable for kp < 1:
 
     >>> loop_is_stable(LoopDesign(0.99, 0.0, 4, 4)), loop_is_stable(LoopDesign(1.01, 0.0, 4, 4))
     (True, False)
@@ -337,7 +351,7 @@ def loop_noise_gain(design) -> float:
 
     Examples
     --------
-    A first-order loop with no latency, h_n = kp (1 - kp)^n: kp / (2 - kp) (T15).
+    A first-order loop with no latency, h_n = kp (1 - kp)^n: kp / (2 - kp).
 
     >>> round(loop_noise_gain(LoopDesign(0.3, 0.0, 4, 0)), 12) == round(0.3 / 1.7, 12)
     True
@@ -363,15 +377,28 @@ def loop_noise_gain(design) -> float:
     return out
 
 
-def white_residual_ui(rj_ui, design, f_baud_hz, *, n=2048) -> float:
+def white_residual_ui(rj_ui, design, f_baud_hz, *, n=2048, aliases=False) -> float:
     """The RMS a white jitter of ``rj_ui`` (one value per UI, flat from 0 to f_baud / 2) leaves at the sampling instants: its RMS times
     the RMS of |1 - H| over that band (the midpoints of ``n`` bins).
+
+    ``aliases=True``: the exact residual of a white input, rj sqrt(1 + A), A the loop's noise
+    gain per UI (:func:`loop_noise_gain` over the update interval). The input J and the loop's phase tau at the same UI are
+    independent (the loop's phase there was decided from earlier UIs), so Var(J - tau) = sigma^2 + Var(tau) = sigma^2 (1 + A). The
+    band mean of |1 - H|^2 reads the hold-averaged transfer, which leaves out the held phase's aliases: 2.1 % of A on the clock-recovery bench's design. An unstable loop keeps the band mean. The statistical walk keeps the default until its moved figures are
+    decided; the time domain's locked mode takes the exact form.
 
     Examples
     --------
     >>> round(white_residual_ui(0.01, LoopDesign(0.05, 0.0, 8, 1), 1e10), 4)        # a narrow loop tracks little of it
     0.01
+    >>> d = LoopDesign(0.05, 0.0, 8, 1)
+    >>> round(white_residual_ui(0.01, d, 1e10, aliases=True) ** 2 / 1e-4 - 1 - loop_noise_gain(d) / 8, 15)
+    0.0
     """
+    if aliases:
+        d = _design(design)
+        if loop_is_stable(d):
+            return float(rj_ui) * math.sqrt(1.0 + loop_noise_gain(d) / d.update_ui)
     f = (np.arange(n) + 0.5) * f_baud_hz / (2 * n)
     return float(rj_ui) * float(np.sqrt(np.mean(np.abs(1 - loop_transfer(design, f, f_baud_hz)) ** 2)))
 
@@ -439,7 +466,7 @@ NO_HUNTING = Hunting(0, 0.0, 0.0, 0.0, np.zeros(0))
 
 
 def bb_limit_cycle(latency_updates, step_ui) -> Hunting:
-    """The first-order bang-bang loop's limit cycle with a sharp detector, in closed form (T20).
+    """The first-order bang-bang loop's limit cycle with a sharp detector, in closed form.
 
     Parameters
     ----------
@@ -471,11 +498,115 @@ def bb_limit_cycle(latency_updates, step_ui) -> Hunting:
     return Hunting(4 * D + 2, (2 * D + 1) * step, step * math.sqrt((4 * D * D + 4 * D + 3) / 12), 0.0, orbit)
 
 
+def update_gain(design, transition_density) -> float:
+    """The small-signal gain of a loop's update against the mean of its sign detector's outputs: 1 where the update takes their mean;
+    a majority vote's (:func:`~linkelf.core.signal.dsp.cdr.vote_gain`, ``design.vote``) at the transition density, so that a
+    detector of gain K per UI runs the loop at K times this over ``pd_gain``. A vote's gain, its law and
+    its variance here are those of identically distributed outputs; an edge comparator's offset makes NRZ's alternate between the
+    two directions' means, for which they are not derived (the statistical walk refuses a vote with an offset).
+
+    Examples
+    --------
+    >>> update_gain(LoopDesign(0.01, 0.0, 4), 0.5), update_gain(LoopDesign(0.01, 0.0, 4, vote=True), 0.5)
+    (1.0, 2.1875)
+    """
+    d = _design(design)
+    return vote_gain(d.update_ui, transition_density) if d.vote else 1.0
+
+
+def _saturated(d: LoopDesign, pt) -> float:
+    """An update's largest mean output (before ``pd_gain``) with every transition on one side: p_t for the mean of its outputs,
+    1 - (1 - p_t)^U for a vote, which is 0 only where no UI of the update has a transition."""
+    return 1.0 - (1.0 - float(pt)) ** int(d.update_ui) if d.vote else pt
+
+
+def _law(d: LoopDesign, pt):
+    """The update's mean error (before ``pd_gain``) against the mean of its UIs' outputs: None for the mean (the identity); a vote's
+    law (:func:`~linkelf.core.signal.dsp.cdr.vote_mean`), tabulated on 4,001 points over [-p_t, p_t] and read linearly."""
+    if not d.vote:
+        return None
+    grid = np.linspace(-float(pt), float(pt), 4001)
+    table = vote_mean(d.update_ui, pt, grid)
+    return lambda x: np.interp(x, grid, table)
+
+
+def _detector_variance(d: LoopDesign, pt, k) -> float:
+    """The detector's whole output variance on the phase axis, per UI, for its own noise: an update's output variance
+    at the lock times U over its gain squared, p_t / K^2 for the mean of U outputs (each +-1 with probability p_t); for a vote
+    U P(S != 0) / (G K)^2, G its :func:`update_gain`."""
+    if not d.vote:
+        return pt / (k * k)
+    g = vote_gain(d.update_ui, pt) * k
+    return d.update_ui * vote_variance(d.update_ui, pt) / (g * g)
+
+
+def _white_density(curve, pt, lock, edge, dd_ui, d, tones_ui=()) -> float:
+    """p_t, or p_t (1 - mu^2) with an edge comparator's offset on NRZ (the curve's ``direction``, smoothed as the S-curve is at the
+    lock): the part of the output that alternates with NRZ's edges (a rising transition's mean mu, a falling one's -mu) is at
+    high frequency and the loop's low-pass leaves it, so the detector's own noise is the rest. A vote's
+    law is read on the whole p_t (its variance about the alternating means not derived: high, on the safe side).
+
+    Tones move the operating point slowly, so mu follows them: the part left out is E[mu^2] over their phases, each tone's arcsine
+    law by 32 Gauss-Chebyshev nodes, mu itself smoothed by the random and bounded jitter at each phase; with no tone, mu at the
+    lock (E[mu]^2, the mean read through the tones, left more in, on the safe side). One or two
+    tones: every pair of their nodes (32 or 1,024 points). More: the law of their sum on a grid of :data:`_TONE_SUM_POINTS`
+    points, each tone's nodes put on it linearly and convolved in turn (:func:`_tone_sum_law`), so the work grows with the tones'
+    number and not as 32^n (16.8 million points at 16 tones); against the law from the
+    product of the tones' characteristic functions J0(a w), 16 tones within 1e-5 of E[mu^2]."""
+    direction = getattr(curve, "direction", None)
+    if direction is None or d.vote:
+        return pt
+    table = BbEdgeCurve(curve.offsets_ui, np.asarray(direction, dtype=float), curve.transition_density, curve.n_levels,
+                        curve.transitions)
+    nodes = np.cos((2.0 * np.arange(1, 33) - 1.0) * np.pi / 64.0)
+    amps = sorted((abs(float(x)) for x in tones_ui if float(x)), reverse=True)
+    weights = None
+    if len(amps) <= 2:
+        moved = np.zeros(1)
+        for a in amps:
+            moved = (moved[:, None] + (a * nodes)[None, :]).ravel()
+    else:
+        moved, weights = _tone_sum_law(amps, nodes)
+    mu = bb_curve_at(table, float(lock) + moved, rj_ui=float(edge), dd_ui=float(dd_ui))[0]
+    m2 = float(np.mean(mu * mu)) if weights is None else float(np.sum(weights * mu * mu))
+    return pt * max(0.0, 1.0 - m2)
+
+
+#: the grid the law of three or more tones' sum is held on (:func:`_tone_sum_law`)
+_TONE_SUM_POINTS = 4097
+
+
+def _tone_sum_law(amps, nodes) -> tuple:
+    """The law of a sum of tones of peaks ``amps`` at independent uniform phases, each tone's arcsine law at its nodes a cos(theta)
+    (equal weights): on a grid of :data:`_TONE_SUM_POINTS` points over +-sum(amps), each tone's nodes put on it linearly (the two
+    nearest points, its mean kept) and convolved in turn, in full and its centre kept: a tone of more than 2047/2048 of the sum
+    (one large tone beside slow ones the loop tracks to a residual of 1e-5 UI, say) has a kernel longer than the grid, whose
+    ``mode="same"`` convolution grew past it. ``(points, weights)``, the weights summing
+    to 1, the points with none dropped."""
+    span = float(np.sum(amps))
+    n = _TONE_SUM_POINTS
+    h = 2.0 * span / (n - 1)
+    w = np.zeros(n)
+    w[(n - 1) // 2] = 1.0
+    for a in amps:
+        v = a * np.asarray(nodes, dtype=float) / h
+        m = int(np.ceil(a / h)) + 1
+        k = np.zeros(2 * m + 1)
+        lo = np.floor(v).astype(int)
+        f = v - lo
+        np.add.at(k, lo + m, (1.0 - f) / v.size)
+        np.add.at(k, lo + m + 1, f / v.size)
+        w = np.convolve(w, k)[m: m + n]                  # the centre: the sum never leaves +-span, so nothing is cut
+    x = -span + h * np.arange(n)
+    keep = w > 0
+    return x[keep], w[keep] / float(np.sum(w))
+
+
 def _step(d: LoopDesign, pd_gain, pt) -> float:
-    return abs(d.kp) * pt / float(pd_gain)
+    return abs(d.kp) * _saturated(d, pt) / float(pd_gain)
 
 
-def _orbit(d: LoopDesign, s_of, pd_gain, start, lock, n_updates):
+def _orbit(d: LoopDesign, s_of, pd_gain, start, lock, n_updates, law=None):
     """The mean-field recursion: the loop's update rule (as the time-domain loop runs it) with the detector's mean output s_of(offset)."""
     lags, w = _lags(d)
     step = 1.0 / d.pi_steps_per_ui if d.pi_steps_per_ui else 0.0
@@ -486,7 +617,8 @@ def _orbit(d: LoopDesign, s_of, pd_gain, start, lock, n_updates):
     integral = 0.0
     for n in range(1, n_updates + 1):
         idx = np.maximum(n - lags, 0)
-        e = float(np.dot(w, s_of(applied[idx]))) / pd_gain
+        e = float(np.dot(w, s_of(applied[idx])))
+        e = (float(law(e)) if law is not None else e) / pd_gain
         integral += d.ki * e
         phase = phase + d.kp * e + integral
         applied[n] = look(phase) if look else np.round(phase / step) * step if step else phase
@@ -548,10 +680,11 @@ def bb_hunting(design, curve, pd_gain, *, rj_ui=0.0, dd_ui=0.0, tones_ui=(), loc
         gain = float(-der[0])
     if not np.isfinite(lock):
         raise ValueError("the curve has no lock point")
-    if np.isfinite(gain) and gain > 0 and loop_is_stable(d.scaled(gain / pd_gain)):
-        return NO_HUNTING
     pt = curve.transition_density
+    if np.isfinite(gain) and gain > 0 and loop_is_stable(d.scaled(gain * update_gain(d, pt) / pd_gain)):
+        return NO_HUNTING
     delta = _step(d, pd_gain, pt)
+    law = _law(d, pt)
     lags, _ = _lags(d)
     reach = (2 * int(lags.max()) + 1) * delta * (1 + 20 * abs(d.ki) / max(abs(d.kp), 1e-300)) + 6 * (rj_ui + dd_ui) + sum(tones_ui)
     best = None
@@ -562,7 +695,7 @@ def bb_hunting(design, curve, pd_gain, *, rj_ui=0.0, dd_ui=0.0, tones_ui=(), loc
             if grid is None:
                 grid = lock + np.linspace(-half, half, 4001)
                 mean = bb_curve_at(curve, grid, rj_ui=rj_ui, dd_ui=dd_ui, tones_ui=tones_ui)[0]
-            x = _orbit(d, lambda o: np.interp(o, grid, mean), pd_gain, start * delta, lock, int(n_updates))[-int(window):]
+            x = _orbit(d, lambda o: np.interp(o, grid, mean), pd_gain, start * delta, lock, int(n_updates), law)[-int(window):]
             if np.max(np.abs(x - lock)) < 0.9 * half or half >= 1.0:
                 break
             half, grid = min(2 * half, 1.0), None
@@ -787,12 +920,15 @@ def bb_orbit(design, curve, pd_gain, ppm, *, spread=(), f_baud_hz=None, rj_ui=0.
     elif kp:
         need = pd_gain * U * nu / kp
         held_mean = np.sum([wg * np.asarray(v) for _, wg, v in groups], axis=0)
+        if d.vote:                                                    # what the vote makes of the mean output
+            held_mean = vote_mean(U, curve.transition_density, held_mean)
         hit = np.flatnonzero(np.diff(np.sign(held_mean - need)) != 0)
         if hit.size:
             j = hit[np.argmin(np.abs(grid[hit] - lock))]
             start = float(grid[j])
     base = [float(theta[k * U]) for k in range(n + 1)]
-    hard, out = _recursion(d, groups, grid, base, pd_gain, start, integ, look)
+    law = _law(d, curve.transition_density)
+    hard, out = _recursion(d, groups, grid, base, pd_gain, start, integ, look, law)
     j = np.arange(n_settle * U + L, n * U + L)                       # every UI read: update m's phase holds from UI m U + L
     x = hard[(j - L) // U] - theta[j] - lock
     mean = float(np.mean(x))
@@ -805,7 +941,7 @@ def bb_orbit(design, curve, pd_gain, ppm, *, spread=(), f_baud_hz=None, rj_ui=0.
     rest = x - wave
     harmonics, waveform, bounded = np.zeros(0), np.zeros(0), 0.0
     if band:                                    # the synchronous part: the table looked up band-limited, the rounding left out
-        smooth, out_smooth = _recursion(d, groups, grid, base, pd_gain, start, integ, _band_limited(d.interpolator))
+        smooth, out_smooth = _recursion(d, groups, grid, base, pd_gain, start, integ, _band_limited(d.interpolator), law)
         xs = smooth[(j - L) // U] - theta[j] - lock
         harmonics, bounded, _ = _synchronous(xs - np.mean(xs), phi, bins, band, n_codes)
         waveform = _synchronous(xs - np.mean(xs), phi, bins, band, n_codes, on_bins=True)[2]
@@ -854,7 +990,7 @@ def _band_limited(interpolator):
     return look
 
 
-def _recursion(d, groups, grid, base, pd_gain, start, integ, look):
+def _recursion(d, groups, grid, base, pd_gain, start, integ, look, law=None):
     """The loop's update recursion on the mean output (:func:`bb_orbit`): its applied phase at each update, and whether the phase left
     the curve read around the lock."""
     n_grid = len(groups[0][2])
@@ -882,6 +1018,8 @@ def _recursion(d, groups, grid, base, pd_gain, start, integ, look):
                 i = int(u)
                 s = v[i] + (u - i) * (v[i + 1] - v[i])
             e += wg * s
+        if law is not None:                                     # a vote's law on the update's mean output
+            e = float(law(e))
         e /= pd_gain
         integ += ki * e
         phase += kp * e + integ
@@ -911,7 +1049,7 @@ def _synchronous(x, phi, bins, band, n_codes, *, on_bins=False):
 
 # ------------------------------------------------------------------ a tone's own gain
 
-def bb_describing_gain(curve, amplitude_ui, lock_ui, *, rj_ui=0.0, dd_ui=0.0, n=128) -> float:
+def bb_describing_gain(curve, amplitude_ui, lock_ui, *, rj_ui=0.0, dd_ui=0.0, n=128, law=None) -> float:
     """The gain a bang-bang detector shows a sinusoidal phase error of peak B about its lock point: its describing function.
 
     N(B) = -(1 / (pi B)) int_0^(2 pi) S(lock + B sin theta) sin theta d theta, the fundamental of the mean output over B (Gelb and
@@ -930,6 +1068,10 @@ def bb_describing_gain(curve, amplitude_ui, lock_ui, *, rj_ui=0.0, dd_ui=0.0, n=
     rj_ui, dd_ui : float, default 0
     n : int, default 128
         Points over a period (the midpoint rule, exact for a trigonometric polynomial below degree n).
+    law : callable, optional
+        What the loop's update makes of the mean output, applied to S before the fundamental is taken: a majority vote's law
+        (:func:`~linkelf.core.signal.dsp.cdr.vote_mean`), which saturates within the crossings' spread.
+        Read with ``amplitude_ui`` above 0. None: the mean, as before.
 
     Returns
     -------
@@ -948,24 +1090,29 @@ def bb_describing_gain(curve, amplitude_ui, lock_ui, *, rj_ui=0.0, dd_ui=0.0, n=
         return float(-bb_curve_at(curve, [float(lock_ui)], rj_ui=rj_ui, dd_ui=dd_ui)[1][0])
     theta = (np.arange(int(n)) + 0.5) * 2 * np.pi / int(n)
     mean = bb_curve_at(curve, float(lock_ui) + b * np.sin(theta), rj_ui=rj_ui, dd_ui=dd_ui)[0]
+    if law is not None:
+        mean = law(mean)
     return float(-2 * np.mean(mean * np.sin(theta)) / b)
 
 
 def _tone_left(curve, d, pd_gain, f_baud_hz, tones, lock, edge, dd_ui, start_gain, tol=1e-6, max_iter=60):
     """Each tone's residual at the edges and the gain it sees: B = A |1 - H_N(f)| with N = N(B), solved per tone."""
     left, gains = [], []
+    g = update_gain(d, curve.transition_density)
+    law = _law(d, curve.transition_density)             # a vote's tone sees its own law's describing gain
     for a, f in tones:
         k = float(start_gain)
         for _ in range(max_iter):
-            b = a * abs(1 - loop_transfer(d.scaled(k / pd_gain), [f], f_baud_hz)[0])
-            k_new = bb_describing_gain(curve, b, lock, rj_ui=edge, dd_ui=dd_ui)
+            b = a * abs(1 - loop_transfer(d.scaled(k * g / pd_gain), [f], f_baud_hz)[0])
+            k_new = (bb_describing_gain(curve, b, lock, rj_ui=edge, dd_ui=dd_ui, law=law) / g if law is not None and b > 0
+                     else bb_describing_gain(curve, b, lock, rj_ui=edge, dd_ui=dd_ui))
             if not (np.isfinite(k_new) and k_new > 0):
                 break
             done = abs(k_new / k - 1) < tol
             k = 0.5 * (k + k_new)
             if done:
                 break
-        left.append(float(a * abs(1 - loop_transfer(d.scaled(k / pd_gain), [f], f_baud_hz)[0])))
+        left.append(float(a * abs(1 - loop_transfer(d.scaled(k * g / pd_gain), [f], f_baud_hz)[0])))
         gains.append(float(k))
     return tuple(left), tuple(gains)
 
@@ -973,11 +1120,13 @@ def _tone_left(curve, d, pd_gain, f_baud_hz, tones, lock, edge, dd_ui, start_gai
 # ------------------------------------------------------------------ slewing
 
 def bb_slew_bound(design, pd_gain, transition_density, f_baud_hz) -> tuple:
-    """How fast a bang-bang loop can move its phase (T21): ``(slope_ui_per_s, slope_change_ui_per_s2)``.
+    """How fast a bang-bang loop can move its phase: ``(slope_ui_per_s, slope_change_ui_per_s2)``.
 
-    The proportional path moves the phase by at most kp p_t / pd_gain per update, so kp p_t f_u / pd_gain UI/s with f_u = f_baud /
-    update_ui; the integral path changes the phase's slope by at most ki p_t / pd_gain per update, ki p_t f_u^2 / pd_gain UI/s^2 (0
-    for a first-order loop).
+    The proportional path moves the phase by at most kp s / pd_gain per update, so kp s f_u / pd_gain UI/s with f_u = f_baud /
+    update_ui; the integral path changes the phase's slope by at most ki s / pd_gain per update, ki s f_u^2 / pd_gain UI/s^2 (0
+    for a first-order loop). Each by the sizes of kp, ki and pd_gain: a rate, not signed (a
+    negative pd_gain read "beyond -1.038e+07 UI/s"). s is the update's saturated output: p_t for the mean of its outputs, 1 - (1 - p_t)^U for a majority
+    vote (``design.vote``).
 
     Examples
     --------
@@ -987,18 +1136,34 @@ def bb_slew_bound(design, pd_gain, transition_density, f_baud_hz) -> tuple:
     """
     d = _design(design)
     fu = float(f_baud_hz) / d.update_ui
-    k = float(transition_density) / float(pd_gain)
+    k = float(_saturated(d, float(transition_density))) / abs(float(pd_gain))     # its size
     return abs(d.kp) * k * fu, abs(d.ki) * k * fu * fu
 
 
-def bb_slew_notes(design, pd_gain, transition_density, f_baud_hz, *, tones=(), ppm=(), name="cdr") -> tuple:
-    """Warnings for jitter a bang-bang loop cannot follow (T21): a tone, or a frequency offset of a first-order loop.
+#: the share of a bang-bang loop's slew estimates (:func:`bb_slew_bound`, a clock recovery's ``slew_bound_ui_per_ui``: an ideal
+#: saturated detector, the eye open to the unstable point) that :func:`bb_slew_notes` takes as followed.
+#: The module record's part ``round4``: a steady drift at 0.7 of the estimate held with no slip in all of its
+#: closed-loop time-domain runs (NRZ at 0.03 and 0.08 UI RMS of edge jitter and PAM4 at 0.03 and 0.05; 4, 8, 16 and 32 UI per
+#: update; first and second order, a vote, full precision and frequency registers that step rarely; two seeds each, 100,000 UI and
+#: 400,000 on the hardest), and slipped at 0.8 on PAM4 at 0.05 UI (U = 8 and 16); other runs slipped from 0.85 of it
+#: (PAM4), 0.9 (NRZ at 0.08 UI) and 0.85 of the reach term alone with the proportional path saturated.
+SLEW_SAFE_SHARE = 0.7
+
+
+def bb_slew_notes(design, pd_gain, transition_density, f_baud_hz, *, tones=(), ppm=(), name="cdr", lock_in_ui=None,
+                  range_ui=None) -> tuple:
+    """Warnings for jitter a bang-bang loop may not follow: a tone, or a frequency offset, past :data:`SLEW_SAFE_SHARE` of its
+    estimate (on the safe side: the estimates are upper ones, an ideal saturated detector and the eye open to the unstable point).
 
     A tone of peak A at f needs a phase slope 2 pi f A; a first-order loop follows it while that is within its slope bound
     (:func:`bb_slew_bound`). A second-order loop also follows it when its integral path can (the slope's change (2 pi f)^2 A within
     the integral bound), so only a tone beyond both is reported (an inference: the two paths are taken one at a time). A frequency
-    offset of ppm drifts ppm 1e-6 f_baud UI/s, beyond a first-order loop's slope bound; a second-order loop's integral path reaches
-    any offset.
+    offset of ppm drifts ppm 1e-6 f_baud UI/s. A first-order loop does not follow one past its slope bound. A second-order loop's
+    integral follows one up to what its frequency register holds, and its proportional path adds its slope bound past that
+    (``range_ui``, the register's range as a drift in UI per UI; None: no word length, no limit); from a step at its lock it
+    takes one with no slip only up to its lock-in range (``lock_in_ui``, UI per UI: the clock recovery's
+    ``slew_bound_ui_per_ui``, itself an upper estimate; None: not said): past it the loop slips while its integral builds, and the
+    walk, which takes the loop locked, does not show those slips.
 
     Returns
     -------
@@ -1011,18 +1176,37 @@ def bb_slew_notes(design, pd_gain, transition_density, f_baud_hz, *, tones=(), p
     (2, 'cdr')
     """
     slope, change = bb_slew_bound(design, pd_gain, transition_density, f_baud_hz)
+    share, fb = SLEW_SAFE_SHARE, float(f_baud_hz)
     out = []
     for a, f in tones:
         need = 2 * np.pi * float(f) * abs(float(a))
-        if need > slope and (change == 0 or (2 * np.pi * float(f)) ** 2 * abs(float(a)) > change):
-            out.append(f"{name}: a tone of {abs(a):.4g} UI at {f:.4g} Hz needs a phase slope of {need:.4g} UI/s, beyond the bang-bang "
-                       f"loop's {slope:.4g} UI/s{'' if change == 0 else ' and its integral path'}: it slews, and the linear model does "
-                       "not hold")
+        bend = (2 * np.pi * float(f)) ** 2 * abs(float(a))
+        if need > share * slope and (change == 0 or bend > share * change):
+            whole = need > slope and (change == 0 or bend > change)
+            out.append(f"{name}: a tone of {abs(a):.4g} UI at {f:.4g} Hz needs a phase slope of {need:.4g} UI/s, " + (
+                f"beyond the bang-bang loop's {slope:.4g} UI/s{'' if change == 0 else ' and its integral path'}: it slews, and the "
+                "linear model does not hold" if whole else
+                f"past {share:g} of the bang-bang loop's {slope:.4g} UI/s{'' if change == 0 else ' and of its integral path'} (an upper "
+                "estimate): it may slew, and the linear model then does not hold"))
     for p in ppm:
-        drift = abs(float(p)) * 1e-6 * float(f_baud_hz)
-        if change == 0 and drift > slope:
-            out.append(f"{name}: a frequency offset of {p:g} ppm drifts {drift:.4g} UI/s, beyond the first-order bang-bang loop's "
-                       f"{slope:.4g} UI/s: it cannot follow it")
+        drift = abs(float(p)) * 1e-6 * fb
+        if change == 0:
+            if drift > share * slope:
+                out.append(f"{name}: a frequency offset of {p:g} ppm drifts {drift:.4g} UI/s, " + (
+                    f"beyond the first-order bang-bang loop's {slope:.4g} UI/s: it cannot follow it" if drift > slope else
+                    f"past {share:g} of the first-order bang-bang loop's {slope:.4g} UI/s (an upper estimate): it may not follow it"))
+            continue
+        hold = math.inf if range_ui is None else float(range_ui) * fb + slope
+        if drift > share * hold:
+            out.append(f"{name}: a frequency offset of {p:g} ppm drifts {drift:.4g} UI/s, " + (
+                f"beyond what the bang-bang loop's frequency register holds with its proportional path's slope ({hold:.4g} UI/s): "
+                "it cannot follow it" if drift > hold else
+                f"past {share:g} of what the bang-bang loop's frequency register holds with its proportional path's slope "
+                f"({hold:.4g} UI/s, an upper estimate): it may not follow it"))
+        elif lock_in_ui is not None and drift > share * float(lock_in_ui) * fb:
+            out.append(f"{name}: a frequency offset of {p:g} ppm drifts {drift:.4g} UI/s, past {share:g} of the bang-bang loop's lock-in "
+                       f"range ({float(lock_in_ui) * fb:.4g} UI/s, an upper estimate): from a step at its lock it may slip while its "
+                       "integral builds, which a time-domain run shows and the walk, taking the loop locked, does not")
     return tuple(out)
 
 
@@ -1044,7 +1228,9 @@ class BbOperatingPoint(NamedTuple):
     input_ui : float
         The input's random jitter (white RJ and spectra) through 1 - H.
     self_ui : float
-        The detector's own noise through the loop.
+        The detector's own noise through the loop: its output's noise about its slope (Bussgang's w, of variance p_t - K^2
+        sigma_e^2 with sigma_e the whole spread at the edges), not its whole variance p_t, which would count the
+        edges' jitter again.
     bounded_ui : float
         The bounded jitter left at the sampling instants, as a dual-Dirac amplitude: the dual-Dirac levels, which the loop does not
         track, and each tone's residual.
@@ -1091,7 +1277,7 @@ class BbOperatingPoint(NamedTuple):
 
 
 def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=(), tones=(), dd_ui=0.0, gain=None, lock_ui=None,
-                       n_levels=None, transitions=None, tol=1e-6, max_iter=100) -> BbOperatingPoint:
+                       n_levels=None, transitions=None, tol=1e-6, max_iter=100, aliases=False) -> BbOperatingPoint:
     """A bang-bang clock recovery's gain, residual jitter and hunting, solved together.
 
     The gain K is the slope of the detector's S-curve at its lock point (:mod:`~linkelf.core.analysis.bb_detector`; the statistical
@@ -1115,6 +1301,16 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
     (the statistical engine warns in its provenance). The hunting is the orbit with no drift; under a drift the statistical engine
     runs the loop's orbit under it (:func:`bb_orbit`) at this operating point and takes its terms in place of the
     hunting.
+
+    **The detector's own noise**: about its slope (Bussgang), own = A (p_t / K^2 - inp) / (1 + A), A the loop's
+    noise gain per UI; for a vote its output variance at the lock in place of p_t, and on NRZ with an edge
+    comparator's offset p_t (1 - mu^2), the alternating means left out, mu^2 averaged over the tones' phases where tones move
+    the operating point. A vote's own noise is entered in the same form, A (U P(S != 0) / (G K)^2
+    - inp) / (1 + A); the vote's own Bussgang split, whose conditional variance P(S != 0 | m) - E[V | m]^2 falls with m at its own
+    rate, gives (1 + c A) in the denominator with c = U (1 - P_2 / G^2), P_2 the coefficient of m^2 in P(S != 0 | m) (c = 3.2 at
+    U = 4 and 14.3 at U = 16 on NRZ), which reads 0.5 to 4 % lower for loops of kp 0.02 to 0.1 per update: the form here is that
+    much high, on the safe side (its derivation not checked independently here). A known gap: A is
+    read through the hold-averaged transfer, which leaves out the held phase's aliases (about 2 % of the noise gain).
 
     **Two branches**. With tones the fixed point can have two branches, the describing function's jump: one
     where the loop tracks a tone, and one where the tone, left whole at the edges, dithers the detector to a gain that tracks it no
@@ -1151,6 +1347,8 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
     tol : float, default 1e-6
     max_iter : int, default 100
         Passes in all, the bisection's included.
+    aliases : bool, default False
+        The white input's residual with the held phase's aliases, sigma^2 (1 + A) (:func:`white_residual_ui`'s ``aliases``): the time domain's locked mode takes it; the walk keeps the default.
 
     Returns
     -------
@@ -1177,6 +1375,8 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
             raise ValueError("the detector's curve has no lock point")
         curve = gaussian_edge_curve(float(gain), lock_ui, n_levels, transitions)
     pt = curve.transition_density
+    g_upd = update_gain(d, pt)                       # a vote's gain over the mean's; 1 for the mean
+    law = _law(d, pt)                                # a vote's law on the curve, None for the mean
     tables = _tables(spectra, f_baud_hz)
     tones = tuple((abs(float(a)), float(f)) for a, f in tones)
     f_tones = np.array([f for _, f in tones])
@@ -1184,7 +1384,8 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
 
     def residual(eff):
         """The input's random variance left by a loop."""
-        return white_residual_ui(rj_ui, eff, f_baud_hz) ** 2 + sum(spectrum_residual_ui2(f, s, eff, f_baud_hz) for _, f, s in tables)
+        return white_residual_ui(rj_ui, eff, f_baud_hz, aliases=aliases) ** 2 + sum(spectrum_residual_ui2(f, s, eff, f_baud_hz)
+                                                                                     for _, f, s in tables)
 
     def read(edge, left):
         """The lock point and K with this jitter at the edges."""
@@ -1196,8 +1397,10 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
             k = float(-bb_curve_at(curve, [lock], rj_ui=edge, dd_ui=float(dd_ui), tones_ui=left)[1][0])
         if np.isfinite(lock) and not k > 0 and left and not edge:
             # a sharp curve dithered by tones alone (no random jitter: a noiseless link, the first pass): their nodes leave it flat at
-            # the lock, and the gain the loop sees is the largest tone's describing gain
-            k = bb_describing_gain(curve, max(left), lock, dd_ui=float(dd_ui))
+            # the lock, and the gain the loop sees is the largest tone's describing gain, a vote's through its law as the tones'
+            # own
+            k = (bb_describing_gain(curve, max(left), lock, dd_ui=float(dd_ui), law=law) / g_upd if law is not None
+                 else bb_describing_gain(curve, max(left), lock, dd_ui=float(dd_ui)))
         if not (np.isfinite(lock) and np.isfinite(k) and k > 0):
             raise ValueError("the detector's curve has no falling zero crossing with this jitter: it has no lock point")
         return lock, k
@@ -1205,10 +1408,15 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
     def one_pass(edge, left):
         """K read with this jitter at the edges, the loop it gives, and the jitter at the edges that loop leaves."""
         lock, k = read(edge, left)
-        eff = d.scaled(k / pd_gain)
+        eff = d.scaled(k * g_upd / pd_gain)
         stable = loop_is_stable(eff)
         inp = residual(eff)
-        own = pt * loop_noise_gain(eff) / (d.update_ui * k * k) if stable else 0.0
+        # the detector's own noise about its slope: Bussgang splits its output at the
+        # edges as z = K e + w, Var(w) = p_t - K^2 sigma_e^2, sigma_e^2 the whole Gaussian spread there, the input's residual and the
+        # loop's own noise: own = A Var(w) / K^2 = A (p_t / K^2 - inp - own), so own = A (p_t / K^2 - inp) / (1 + A), A the loop's
+        # noise gain per UI; the detector's whole variance p_t would count the edges' jitter again
+        a = loop_noise_gain(eff) / d.update_ui if stable else 0.0
+        own = max(0.0, a * (_detector_variance(d, _white_density(curve, pt, lock, edge, dd_ui, d, left), k) - inp) / (1.0 + a))
         left_new, tone_gains = _tone_left(curve, d, pd_gain, f_baud_hz, tones, lock, edge, float(dd_ui), k)
         if given:
             hunt = bb_hunting(d, curve, pd_gain, lock_ui=lock)
@@ -1268,7 +1476,7 @@ def bb_operating_point(curve, design, pd_gain, f_baud_hz, *, rj_ui=0.0, spectra=
         # function's jump, which a locked loop does not take)
         try:
             k0 = read(edge, ())[1]
-            eff0 = d.scaled(k0 / pd_gain)
+            eff0 = d.scaled(k0 * g_upd / pd_gain)
             tracked = solve(edge, tuple(a * abs(1 - loop_transfer(eff0, [f], f_baud_hz)[0]) for a, f in tones))
         except ValueError:
             tracked = None
@@ -1513,8 +1721,14 @@ def clock_path_study(design, f_baud_hz, *, tx=None, rx=None, rj_ui=0.0, tones=()
         if bb is None:
             jt = _linear_tolerance(h, m)
         else:                               # at the tolerance the residual at the edges is the margin: the gain is N(margin / 2)
-            jtol_gain = bb_describing_gain(bb_curve, m / 2, bb.lock_ui, rj_ui=bb.random_ui, dd_ui=float(bb.bounded_ui))
-            jt = _linear_tolerance(loop_transfer(d.scaled(jtol_gain / pd_gain), f, f_baud_hz), m)
+            law = _law(d, bb_curve.transition_density)   # a vote's describing gain is its law's
+            if law is None:
+                jtol_gain = bb_describing_gain(bb_curve, m / 2, bb.lock_ui, rj_ui=bb.random_ui, dd_ui=float(bb.bounded_ui))
+                jt = _linear_tolerance(loop_transfer(d.scaled(jtol_gain / pd_gain), f, f_baud_hz), m)
+            else:                                        # the update's gain over the mean's, g, read out of the gain reported
+                g = update_gain(d, bb_curve.transition_density)
+                jtol_gain = bb_describing_gain(bb_curve, m / 2, bb.lock_ui, rj_ui=bb.random_ui, dd_ui=float(bb.bounded_ui), law=law) / g
+                jt = _linear_tolerance(loop_transfer(d.scaled(jtol_gain * g / pd_gain), f, f_baud_hz), m)
         mk = np.asarray(mask.amplitude_ui(f), dtype=float)
         judged = _judged(mask, f)
         ratio = np.where(judged, 20 * np.log10(jt / mk), np.nan)

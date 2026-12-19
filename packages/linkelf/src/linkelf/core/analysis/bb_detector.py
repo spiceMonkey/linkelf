@@ -52,9 +52,7 @@ DFE fed its decisions, noise flat to f_b) it is 3 to 4 % high, and with that DFE
 errors barely move the curve there, the DFE's propagation of them does, and the chain takes it in part (a wrong decision carried one
 decision on, from the DFE's stationary state, not a burst's context). On the links of a test (their
 DFE data-aided, their noise band-limited to 0.6 f_b, so correlated between the edge and the data samples, which the curve leaves out)
-it is 1.5 to 2 % high. The pattern path's curve takes the same decided signs on each window's own decisions
-(:func:`decided_signs`, :mod:`~linkelf.engines.statistical.patterns`; 0.3 to 1.1 % high on those links, each window's propagation
-exact to the second decision before it).
+it is 1.5 to 2 % high.
 
 The decisions in a window are taken independent of each other's and of the edge's interference from beyond the window, which holds
 while they err rarely. On a link erring at 2.5e-3 (an Rx
@@ -81,7 +79,7 @@ dual-Dirac of 0.05 UI) the lock was 0.001 to 0.004 UI from closed-loop runs with
 0.0003 UI with it moved, as with none.
 
 **The readout** (:func:`bb_readout`): the lock point is the falling zero crossing nearest offset 0, the gain minus the slope there (the
-loop's gain for small errors, in "per UI", what a :class:`~linkelf.blocks.receiver.ClockRecovery`'s ``pd_gain`` scales), and the pull
+loop's gain for small errors, in "per UI", what a :class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``pd_gain`` scales), and the pull
 range the outermost offsets of the output grid out to which the curve pulls towards the lock: the fields of the time-domain
 measurement (:func:`linkelf.engines.timedomain.s_curve.measure_s_curve`), here computed, its ``decisions`` the curve's.
 
@@ -127,6 +125,11 @@ class BbEdgeCurve(NamedTuple):
     decisions : str, default "known"
         ``"known"``: each edge's two decisions taken as the symbols sent; ``"decision-directed"``: with the error ratio the
         decisions have at each offset (a :class:`BbSlicer`), as a loop runs on its own decisions.
+    direction : numpy.ndarray or None, default None
+        On two levels with an edge comparator's offset (``edge_offset_v``), mu at each knot: half the difference of a rising and a
+        falling transition's mean output, per transition. NRZ's transitions alternate in direction, so this part of the output
+        alternates and a loop's low-pass does not see it: the detector's own noise is p_t (1 - mu^2) about it, not p_t.
+        None otherwise.
     """
 
     offsets_ui: np.ndarray
@@ -135,6 +138,7 @@ class BbEdgeCurve(NamedTuple):
     n_levels: int
     transitions: str
     decisions: str = "known"
+    direction: np.ndarray | None = None
 
 
 class BbSlicer(NamedTuple):
@@ -307,8 +311,7 @@ def decided_signs(y_v, sent, sigma_v, thresholds_v, n_levels, transitions="symme
 
 def gaussian_level_probabilities(mean_v, sigma_v, thresholds_v) -> np.ndarray:
     """The probabilities of deciding each level for samples of mean ``mean_v`` and Gaussian noise of RMS ``sigma_v`` (each its own; 0:
-    the level its mean falls in), between the thresholds: :func:`level_probabilities` for a Gaussian, as the pattern path takes each
-    window's noise.
+    the level its mean falls in), between the thresholds: :func:`level_probabilities` for a Gaussian.
 
     Examples
     --------
@@ -419,8 +422,10 @@ class _Edge:
     """The interference at the edge sample and the mean detector output at one offset."""
 
     def __init__(self, pulse, m, n_levels, cursor, noise_v, transitions, aggressors, interp, bin_v, slicer=None, step=None,
-                 tx_offsets=None, tx_alternating=0.0):
+                 tx_offsets=None, tx_alternating=0.0, offset_v=0.0):
         self.m, self.L, self.interp = int(m), int(n_levels), interp
+        self.v = float(offset_v)                                 # the edge comparator's threshold, V
+        self.only = 0.0                                          # one direction's transitions alone: +1 rising, -1 falling, 0 both
         self.tx = None                                           # the transmitter's per-symbol offsets, the moved pulses
         if tx_offsets is not None or tx_alternating:
             x, p = (np.zeros(1), np.ones(1)) if tx_offsets is None else (np.asarray(tx_offsets[0], dtype=float).ravel(),
@@ -434,7 +439,7 @@ class _Edge:
         self.pad = 4 * self.m
         self.p = self._padded(pulse)
         self.c = float(cursor)
-        self.pairs = _pairs(n_levels, transitions)
+        self.pairs, self.transitions = _pairs(n_levels, transitions), transitions
         self.weight = 1.0 / self.L ** 2
         self.noise = None if not noise_v else P.pdf_gaussian(float(noise_v), 8.0, bin_v)
         self.aggressors = [(self._padded(a), int(la), float(ca)) for a, la, ca in aggressors]
@@ -553,7 +558,9 @@ class _Edge:
             if self.slicer is None:
                 part = 0.0
                 for a_old, a_new in self.pairs:
-                    main = np.sign(a_old - a_new) * (a_old * h1[:, None] + a_new * h0[None, :])
+                    if self.only and np.sign(a_new - a_old) != self.only:
+                        continue
+                    main = np.sign(a_old - a_new) * (a_old * h1[:, None] + a_new * h0[None, :] - self.v)
                     part += self.weight * float(np.sum(w2 * (1.0 - 2.0 * np.interp(-main, edges, cdf, left=0.0, right=1.0))))
                 out += ws * part
                 continue
@@ -566,8 +573,11 @@ class _Edge:
             a0, a1, a2, a3 = self.window
             sgn = self.s_pair
             outer = a0 * still(2) + a3 * still(-1)                          # (L, L, L, L)
-            main = sgn[..., None, None] * (a2[..., None, None] * h0[None, :] + a1[..., None, None] * h1[:, None] + outer[..., None, None])
+            main = sgn[..., None, None] * (a2[..., None, None] * h0[None, :] + a1[..., None, None] * h1[:, None] + outer[..., None, None]
+                                           - self.v)
             sign_mean = sgn[..., None, None] * (1.0 - 2.0 * np.interp(-main, edges, cdf, left=0.0, right=1.0))
+            if self.only:
+                sign_mean = sign_mean * (np.sign(a2 - a1) == self.only)[..., None, None]
             out += ws * float(np.mean(self.decided(tau) * np.sum(sign_mean * w2, axis=(-2, -1))))
         return out
 
@@ -588,7 +598,9 @@ class _Edge:
         if self.slicer is None:                                  # the decisions taken as right: the pairs the detector uses
             out = 0.0
             for a_old, a_new in self.pairs:
-                main = np.sign(a_old - a_new) * (a_old * h1 + a_new * h0)
+                if self.only and np.sign(a_new - a_old) != self.only:
+                    continue
+                main = np.sign(a_old - a_new) * (a_old * h1 + a_new * h0 - self.v)
                 out += self.weight * (1.0 - 2.0 * float(np.interp(-main, edges, cdf, left=0.0, right=1.0)))
             return out
         # every window of four symbols, each weighted by the detector's decided sign over its two decisions' errors: the mean over the
@@ -599,9 +611,22 @@ class _Edge:
         def at(k):
             return float(v[j == k][0]) if np.any(j == k) else 0.0
 
-        main = s * (a2 * h0 + a1 * h1 + a0 * at(2) + a3 * at(-1))
-        sign_mean = s * (1.0 - 2.0 * np.interp(-main, edges, cdf, left=0.0, right=1.0))      # E[sign(y_e)] of each window
+        main = s * (a2 * h0 + a1 * h1 + a0 * at(2) + a3 * at(-1) - self.v)
+        sign_mean = s * (1.0 - 2.0 * np.interp(-main, edges, cdf, left=0.0, right=1.0))      # E[sign(y_e - v)] of each window
+        if self.only:
+            sign_mean = sign_mean * (np.sign(a2 - a1) == self.only)
         return float(np.mean(self.decided(tau) * sign_mean))
+
+    def direction(self, tau):
+        """mu at ``tau``: half the difference of a rising and a falling transition's mean output, per transition."""
+        try:
+            self.only = 1.0
+            rising = self.mean(tau)
+            self.only = -1.0
+            falling = self.mean(tau)
+        finally:
+            self.only = 0.0
+        return (rising - falling) / bb_transition_density(self.L, self.transitions)
 
     def _decided_at(self, k):
         """D over the window at the grid offset k ``self.step``, computed once."""
@@ -624,7 +649,7 @@ class _Edge:
 
 def bb_edge_curve(pulse, samples_per_ui, n_levels, *, cursor=None, noise_v=0.0, transitions="symmetric", aggressors=(),
                   interp="cubic", span_ui=1.0, step_ui=None, tolerance=None, min_step_ui=1e-5, bin_v=None, slicer=None,
-                  tx_offsets_ui=None, tx_alternating_ui=0.0) -> BbEdgeCurve:
+                  tx_offsets_ui=None, tx_alternating_ui=0.0, edge_offset_v=0.0) -> BbEdgeCurve:
     """A bang-bang detector's mean output against the sampling offset, with no jitter: the curve the jitter is convolved into.
 
     Parameters
@@ -665,6 +690,11 @@ def bb_edge_curve(pulse, samples_per_ui, n_levels, *, cursor=None, noise_v=0.0, 
         Its jitter is then not to be given again at :func:`bb_curve_at`, which smooths the curve by the sampling instant's.
     tx_alternating_ui : float, default 0
         Half a transmitter's duty-cycle distortion's peak to peak: +this at even symbols, -this at odd ones.
+    edge_offset_v : float, default 0
+        The edge comparator's threshold, V, on the pulse's axis: the detector reads
+        sign(edge - ``edge_offset_v``), so each transition's edge reads late or early by the offset over its own slope at the
+        crossing, rising and falling ones opposite. Each transition's own slope is taken (PAM4's transitions of different heights
+        each by theirs, a mixture), and a pattern with as many of each keeps its lock while its gain falls.
 
     Returns
     -------
@@ -704,7 +734,8 @@ def bb_edge_curve(pulse, samples_per_ui, n_levels, *, cursor=None, noise_v=0.0, 
     tol = pt / 200 if tolerance is None else float(tolerance)
     c = float(np.argmax(np.abs(p))) if cursor is None else float(cursor)
     edge = _Edge(p, m, n_levels, c, noise_v, transitions, aggressors, interp,
-                 float(np.max(np.abs(p))) / 4096 if bin_v is None else float(bin_v), slicer, step, tx_offsets_ui, tx_alternating_ui)
+                 float(np.max(np.abs(p))) / 4096 if bin_v is None else float(bin_v), slicer, step, tx_offsets_ui, tx_alternating_ui,
+                 edge_offset_v)
     n = int(np.ceil(span_ui / step))
     knots = list(np.linspace(-n * step, n * step, 2 * n + 1))
     values = {t: edge.mean(t) for t in knots}
@@ -718,14 +749,17 @@ def bb_edge_curve(pulse, samples_per_ui, n_levels, *, cursor=None, noise_v=0.0, 
             mid = 0.5 * (t[i] + t[i + 1])
             values[mid] = edge.mean(mid)
     t = np.array(sorted(values))
+    direction = None
+    if edge_offset_v and int(n_levels) == 2:          # the part of the output that alternates with NRZ's edges
+        direction = np.array([edge.direction(x) for x in t])
     return BbEdgeCurve(t, np.array([values[x] for x in t]), float(pt), int(n_levels), transitions,
-                       "known" if slicer is None else "decision-directed")
+                       "known" if slicer is None else "decision-directed", direction)
 
 
 def gaussian_edge_curve(gain, lock_ui, n_levels, transitions="symmetric", *, span_ui=1.0, n=801) -> BbEdgeCurve:
     """The curve of a detector known only by its gain and lock point: Gaussian crossings of the RMS that gives that gain.
 
-    E[z](tau) = p_t (1 - 2 Phi((tau - lock) / sigma)) with sigma = p_t sqrt(2 / pi) / gain (T19), tabulated as an edge curve with
+    E[z](tau) = p_t (1 - 2 Phi((tau - lock) / sigma)) with sigma = p_t sqrt(2 / pi) / gain, tabulated as an edge curve with
     no jitter, for a gain and lock point measured on a link (:func:`linkelf.engines.timedomain.s_curve.measure_s_curve`) when the
     pulse's own curve is not wanted.
 
@@ -917,18 +951,18 @@ def bb_readout(curve, *, rj_ui=0.0, dd_ui=0.0, tones_ui=(), offsets_ui=None) -> 
 
 
 def bb_s_curve(pulse, samples_per_ui, n_levels, *, cursor=None, noise_v=0.0, rj_ui=0.0, dd_ui=0.0, tones_ui=(), transitions="symmetric",
-               aggressors=(), interp="cubic", offsets_ui=None, slicer=None) -> BbSCurve:
+               aggressors=(), interp="cubic", offsets_ui=None, slicer=None, edge_offset_v=0.0) -> BbSCurve:
     """A bang-bang detector's S-curve from the pulse, the noise and the jitter: :func:`bb_edge_curve` read by :func:`bb_readout`.
 
     The characterization tool of the detector: what :func:`linkelf.engines.timedomain.s_curve.measure_s_curve` measures with the loop
     open, computed: on known decisions, or with a ``slicer`` on the loop's own (its ``decisions="decision-directed"``, the curve the
     loop runs on). Its ``gain`` and ``lock_ui`` are what a loop around the detector sees for small errors, for
-    ``pd_gain`` and ``phase0_ui`` of a :class:`~linkelf.blocks.receiver.ClockRecovery`, or for the statistical engine's clock
+    ``pd_gain`` and ``phase0_ui`` of a :class:`~linkelf.blocks.clock.base.ClockRecovery`, or for the statistical engine's clock
     recovery.
 
     Parameters
     ----------
-    pulse, samples_per_ui, n_levels, cursor, noise_v, transitions, aggressors, interp, slicer
+    pulse, samples_per_ui, n_levels, cursor, noise_v, transitions, aggressors, interp, slicer, edge_offset_v
         As :func:`bb_edge_curve`.
     rj_ui, dd_ui, tones_ui : default 0, 0, ()
         The jitter at the edges, as :func:`bb_curve_at`.
@@ -951,5 +985,5 @@ def bb_s_curve(pulse, samples_per_ui, n_levels, *, cursor=None, noise_v=0.0, rj_
     (1.0, 0.0)
     """
     curve = bb_edge_curve(pulse, samples_per_ui, n_levels, cursor=cursor, noise_v=noise_v, transitions=transitions,
-                          aggressors=aggressors, interp=interp, slicer=slicer)
+                          aggressors=aggressors, interp=interp, slicer=slicer, edge_offset_v=edge_offset_v)
     return bb_readout(curve, rj_ui=rj_ui, dd_ui=dd_ui, tones_ui=tones_ui, offsets_ui=offsets_ui)

@@ -15,3 +15,33 @@ linkelf.core.noise.devices
    injected_noise_highpass
    QuantizationNoise
    quantization_noise
+   TiaNoise
+   tia_noise
+   tia_input_density
+   tia_has_noise
+   TiaPinNoise
+   tia_pin_noise
+   bosma_noise_waves
+   source_noise_current
+   channel_noise_v_per_rthz
+   TiaAveragedNoise
+   tia_averaged_noise
+   tia_e_n_for_averaged_noise
+   TiaNetworkNoise
+   tia_network_noise
+   FrontEndNoise
+   front_end_noise
+   CtleNoise
+   ctle_noise
+   ctle_has_noise
+   pair_noise_sources
+   passive_noise_sources
+   cascade_noise_sources
+   ctle_noise_from_sources
+   summer_noise_psd
+   driver_junction_noise_v2
+
+Constants
+---------
+
+.. autodata:: TIA_NOISE_SOURCES

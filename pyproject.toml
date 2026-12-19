@@ -16,6 +16,7 @@ docs = [
     "matplotlib>=3.9",
     "numpydoc>=1.8",
     "pydata-sphinx-theme>=0.16",
+    "schemdraw>=0.23",  # the circuit model library's schematics, drawn in code; MIT
     "sphinx>=8",
     "sphinx-gallery>=0.18",
 ]

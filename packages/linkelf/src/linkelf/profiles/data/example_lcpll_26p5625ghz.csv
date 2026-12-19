@@ -1,0 +1,25 @@
+# Stand-in phase noise of an LC PLL output, the reference clock of a phase-interpolator CDR (illustrative, not a measured part).
+# Carrier f_0 = 26.5625 GHz: the half-rate clock of a 53.125 GBd NRZ link. The file does not carry the carrier:
+#   PhaseNoiseProfile.from_file(path, carrier_hz=26.5625e9)
+# Columns: offset from the carrier in Hz, single-sideband L(f) in dBc/Hz (L = S_phi / 2, IEEE Std 1139).
+# Between points the package draws straight lines in dB against log frequency; above 1 GHz its "flat" rule holds the last level.
+# The reference spur is not in this curve: it is a separate entry, example_lcpll_26p5625ghz_spurs.csv (156.25 MHz, -65 dBc).
+# Provenance of each point, by its tag:
+#   R = read from Zhao, Memioglu, Kong, Razavi, "A 56-GHz Fractional-N PLL With 110-fs Jitter", IEEE JSSC 58(1), 2023, and scaled by 20 log10(26.5625 GHz / f);
+#   I = interpolation or assumption, as its line says.
+# Illustrative: a stand-in built from published examples, not a measured part.
+# Built 2026-12-12.
+offset_hz,L_dBc_per_Hz
+1.0e3,-86.0       # R  reference x N close-in (Zhao 56-GHz PLL marker, -85.6 scaled)
+1.0e4,-96.0       # R  (Zhao 56-GHz PLL, -95.8 scaled)
+1.0e5,-100.5      # R  in-band (Zhao 56-GHz PLL, -100.3 integer-N / -98.8 fractional-N, scaled)
+1.0e6,-105.0      # R  in-band plateau (Zhao 56-GHz PLL, -105.8 integer-N / -104.7 fractional-N, scaled)
+3.0e6,-107.0      # I  plateau held toward the loop corner
+6.0e6,-109.0      # I  loop corner (no peaking: none in the papers' data)
+1.0e7,-113.0      # R  (Zhao 56-GHz PLL, -112.8 integer-N / -111.5 fractional-N, scaled)
+2.0e7,-123.0      # I  log-linear between the 10 MHz and 40 MHz readings
+4.0e7,-133.0      # R  (Zhao 56-GHz PLL, -133.1 scaled; on the VCO's 1/f^2 line, -132.5)
+1.0e8,-140.3      # I  VCO 1/f^2 line (-100.5 dBc/Hz at 1 MHz) plus a -154 dBc/Hz floor
+2.0e8,-145.8      # I  same
+5.0e8,-151.2      # I  same
+1.0e9,-153.1      # I  same; held flat above 1 GHz (floor)

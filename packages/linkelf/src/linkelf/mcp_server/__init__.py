@@ -26,8 +26,8 @@ serves the protocol with, and matplotlib for its plots; ``import linkelf`` never
 - :mod:`~linkelf.mcp_server.cli`: the command ``linkelf-mcp``.
 
 What a client sees (every tool's name, description, schemas and annotations, the resource templates and the instructions' digest) is
-recorded and held to its record by the maintainers' checks, as the engines' API is; a change to it is a
-decision of its own. The manual's guide page "Using LinkElf from an AI assistant" says how to set it up.
+recorded and held to the record by a test, as the engines' API is. The
+manual's guide page "Using LinkElf from an AI assistant" says how to set it up.
 """
 
 from linkelf.mcp_server.store import Workspace

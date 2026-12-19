@@ -1,0 +1,46 @@
+{
+ "format": 1,
+ "name": "oci_design_ctle",
+ "description": "The micro-ring co-packaged NRZ design's own working device figures (its CTLE's input pair's, read by its CTLE where its circuit is on), kept as a table so the design reads them as it reads any table: they are its working figures, not a process's data, and not an example table's survey of published devices (see example_finfet and example_planar). Classes: 'core' the CTLE's pair. Conventions: SI units; per-width figures per metre of the channel's width; omega_T's condition gives f_T = omega_T / 2 pi.",
+ "classes": {
+  "core": {
+   "omega_T": {
+    "value": 1884955592153.876,
+    "unit": "rad/s",
+    "condition": "the CTLE's input pair; f_T = omega_T / 2 pi is 300 GHz",
+    "source": "project: the design's working figure: illustrative (V* 0.3 V): the input devices' transit frequency, w_T = 2 pi f_T, whose capacitance g_m / w_T joins the loading; a response whose gain-bandwidth reaches it is refused (a plain number, no process node)"
+   },
+   "gamma_n": {
+    "value": 0.6666666666666666,
+    "unit": "",
+    "condition": "the pair's channel noise coefficient",
+    "source": "project: the design's working figure: illustrative (V* 0.3 V): the input devices' channel noise coefficient"
+   },
+   "rho_dd": {
+    "value": 1.0,
+    "unit": "",
+    "condition": "C_dd / C_gg of the pair",
+    "source": "project: the design's working figure, the C_dd / C_gg of 1 its CTLE is built with"
+   },
+   "v_dd": {
+    "value": 1.0,
+    "unit": "V",
+    "condition": "the CTLE's supply, the one its overload check reads",
+    "source": "project: the design's working figure, the 1.0 V supply its CTLE is built with"
+   },
+   "f_flicker": {
+    "value": 0.0,
+    "unit": "Hz",
+    "condition": "no flicker corner",
+    "source": "project: the design's working figure, no flicker in the CTLE's pair"
+   }
+  }
+ },
+ "provenance": {
+  "process": "",
+  "pdk_version": "",
+  "corner": "typical: the design's working figures, not a corner of any process",
+  "temperature_k": 300.0,
+  "date": "2026-12-15"
+ }
+}

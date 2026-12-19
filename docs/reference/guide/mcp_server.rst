@@ -103,12 +103,13 @@ of text beside its answer; a refusal says what was wrong and how to put it right
      - What it does
    * - ``list_profiles``
      - The profiles, one line each: a standard's sheet and parameter table (``sheet/802.3ck-KR``), the tests of the optical and electrical PMDs
-       (``tdecq/...``, ``stressed_rx/...``, ...) and the reference designs (``design/pam4-100g-pluggable``). An id is
-       ``<family>/<name>``.
+       (``tdecq/...``, ``stressed_rx/...``, ...) and the reference designs (``design/pam4-100g-pluggable``,
+       ``design/pam4-200g-siph-pluggable``, ``design/nrz-200g-mrm-cpo``). An id is ``<family>/<name>``.
    * - ``describe_profile``
      - A profile's values, units, limits and sources. A sheet profile's values come from its config sheet (``sheet=``); without one,
        its clause's parameter table and pass threshold. A design says what it is judged by: for the optical designs the bit
-       error ratio, the receiver sensitivity (OMA at the target), the power margin and TDECQ, and the slicer margin second.
+       error ratio, the receiver sensitivity (OMA at the target), the power margin and TDECQ (TDEC for the NRZ micro-ring
+       design), and the slicer margin second.
    * - ``list_block_types``, ``describe_block_type``
      - The blocks a link is built from, each with its knobs, its fields (unit, default, range and meaning, from its page of this
        manual), its views and the signals it takes and gives.
@@ -119,16 +120,19 @@ of text beside its answer; a refusal says what was wrong and how to put it right
    * - ``create_link``
      - A link, kept as a link handle: a standard's reference receiver on a channel (``from="reference"``, with the profile's config
        sheet), the link a design profile describes (``from="profile"``, its values, and as ``options`` the corner, part and variants
-       :func:`~linkelf.system.build.build_link` takes), or blocks in signal order (``from="blocks"``).
+       :func:`~linkelf.system.build.build_link` takes), or blocks in signal order (``from="blocks"``). A design's value ending
+       ``_sparams`` gives a piece of its electrical chain its Touchstone files, each inside an allowed folder
+       (:doc:`sparameter_sections`). The micro-ring design's 3D crossing is ``design_values`` ``{"integration": "3d"}``, which
+       brings its own driver edge, 10 ps, unless ``driver_edge_s`` is given with it.
    * - ``describe_link``
      - A link's blocks on each path with their settings and stages, its routes, its edits and its profile.
    * - ``edit_link``
      - Typed edits, in order, giving a new link: ``set``, ``bypass``, ``insert``, ``remove``, ``replace``, and ``swap_channel`` or
        ``swap_profile``, which make the link again on another channel or profile and apply its earlier edits.
    * - ``check_link``
-     - Whether the link can be configured with its profile and would run in each engine (the statistical engine on a sheet, by its
-       walk or by its symbol patterns; the time domain in the mode its loops need), with every reason one would refuse; and whether a
-       run of it is a compliance claim.
+     - Whether the link can be configured with its profile and would run in each engine (the statistical engine on a sheet or a
+       linear link, by its walk, and never on a link with a curve that is not linear; the time domain in the mode its loops need),
+       with every reason one would refuse; and whether a run of it is a compliance claim.
    * - ``run``
      - One analysis of a link in one engine, as a job: it returns at once with the job's id, its estimate and its memory class
        (below, "Running a link").
@@ -163,27 +167,40 @@ the result is that function's, to the bit:
      - statistical
      - :func:`~linkelf.system.run.run_system` on a design's link, which searches its receiver's settings first as its profile says;
        on a link of blocks, or one a standard's config sheet configured, the engine's own run at the settings the link holds (its
-       walk, or its symbol patterns where a curve is not linear), with :func:`~linkelf.system.link_analysis.walk_ber` for a linear
-       link of two levels.
+       walk), with :func:`~linkelf.system.link_analysis.walk_ber` for a link of two, four or eight levels. A link with a curve that is not linear
+       (the four optical designs, an optical link of blocks) is refused, naming its curved blocks: it runs in the time domain.
    * - ``ber``
      - time_domain
      - The same, counting errors over ``n_symbols`` (``seed``, and ``pattern`` on a link of blocks or a sheet's), with their 99 %
        interval.
    * - ``sensitivity``
-     - statistical
+     - time_domain
      - :func:`~linkelf.system.link_analysis.optical_sensitivity` on the optical designs' links: the receiver sensitivity (OMA at the
-       target) and the power margin.
+       target) and the power margin, counted at the target (the pluggables' and the micro-ring link's 2.4e-4), or for the optical NRZ link's 1e-12, which no
+       count reaches, by a line of Q against the received power through counted points, labelled an extrapolation. The
+       micro-ring link's is read against the OCI's limit, the larger of -8.2 dBm and TDEC less 9.6 dB, at TP3
+       (:func:`~linkelf.system.tdec.judge_sensitivity`): met where the sensitivity's interval lies at or below -8.2 dBm, whatever the
+       TDEC; above it the rule is given and no verdict, since the transmitter's TDEC is a run of its own.
    * - ``tdecq``
      - time_domain
      - :func:`~linkelf.system.tdecq.run_tdecq` on the pluggable's transmitter (``create_link`` with the option ``part`` set to
-       ``transmitter``) through the 100GBASE-DR test.
+       ``transmitter``) through the test its profile names, 100GBASE-DR's or 800GBASE-DR4's.
+   * - ``tdec``
+     - time_domain
+     - :func:`~linkelf.system.tdec.run_tdec` on the micro-ring design's transmitter (the same option) through the OCI's reference
+       receiver: TDEC, OMA less TDEC, OMA, extinction ratio, transition time, overshoot and RIN_OMA first, each with its row's limit
+       and whether it is met. RIN_OMA is read with the test's 21.4 dB of return loss at eight phases of the reflection; with
+       ``rin_test`` false it is read with no reflector, in a fraction of the time, and reported without a verdict.
    * - ``jitter_transfer``, ``jitter_tolerance``
      - either
      - :func:`~linkelf.system.link_analysis.link_jitter_transfer` and :func:`~linkelf.system.link_analysis.link_jitter_tolerance` on
-       the links with a clock recovery, the two NRZ reference links (``f_hz``), the tolerance against the mask their profile holds.
+       the links with a clock recovery, the two NRZ reference links (``f_hz``), the tolerance against the mask their profile holds;
+       the optical one in the time domain only. ``jitter_transfer`` takes the micro-ring link too, in the time domain at the
+       frequencies ``f_hz`` gives (its profile holds no loop bandwidth to take them from, and no jitter mask).
 
-``settings_from`` names a finished job whose settings a run takes instead of searching again: run the time domain at the settings
-the statistical engine found, and the two engines are compared at one point. A link an engine would refuse is refused before any job,
+``settings_from`` names a finished job whose settings a run takes instead of searching again: on a linear link, run the time domain
+at the settings the statistical engine found, and the two engines are compared at one point; on an optical design, take the settings
+one time-domain run's search found into another run. A link an engine would refuse is refused before any job,
 with the engine's own reasons, as ``check_link`` gives them. ``estimate_only`` gives the estimate and the memory class and starts
 nothing.
 
@@ -200,11 +217,13 @@ server: a server that starts again keeps the results of the jobs that finished a
 queued or running when it stopped (a worker still running is stopped first). A server that stops, its client closing it, stops its
 running jobs the same way.
 
-Each run has a memory class. **Heavy** (9.5 GB taken): the 100G PAM4 pluggable's statistical runs while its link carries the
-transmitter's jitter or the laser's noise (its full-model run holds 9.0 GB as a job), a pattern walk of a link of blocks that
-carries either, and a time-domain count of more than 8 million symbols. **Light** (3 GB taken): everything else (the NRZ
-reference links' runs, the pluggable with both off, a walk through the pulse or of a sheet's link, TDECQ, the jitter sweeps). The
-queue starts jobs in the order they were asked for, each when its class fits: one heavy job at a time, at most three light ones, and
+Each run has a memory class. **Heavy** (9.5 GB taken): a time-domain count of more than 8 million symbols, whose memory grows with
+its length; on the micro-ring link every ``ber``, ``sensitivity`` and ``jitter_transfer`` (its run with its receiver's search held
+3.5 GB on the machine this version was built on), and ``tdec`` on its transmitter above 64 samples per UI (3.8 GB at 128). **Light** (3 GB taken): everything else: the other three optical designs' time-domain runs with their
+receivers' searches and their sensitivity (on that machine, called directly, the optical NRZ reference link's run held 0.71 GB, the
+100G PAM4 pluggable's 1.13 GB and the 200G silicon-photonics pluggable's 1.47 GB), the electrical NRZ reference link's runs, a walk
+through the pulse or of a sheet's link, TDECQ, the micro-ring transmitter's TDEC at up to 64 samples per UI, its
+profile's grid (2 GB), and the NRZ reference links' jitter sweeps. The queue starts jobs in the order they were asked for, each when its class fits: one heavy job at a time, at most three light ones, and
 the running classes within ``--memory-gb``. A light job does not overtake a heavy one that waits for memory. Each job is held to its
 class: one whose processes hold more memory than its class is stopped, and fails with what it held. ``cancel_job`` stops a job's worker
 and every process it started (an engine's pool workers among them).
@@ -214,8 +233,8 @@ The cost gate
 
 ``run`` gives an estimate before anything runs, and says what it is based on: first the times of the same kind of run measured on
 this machine (each finished job adds its time to the workspace), otherwise the package's table of timings measured when this version
-was built (a reference design's receiver search, one walk, a count per million symbols, the sensitivity search's trials, TDECQ; from
-seconds for a short count to some 28 minutes for the pluggable's full-model sensitivity search). A run estimated above
+was built (a reference design's receiver search, one walk, a count per million symbols, the sensitivity search's trials, TDECQ, TDEC; from
+seconds for a short count to some 27 minutes for the micro-ring link's sensitivity with its receiver's search). A run estimated above
 ``--cost-gate-minutes``, or one with no estimate (a link of blocks before its first run of that kind), is refused until the assistant
 asks again with ``accept_cost``, so that it tells you the estimate first. The engines report no progress inside a run: ``job_status``
 gives the phase and the time against the estimate.
@@ -227,7 +246,8 @@ Results
 
 - a reference design: its bit error ratio against its target, its slicer margin second;
 - an optical link: the bit error ratio against the target, the received OMA, and with ``sensitivity`` the receiver sensitivity (OMA
-  at the target) and the power margin; TDECQ is the transmitter's own run; the slicer margin comes second;
+  at the target) and the power margin; TDECQ, or TDEC, is the transmitter's own run; the slicer margin comes second;
+- a transmitter's TDEC: each figure with its row's limit and whether it is met (``limits``), the rows not met named in the verdict;
 - a link of blocks or a sheet's link at its settings: its bit error ratio where the walk gives one, the signal's and the noise's
   amplitudes at the decision second;
 - a time-domain count: its errors, its bits, its ratio and its 99 % interval;

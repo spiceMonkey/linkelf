@@ -23,7 +23,8 @@ from linkelf.core.operators.transforms import fit_length
 from linkelf.core.analysis.slicer_noise import response_psd
 
 __all__ = ["jitter_response", "jitter_to_voltage_psd", "JitterPsds", "jitter_psds", "jitter_transfer_highpass", "MovedEye",
-           "moved_pulse_eyes", "moved_pulse_pdf", "pdf_mixture", "BOUNDED_POINTS", "clock_offsets"]
+           "moved_pulse_eyes", "moved_pulse_pdf", "pdf_mixture", "BOUNDED_POINTS", "clock_offsets", "timing_correlation",
+           "kernel_variance", "chain_pdf"]
 
 
 def jitter_response(pulse_v, cursor, samples_per_ui, num_ui, *, dfe_span_ui=None, trim_edge_uis=False):
@@ -218,10 +219,11 @@ def jitter_transfer_highpass(f_hz, timing_psd_ui2_per_hz, f_corner_hz, order=1):
 BOUNDED_POINTS = 33
 
 
-def clock_offsets(dd_ui=0.0, bounded=None):
-    """A clock's offset per UI as the moved pulses take it, ``(values_ui, probabilities)``: a dual-Dirac of +-``dd_ui`` and a bounded
-    uncorrelated jitter's distribution per UI (:func:`~linkelf.core.noise.jitter.timing_distribution` at :data:`BOUNDED_POINTS`;
-    one shaped by a filter is taken by its marginal), independent and added; None with neither.
+def clock_offsets(dd_ui=0.0, bounded=None, *, phases_ui=()):
+    """A clock's offset per UI as the moved pulses take it, ``(values_ui, probabilities)``: a clock path's per-phase offsets
+    (``phases_ui``, each UI on one of them, as many UIs on each), a dual-Dirac of +-``dd_ui``
+    and a bounded uncorrelated jitter's distribution per UI (:func:`~linkelf.core.noise.jitter.timing_distribution` at
+    :data:`BOUNDED_POINTS`; one shaped by a filter is taken by its marginal), independent and added; None with none.
 
     Examples
     --------
@@ -233,10 +235,15 @@ def clock_offsets(dd_ui=0.0, bounded=None):
     (66, 0.002634)
     >>> clock_offsets() is None
     True
+    >>> clock_offsets(phases_ui=(0.03, -0.01, -0.01, -0.01))
+    (array([ 0.03, -0.01, -0.01, -0.01]), array([0.25, 0.25, 0.25, 0.25]))
     """
     from linkelf.core.noise.jitter import timing_distribution
 
     parts = []
+    if len(phases_ui):
+        c = np.asarray(phases_ui, dtype=float).ravel()
+        parts.append((c, np.full(c.size, 1.0 / c.size)))
     if dd_ui:
         parts.append((np.array([-float(dd_ui), float(dd_ui)]), np.array([0.5, 0.5])))
     if bounded is not None and float(bounded.amplitude):
@@ -531,3 +538,235 @@ def moved_pulse_pdf(pulse_v, cursor, samples_per_ui, n_levels, bin_v, **moves) -
     ([-0.25, 0.0], [0.5, 0.5])
     """
     return pdf_mixture(moved_pulse_eyes(pulse_v, cursor, samples_per_ui, n_levels, bin_v, **moves))
+
+
+# ------------------------------------------------------------------ each offset through its own kernel
+
+def timing_correlation(f_hz, psd_ui2_per_hz, f_baud_hz, n_lags, weight=None) -> np.ndarray:
+    """The autocorrelation of a per-UI timing offset drawn from a spectrum: R(d) = E[tau_k tau_(k+d)], UI^2, d = 0 .. n_lags - 1.
+
+    A clock draws one offset per UI, so the offsets' spectrum lies within 0 to f_b / 2, where a one-sided table S (UI^2/Hz) gives
+    R(d) = int_0^(f_b / 2) S(f) W(f) cos(2 pi f d / f_b) df, with W an optional power transfer (a clock recovery's |1 - H|^2). The
+    table is read as :func:`~linkelf.core.noise.phase_noise.spectrum_variance` reads one, so R(0) is the variance a walk takes of
+    it; a table past f_b / 2 is folded into the band by the caller first (the band rule,
+    :func:`~linkelf.core.noise.jitter.fold_to_band`). White jitter of sigma per UI is the flat table 2 sigma^2 / f_b: sigma^2 at
+    lag 0 and nothing at the others.
+
+    Parameters
+    ----------
+    f_hz, psd_ui2_per_hz : array_like
+        The table.
+    f_baud_hz : float
+    n_lags : int
+        At least 1.
+    weight : callable, optional
+        ``weight(f) -> array``, a power transfer.
+
+    Returns
+    -------
+    numpy.ndarray
+        R(0) .. R(n_lags - 1).
+
+    Examples
+    --------
+    >>> r = timing_correlation([0.0, 5e9], [2 * 0.01 ** 2 / 1e10] * 2, 1e10, 3)        # white: 1e-4 UI^2 at lag 0 only
+    >>> round(float(r[0]) / 1e-4, 9), bool(np.all(np.abs(r[1:]) < 1e-9))
+    (1.0, True)
+    """
+    from linkelf.core.noise.phase_noise import spectrum_variance
+
+    if int(n_lags) < 1:
+        raise ValueError("n_lags is at least 1")
+    nyq = float(f_baud_hz) / 2
+    out = np.zeros(int(n_lags))
+    out[0] = spectrum_variance(f_hz, psd_ui2_per_hz, 0.0, nyq, weight)
+    for d in range(1, int(n_lags)):
+        def w(f, d=d):
+            g = np.cos(2 * np.pi * np.asarray(f, dtype=float) * d / float(f_baud_hz))
+            return g if weight is None else g * np.asarray(weight(f), dtype=float).real
+        out[d] = spectrum_variance(f_hz, psd_ui2_per_hz, 0.0, nyq, w)
+    return out
+
+
+def _autocorrelation(x, d) -> float:
+    return float(np.dot(x[: x.size - d], x[d:])) if d < x.size else 0.0
+
+
+def kernel_variance(slope_v_per_ui, weights, correlation_ui2, symbol_power) -> float:
+    """The variance of a timing offset's voltage error at a decision, offset by offset through a kernel, to first order.
+
+    The error is e = sum_k tau_k u_k z_k, with z_k = sum_m b_m a_(k+m) a moving sum of the symbols (variance ``symbol_power`` each,
+    independent): a transmitter that moves each symbol's pulse (b = 1, u the pulse's slope h_J at the instant, Equation (93A-28)),
+    one that moves its transitions (b = 1, -1 and u the step response's slope: the steps a_k - a_(k-1)), one whose jitter moves the
+    UIs of its Tx FFE's output (b the FFE's taps, or their steps), or a sampler ahead of a symbol-spaced Rx FFE (u the taps, b the
+    pulse's slope ahead of the FFE: each tap's sample moved by its own offset). With the offsets' autocorrelation R (independent of
+    the symbols), Var e = sigma_X^2 sum_d R(d) R_u(d) R_b(d) over the lags d both kernels span, R_x the autocorrelation of x. With b
+    of one tap it is sigma_X^2 R(0) sum u^2, the annexes' term, whatever the jitter's spectrum; with b = 1, -1 and white jitter it is
+    2 sigma_X^2 sigma^2 sum u^2, and in general 2 sigma_X^2 sum u^2 (R(0) - R(1) rho_u), rho_u the slope's own correlation at one
+    UI.
+
+    Parameters
+    ----------
+    slope_v_per_ui, weights : array_like
+        u and b.
+    correlation_ui2 : array_like
+        R(0), R(1), ..., at least as many lags as the shorter of the two kernels has taps.
+    symbol_power : float
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        Too few lags.
+
+    Examples
+    --------
+    >>> kernel_variance([0.5, 0.25], [1.0], [1e-4], 1.0)              # the annexes' term: sigma^2 sum h_J^2
+    3.125e-05
+    >>> round(kernel_variance([0.5, 0.25], [1.0, -1.0], [1e-4, 0.0], 1.0) / 3.125e-05, 9)   # transitions, white: twice
+    2.0
+    >>> round(kernel_variance([0.5, 0.25], [1.0, -1.0], [1e-4, 1e-4], 1.0) / 3.125e-05, 9)  # slow: the pulse's slope's, 0.375
+    1.2
+    """
+    u, b = _vector(slope_v_per_ui).astype(float), _vector(weights).astype(float)
+    r = _vector(correlation_ui2).astype(float)
+    span = min(u.size, b.size)
+    if r.size < span:
+        raise ValueError(f"the offsets' correlation is needed at {span} lags, and {r.size} are given")
+    total = r[0] * _autocorrelation(u, 0) * _autocorrelation(b, 0)
+    for d in range(1, span):
+        total += 2 * r[d] * _autocorrelation(u, d) * _autocorrelation(b, d)
+    return float(symbol_power) * float(total)
+
+
+def _shift_add(dst, src, k, w) -> None:
+    """dst += w * src shifted by k bins (positive: up), on one grid."""
+    if k >= 0:
+        dst[k:] += w * src[: src.size - k] if k else w * src
+    else:
+        dst[: dst.size + k] += w * src[-k:]
+
+
+def chain_pdf(base_v, moved_v, weights, probabilities, levels, bin_v, *, drop_small_cursors=False, fixed=None) -> BinnedPdf:
+    """The PDF of sum_i a_i (base_i + sum_m b_m D[t_(i-m), i - m]): symbols a_i, independent and equally likely over ``levels``,
+    each weighted by its unmoved value and by the moves of the offsets t_k that reach it, the offsets independent from index to
+    index, each of ``probabilities`` over the rows of ``moved_v``.
+
+    A transmitter that moves its transitions shares each offset between the two symbols either side of its edge (b = 1, -1): the
+    distribution is a chain over the shared offsets, not a product of independent terms per symbol. It is built exactly: a state
+    holds the last len(b) - 1 offsets, and each index convolves each state's PDF with its symbol's levels at the coefficient its
+    offsets give, so the support is the true bound. With b of one tap it is the moved pulses' independent form; with no move it is
+    :func:`~linkelf.core.operators.distributions.pdf_peak_distortion` of ``base_v``. ``D`` holds the exact moved values (a pulse or
+    step response read where the offset puts it, less its unmoved value), so no expansion is taken.
+
+    Indices whose coefficient rounds to the same bins for every level over every state's range (among them every index of a
+    deterministic offset, one row of ``D``) are taken by that one coefficient, by the peak distortion; the chain runs over the
+    stretch between the first and the last that move.
+
+    Parameters
+    ----------
+    base_v : array_like
+        The unmoved coefficient of each index, V for a symbol of level 1.
+    moved_v : array_like
+        ``D``, (P, N): the move of index k's response for each of the P offsets.
+    weights : array_like
+        b, the symbols' filter (B taps).
+    probabilities : array_like
+        Each offset's probability (P).
+    levels : array_like
+        The symbols' levels.
+    bin_v : float
+    drop_small_cursors : bool, default False
+        Verification switch (``noise-small-cursor-drop``), passed to
+        :func:`~linkelf.core.operators.distributions.pdf_peak_distortion` for the indices that no offset moves and no pattern holds.
+        True removes cursors of at most one bin.
+    fixed : dict, optional
+        ``{index: level}``: symbols held at a level, the law conditional on them (an error ratio's patterns); the
+        other symbols over ``levels`` as before.
+
+    Returns
+    -------
+    BinnedPdf
+
+    Examples
+    --------
+    One transition's offset of +-1 shared by two symbols of +-1, the step's move 0.5 either way: the two coefficients are 0.5 t and
+    -0.5 t, so the sum is 0 or +-1, never +-0.5, which two independent offsets would give.
+
+    >>> q = chain_pdf([0.0, 0.0], [[-0.5, 0.0], [0.5, 0.0]], [1.0, -1.0], [0.5, 0.5], [-1.0, 1.0], 0.5)
+    >>> q.x_v[q.y > 0].tolist(), q.y[q.y > 0].tolist()
+    ([-1.0, 0.0, 1.0], [0.25, 0.5, 0.25])
+
+    The same with the first symbol held at +1: the second is +1 (no step, 0) or -1 (a step of 2, moved +-0.5 each way, +-1).
+
+    >>> q = chain_pdf([0.0, 0.0], [[-0.5, 0.0], [0.5, 0.0]], [1.0, -1.0], [0.5, 0.5], [-1.0, 1.0], 0.5, fixed={0: 1.0})
+    >>> q.x_v[q.y > 0].tolist(), q.y[q.y > 0].tolist()
+    ([-1.0, 0.0, 1.0], [0.25, 0.5, 0.25])
+    """
+    base = _vector(base_v).astype(float)
+    D = np.atleast_2d(np.asarray(moved_v, dtype=float))
+    b = _vector(weights).astype(float)
+    p = _vector(probabilities).astype(float)
+    lv = _vector(levels).astype(float)
+    P, N = D.shape
+    if p.size != P or base.size != N:
+        raise ValueError("the moves' table is (offsets, indices), as many offsets as probabilities and indices as base values")
+    p = p / p.sum()
+    B = b.size
+    n = N + B - 1                                                         # the last offsets reach B - 1 indices past the table
+    base = np.r_[base, np.zeros(B - 1)]
+    Dp = np.r_["1", D, np.zeros((P, B - 1))]
+    held = {} if fixed is None else {int(k): float(v) for k, v in dict(fixed).items() if 0 <= int(k) < n}
+    # each index's coefficient over every offset window lies in [lo, hi]; it moves if any level rounds otherwise there
+    lo, hi = base.copy(), base.copy()
+    for m_ in range(B):
+        part = b[m_] * Dp[:, : n - m_]
+        lo[m_:] += part.min(axis=0)
+        hi[m_:] += part.max(axis=0)
+    level_at = [np.array([held[i]]) if i in held else lv for i in range(n)]
+    a_max = float(np.max(np.abs(lv)))
+    moves = np.array([np.any(round_half_away(level_at[i] * lo[i] / bin_v) != round_half_away(level_at[i] * hi[i] / bin_v))
+                      for i in range(n)], dtype=bool)
+    one = (lo + hi) / 2                                                   # an index that does not move: its one coefficient
+    # a held index that does not move adds its own level's value, rounded as the peak distortion rounds each cursor
+    shift = sum(int(round_half_away(held[i] * one[i] / bin_v)) for i in held if not moves[i])
+    free = np.array([i not in held for i in range(n)], dtype=bool)
+    if not np.any(moves):
+        q = pdf_peak_distortion(one[free], lv.size, bin_v, drop_small_cursors=drop_small_cursors, levels=lv) if np.any(free) \
+            else pdf_delta(bin_v)
+        return BinnedPdf(int(q.min_bin) + shift, q.y, bin_v)
+    on = np.flatnonzero(moves)
+    i0, i1 = int(on[0]), int(on[-1])
+    outside = free.copy()
+    outside[i0:i1 + 1] = False
+    rest = one[outside]
+    still = pdf_peak_distortion(rest, lv.size, bin_v, drop_small_cursors=drop_small_cursors, levels=lv) if rest.size else pdf_delta(bin_v)
+    still = BinnedPdf(int(still.min_bin) + shift - sum(int(round_half_away(held[i] * one[i] / bin_v)) for i in held
+                                                       if not moves[i] and i0 <= i <= i1), still.y, bin_v)
+    # the chain over i0 .. i1: a state is the window of the last B - 1 offsets (index i - B + 1 .. i - 1), drawn independently
+    states = [()] if B == 1 else [tuple(s) for s in np.ndindex(*([P] * (B - 1)))]
+    index = {s: j for j, s in enumerate(states)}
+    reach = int(np.sum(np.ceil(a_max * np.maximum(np.abs(lo[i0:i1 + 1]), np.abs(hi[i0:i1 + 1])) / bin_v + 0.5))) + 1
+    width = 2 * reach + 1
+    pdf = np.zeros((len(states), width))
+    for s in states:
+        pdf[index[s], reach] = float(np.prod([p[x] for x in s])) if s else 1.0
+    for i in range(i0, i1 + 1):
+        new = np.zeros_like(pdf)
+        at = level_at[i]
+        for s in states:
+            src = pdf[index[s]]
+            if not src.any():
+                continue
+            for q_ in range(P):
+                window = (*s, q_)                                         # offsets of index i - B + 1 .. i
+                g = base[i] + sum(b[m_] * Dp[window[B - 1 - m_], i - m_] for m_ in range(B) if i - m_ >= 0)
+                dst = new[index[window[1:]]]
+                for k in round_half_away(at * g / bin_v).astype(np.int64):
+                    _shift_add(dst, src, int(k), p[q_] / at.size)
+        pdf = new
+    y = pdf.sum(axis=0)
+    return pdf_convolve(BinnedPdf(-reach, y, bin_v), still)

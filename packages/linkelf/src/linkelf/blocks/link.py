@@ -14,7 +14,10 @@ A link is a small graph:
 - **feeds**: side chains into a block's named second input, ``{"mzm.carrier": ("laser", "coupler")}``: an
   external modulator's carrier comes from a laser and a coupler. A side chain starts with a source, a block that takes no
   input, and its blocks are on no other path. :meth:`add_feed` adds one, and ``Link.chain(..., feeds=...)`` builds a link
-  with them.
+  with them. A side chain may instead carry an aggressor's own symbols (``add_feed(..., symbols_of=...)``): it
+  starts with a block that takes symbols, a transmitter, and the time-domain engine gives it the symbols that aggressor's path
+  sends, so a block on the victim's light driven by a neighbour's data (a transmit bus's other modulator rings) is driven by
+  the same data as that neighbour's own path.
 
 **Domains.** Every block says what it takes and gives, V, A or an optical field (``input_domain`` and ``output_domain``
 of :class:`~linkelf.blocks.base.Block`). A link checks every connection when it is built, the through path, each
@@ -32,11 +35,10 @@ given:
 
 - the **time-domain engine** runs the blocks' process views in signal order, chunk by chunk, and counts errors
   (:class:`~linkelf.engines.timedomain.engine.TimeDomainEngine`);
-- the **statistical engine** walks the blocks' stages to a COM figure: through the pulse while every curve of the link is
-  linear (:func:`~linkelf.engines.statistical.walk.walk`); by its symbol patterns where one is not, an optical link's square
-  law or a driver's compression (:func:`~linkelf.engines.statistical.patterns.pattern_walk`); or, asked with
-  ``nonlinear="linearized"``, by the labelled linearized screen (:func:`~linkelf.engines.statistical.patterns.linearized_walk`).
-  A block that only the time domain can run is refused, by name;
+- the **statistical engine** walks the blocks' stages to a COM figure through the pulse, which describes a link while every
+  curve of it is linear (:func:`~linkelf.engines.statistical.walk.walk`). A link with any other curve, an optical link's square
+  law or a driver's compression, is refused with its curved blocks named, and so is a block that only the time
+  domain can run: the time-domain engine runs both;
 - a **sheet's link**, the one :func:`~linkelf.system.reference.reference_link` builds from a COM config sheet and its channel
   files, is lowered by the statistical engine's run to the sheet's setup (:func:`~linkelf.system.lower.lower`), whose search
   of the reference receiver's settings is the sheet's.
@@ -72,41 +74,24 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 from dataclasses import dataclass, field
 from typing import Literal, Mapping
 
+import numpy as np
+
+from linkelf.blocks.analog import TxFrontEndDoubleCountWarning
 from linkelf.blocks.base import NETWORK_VIEWS, Block
-from linkelf.blocks.network import NetworkSection
+from linkelf.blocks.network import FrontEndBeyondDataWarning, NetworkSection
+from linkelf.blocks.optical.detection import FrontEndDoubleCountWarning
 from linkelf.blocks.spec import decode, encode
+from linkelf.warn import LinkElfWarning
 
 __all__ = ["AggressorPath", "SettingRoute", "NetworkSpan", "Link", "LinkError"]
 
 
 class LinkError(ValueError):
     """A link that cannot be run as asked; the message lists every problem found."""
-
-
-def _warn_hold_delay(before: Mapping, after: Mapping, grouped: Mapping) -> None:
-    """Warn where settings move a transmitter's jittered hold (its ``delay_samples``, which its jitter turns on or off) while a
-    sampler of the link keeps its phase (:class:`~linkelf.blocks.transmitter.PamTransmitter`, "The hold's
-    delay")."""
-    moved = [(n, int(before[n].delay_samples), int(after[n].delay_samples)) for n in grouped
-             if n in before and hasattr(before[n], "has_jitter") and isinstance(getattr(before[n], "delay_samples", None), int)
-             and before[n].delay_samples != after[n].delay_samples]
-    if not moved:
-        return
-    kept = [s for s, b in after.items() if hasattr(b, "phase_samples") and "phase_samples" not in grouped.get(s, {})]
-    if not kept:
-        return
-    import warnings
-
-    for name, old, new in moved:
-        m = int(after[name].timebase.samples_per_ui)
-        warnings.warn(f"{name}: its jitter turned {'on' if new > old else 'off'} moves its hold by {new - old:+d} samples "
-                      f"({(new - old) / m:+g} UI), and the sampler {', '.join(kept)} keeps its phase, so it samples "
-                      f"{abs(new - old) / m:g} UI {'early' if new > old else 'late'}: move it by {new - old:+d} samples "
-                      f"('{kept[0]}.phase_samples' in the same settings), as the system's builders place it from the transmitter's "
-                      "delay_samples", UserWarning, stacklevel=3)
 
 
 @dataclass(frozen=True)
@@ -180,6 +165,343 @@ def _views(el) -> frozenset:
     return getattr(el, "views", frozenset())
 
 
+#: a circuit TIA's Norton source at least this many times its R_F, and its load at most 1 / this of the source
+_CIRCUIT_SOURCE_MIN_R_F = 100.0
+
+
+def _circuit_tia_problems(link: "Link") -> list[str]:
+    """Why a TIA built from its circuit cannot end the network section it ends.
+
+    The circuit's Z_T and its noise gains hold for a high-impedance current source at its summing node with every capacitance in its
+    C_T (:class:`~linkelf.core.signal.analog.tia_circuit.ShuntFeedbackTia`). A section before it is that source only when it has no
+    pieces, its source is a Norton :class:`~linkelf.blocks.network.TxPort` with no capacitance, not read from a file, and of at
+    least 100 R_F, and its load (the TIA's ``input_port`` or an RxPort before it) has no capacitance, no file and at most 1 % of the
+    source's resistance, so the source keeps at most 1 % of the current. Anything else changes the source admittance the circuit's
+    transfer and noise depend on, which the circuit does not take: the form. A circuit TIA after a block that
+    gives a current (a photodiode) ends no section and is not checked."""
+    out = []
+    for path in (link.through, *(a.blocks for a in link.aggressors)):
+        names = tuple(path)
+        for span in link._spans_of("", names):
+            stop = names.index(span.names[-1]) + 1
+            el = link.blocks.get(names[stop]) if stop < len(names) else None
+            circuit = getattr(el, "circuit", None)
+            if circuit is None:
+                continue
+            if getattr(el, "pin_form", False):
+                # referred to its pin: any section, ended at its own port, whose impedance is the circuit's Z_in
+                if span.load is not el.input_port:
+                    out.append(f"{el.name!r} is built from its circuit referred to its pin, so the section {span.section_name!r} must end "
+                               f"at its own port, the circuit's Z_in; the RxPort block {span.load.name!r} before it would end it instead: "
+                               "take that block out")
+                continue
+            why = []
+            src, load = span.source, span.load
+            r_s = None                                          # the Norton source's resistance, where it has one
+            if src is None or getattr(src, "kind", "") != "norton":
+                why.append("its source is not a Norton TxPort (a current source)")
+            elif getattr(src, "path", None) is not None:
+                why.append(f"its source {src.name!r} is read from a file")
+            else:
+                r_s = float(getattr(src, "r_ohm", None) or 0.0)
+                if float(getattr(src, "c_f", 0.0) or 0.0) > 0:
+                    why.append(f"its source {src.name!r} carries {src.c_f * 1e15:g} fF")
+                if not r_s >= _CIRCUIT_SOURCE_MIN_R_F * circuit.r_f_ohm:
+                    why.append(f"its source {src.name!r} is {r_s:g} ohm, below {_CIRCUIT_SOURCE_MIN_R_F:g} R_F = "
+                               f"{_CIRCUIT_SOURCE_MIN_R_F * circuit.r_f_ohm:g} ohm, so it takes a share of the current")
+            pieces = [m for m in span.names if "two_port" in _views(link.blocks[m]) and getattr(link.blocks[m], "side", "") == ""]
+            if pieces:
+                why.append(f"{', '.join(repr(m) for m in pieces)} lie between the source and the TIA")
+            if load is not None and getattr(load, "path", None) is not None:
+                why.append(f"its load {load.name!r} is read from a file")
+            elif load is not None:
+                if float(getattr(load, "c_f", 0.0) or 0.0) > 0:
+                    why.append(f"its load {load.name!r} carries {load.c_f * 1e15:g} fF")
+                r_l = float(getattr(load, "r_ohm", None) or 0.0)
+                if r_s is not None and r_l > r_s / _CIRCUIT_SOURCE_MIN_R_F:
+                    why.append(f"its load {load.name!r} is {r_l:g} ohm, above 1 % of its source's {r_s:g} ohm, so the source "
+                               "takes a share of the current")
+            if why:
+                out.append(f"{el.name!r} is built from its circuit, whose transfer and noise hold for a high-impedance current source "
+                           f"at its summing node with every capacitance in its C_T, and the section {span.section_name!r} it ends is "
+                           f"not that: {'; '.join(why)}. Give it a Norton TxPort of at least {_CIRCUIT_SOURCE_MIN_R_F:g} R_F with no "
+                           "capacitance, no pieces, and a load with no capacitance and at most 1 % of the source's resistance (the "
+                           "photodiode's and the input's capacitance in the circuit's c_pd_f and c_in_f), or a behavioural TIA; or "
+                           "refer the circuit to its pin, Tia.from_shunt_feedback(..., port=...) with no photodiode capacitance in it, "
+                           "which takes any section")
+    return out
+
+
+#: how far a stated loading may differ from the next block's input capacitance before the link says so
+LOADING_MISMATCH_RTOL = 1e-9
+
+
+def _resolved_loadings(link: "Link") -> tuple[dict, list]:
+    """Each block's loading taken from the next block's input on the through path, from the last block back:
+    a block with a ``loading`` field still None is given the next block's ``input_load_f``, the capacitance its circuit
+    presents (the topology contract's member); a stated loading that differs from it is kept and said, ``(block's name, text)``.
+    Only where the next block has a circuit offering a capacitance above 0. A loading is filled only on a block of its system level
+    (no circuit yet), for :meth:`with_circuit <linkelf.blocks.analog.Ctle.with_circuit>` to derive from; a block with a circuit keeps
+    it (one given by its values holds its own C_L; one derived holds the loading it was derived for, compared here)."""
+    out, said = {}, []
+    names = link.through
+    for k in range(len(names) - 2, -1, -1):
+        here = out.get(names[k], link.blocks[names[k]])
+        nxt = out.get(names[k + 1], link.blocks[names[k + 1]])
+        make = getattr(here, "_loading_for", None)
+        c_next = getattr(nxt, "input_load_f", None)
+        if make is None or c_next is None or not c_next > 0:
+            continue
+        if here.loading is None:
+            if getattr(here, "circuit", None) is None:      # a circuit given by its values holds its own C_L: left as it is
+                out[here.name] = dataclasses.replace(here, loading=make(c_next))
+        else:
+            stated = float(here._loading_capacitance())
+            if abs(stated - c_next) > LOADING_MISMATCH_RTOL * c_next:
+                said.append((here.name, f"{here.name}: its stated loading, {stated:.6g} F, is not what {nxt.name}'s input presents, "
+                                        f"{c_next:.6g} F (its input_load_f); the stated value is kept"))
+    return out, said
+
+
+def _pin_sources(link: "Link") -> tuple[dict, list]:
+    """Each TIA referred to its pin at the end of a network section, given what its pin sees looking back: the
+    section's pieces closed by its source, for its noise; and ``(TIA's name, text)`` for each whose source side is read from files
+    whose data end below its front end's -3 dB point or resonance (:class:`~linkelf.blocks.network.FrontEndBeyondDataWarning`).
+    Empty where there is none, which is every link without a pin-form TIA."""
+    if not any(getattr(b, "pin_form", False) for b in link.blocks.values()):
+        return {}, []
+    from linkelf.blocks.network import _SourceSide
+
+    out, said = {}, []
+    for path in (link.through, *(a.blocks for a in link.aggressors)):
+        names = tuple(path)
+        for span in link._spans_of("", names):
+            stop = names.index(span.names[-1]) + 1
+            el = link.blocks.get(names[stop]) if stop < len(names) else None
+            if not getattr(el, "pin_form", False) or span.load is not el.input_port:
+                continue
+            pieces = tuple(link.blocks[m] for m in span.names if "two_port" in _views(link.blocks[m]))
+            z0 = float(getattr(span.source, "z0_ohm", None) or getattr(el.input_port, "z0_ohm", 50.0))
+            side = _SourceSide(pieces, span.source, z0, span.section_name, 0.5 / el.timebase.dt_s)
+            out[el.name] = el.at_source(side)
+            text = _front_end_beyond_data(el, side, span.source)
+            if text is not None:
+                said.append((el.name, text))
+    return out, said
+
+
+def _front_end_beyond_data(tia, side, source) -> str | None:
+    """:class:`~linkelf.blocks.network.FrontEndBeyondDataWarning`'s text for a pin-form TIA whose source side is read from files
+    whose data end below its front end's -3 dB point or its resonance, else None. The front end
+    is the photocurrent's response to the TIA's output, the section's transfer to the TIA's pin times its transimpedance, read on
+    the files' data alone (no extension): its -3 dB point is beyond them where it has not fallen 3 dB from its lowest point by the
+    last, its resonance where it is still rising there."""
+    grid = side._measured()
+    if grid is None or grid.size < 2:
+        return None
+    from linkelf.blocks.network import network_section
+
+    f = np.asarray(grid, dtype=float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        h = np.abs(network_section(side.pieces, source, tia.input_port, f).h * tia.z_t(f))
+    if not (np.isfinite(h).all() and h[0] > 0):
+        return None
+    reasons = []
+    if not (h < h[0] / math.sqrt(2.0)).any():
+        reasons.append(f"its -3 dB point (the response {20 * math.log10(h[-1] / h[0]):+.2f} dB at the data's end)")
+    if h[-1] > h[-2]:
+        reasons.append("its resonance (the response still rising at the data's end)")
+    if not reasons:
+        return None
+    return (f"{tia.name}: its source side's file data end at {f[-1] / 1e9:g} GHz, below its front end's "
+            f"{' and '.join(reasons)}: beyond them the response and the TIA's noise rest on the files' extension by the section's "
+            "rules, not on data; give files whose data reach past both")
+
+
+def _front_end_double_counts(link: "Link") -> list[tuple]:
+    """``(photodiode, text)`` for each place a photodiode's or a TIA's front end is given twice (the
+    pairings are :class:`~linkelf.blocks.optical.FrontEndDoubleCountWarning`'s)."""
+    from linkelf.blocks.optical.detection import Photodetector
+
+    out = []
+    for path in (link.through, *(a.blocks for a in link.aggressors)):
+        names = tuple(path)
+        spans = {s.names[0]: s for s in link._spans_of("", names)}
+        for i, n in enumerate(names):
+            pd = link.blocks.get(n)
+            if not isinstance(pd, Photodetector) or pd.bypass:
+                continue
+            nxt = names[i + 1] if i + 1 < len(names) else None
+            span = spans.get(nxt)
+            if span is None and isinstance(link.blocks.get(nxt), NetworkSection):
+                continue                                 # its section is built: it was checked as its pieces
+
+            def say(text, pd=pd):
+                out.append((pd, text))
+
+            src = span.source if span is not None else None
+            after = None
+            if span is not None:
+                stop = names.index(span.names[-1]) + 1
+                after = link.blocks.get(names[stop]) if stop < len(names) else None
+            elif nxt is not None:
+                after = link.blocks.get(nxt)
+            port_c = float(getattr(src, "c_f", 0.0) or 0.0) if src is not None and getattr(src, "path", None) is None else None
+            if pd.c_pd_f is None:
+                if pd.bandwidth_hz is not None and pd.transit_time_s is None and src is not None and (port_c is None or port_c > 0):
+                    held = "a file" if port_c is None else f"{port_c * 1e15:g} fF"
+                    say(f"{pd.name}: its bandwidth_hz is the lumped form, RC and transit time as one, and the section after it has "
+                               f"its source {src.name!r} holding {held}: the diode's RC is counted twice. Give the photodiode its circuit "
+                               "(c_pd_f, r_sh_ohm, and bandwidth_hz as its total into 50 ohm) and its port from "
+                               "output_circuit(), or a port with no capacitance")
+            else:
+                if src is None or getattr(src, "kind", "") != "norton":
+                    if pd.c_pd_f > 0:
+                        say(f"{pd.name}: it holds its circuit (c_pd_f {pd.c_pd_f * 1e15:g} fF) but no Norton port after it carries "
+                                   "it, so C_PD is left out: put its output_circuit() right after it")
+                elif port_c is None or not (np.isclose(port_c, pd.c_pd_f, rtol=1e-12, atol=0.0)
+                                            and np.isclose(float(src.r_ohm), float(pd.r_sh_ohm), rtol=1e-12, atol=0.0)):
+                    say(f"{pd.name}: its circuit (c_pd_f {pd.c_pd_f * 1e15:g} fF, r_sh_ohm {pd.r_sh_ohm:g}) is not its port "
+                               f"{src.name!r}'s ({'a file' if port_c is None else f'{port_c * 1e15:g} fF, {float(src.r_ohm):g} ohm'}): "
+                               "C_PD may be counted twice or not at all; build the port with output_circuit()")
+            circuit = getattr(after, "circuit", None)
+            lumped = pd.c_pd_f is None and pd.transit_time_s is None and pd.bandwidth_hz is not None    # RC and transit as one
+            if circuit is not None and circuit.c_pd_f > 0 and lumped:
+                say(f"{after.name}: its circuit holds a photodiode's capacitance (c_pd_f {circuit.c_pd_f * 1e15:g} fF) and {pd.name} is "
+                    "in its lumped form (bandwidth_hz, RC and transit time as one), whose pole holds the diode's RC too: C_pd in two "
+                    "places. Give the photodiode its transit term alone (transit_time_s), or its circuit (c_pd_f, r_sh_ohm) with the "
+                    "TIA referred to its pin")
+            quoted = getattr(after, "quoted_source", None)
+            if quoted is not None and circuit is None and lumped and span is None:
+                say(f"{after.name}: its figures were quoted with a source ({quoted.c_pd_f * 1e15:g} fF at its pin) and already hold its "
+                    f"capacitance, and {pd.name} is in its lumped form (bandwidth_hz, RC and transit time as one), whose pole holds the "
+                    "diode's RC too: the source's capacitance is counted twice. Give the photodiode its transit term alone "
+                    "(transit_time_s), or give the TIA from its circuit referred to its pin")
+            if circuit is not None and circuit.c_pd_f > 0 and ((pd.c_pd_f or 0.0) > 0 or (port_c or 0.0) > 0):
+                say(f"{after.name}: its circuit holds a photodiode's capacitance (c_pd_f {circuit.c_pd_f * 1e15:g} fF) and {pd.name} "
+                           "holds its own: C_pd in two places. Refer the TIA to its pin (port=..., no c_pd_f) and keep C_PD on the "
+                           "photodiode's port")
+            if quoted is not None and circuit is None:
+                modelled = (port_c or 0.0) > 0 or (pd.c_pd_f or 0.0) > 0 or (span is not None and any(
+                    "two_port" in _views(link.blocks[m]) for m in span.names))
+                if modelled:
+                    c_link = pd.c_pd_f if pd.c_pd_f is not None else port_c
+                    differs = c_link is not None and not np.isclose(c_link, quoted.c_pd_f, rtol=1e-6, atol=0.0)
+                    say(f"{after.name}: its figures were quoted with a source ({quoted.c_pd_f * 1e15:g} fF at its pin"
+                               f"{f', {quoted.l_bond_h * 1e9:g} nH of bond' if quoted.l_bond_h else ''}) and already hold it, and the "
+                               "link models a source before it too, so that source is counted twice"
+                               + (f"; the link's ({c_link * 1e15:g} fF) differs from the quoted one, so the figures do not transfer"
+                                  if differs else "")
+                               + ": give the TIA from its circuit referred to its pin, or leave the source out of the link")
+    return out
+
+
+def _tx_front_end_double_counts(link: "Link") -> list[tuple]:
+    """``(block's name, text)`` for each place a transmitter's front end is given twice (the pairings are
+    :class:`~linkelf.blocks.analog.TxFrontEndDoubleCountWarning`'s): a transmitter's noise per symbol beside the noise of the driver
+    right after it, its own output stage; the transmitter's own edge beside a port's edge on its lane, or right before a driver's
+    response; a driver's response quoted into one load and driving another; quoted with its C_out beside a capacitance on its output
+    port or on the first shunt element of the piece after it (a package's die pad, a shunt capacitance)."""
+    from linkelf.blocks.analog import TxDriver
+    from linkelf.blocks.network import TxPort
+    from linkelf.blocks.transmitter import PamTransmitter
+
+    def edged(tx) -> bool:
+        return isinstance(tx, PamTransmitter) and not tx.bypass and tx.edge is not None and tx.edge.kind != "none"
+
+    def ports(b) -> list:
+        """The Thevenin sources a block of the lane holds: itself, a section's source, its output port."""
+        if b is None or getattr(b, "bypass", False):
+            return []
+        return [x for x in (b, getattr(b, "source", None), getattr(b, "output_port", None)) if isinstance(x, TxPort)]
+
+    out = []
+    for path in (link.through, *(a.blocks for a in link.aggressors)):
+        blocks = [link.blocks.get(n) for n in tuple(path)]
+        for tx, drv in zip(blocks, blocks[1:]):
+            if not (isinstance(tx, PamTransmitter) and isinstance(drv, TxDriver)) or tx.bypass or drv.bypass:
+                continue
+            forms = drv._noise_forms()
+            if tx.tx_noise_rms_v > 0 and forms:
+                given = "noise_rms_v" if tx.noise_rms_v is not None else "snr_tx_db"
+                out.append((drv.name, f"{tx.name}: its noise per symbol ({given}, {tx.tx_noise_rms_v * 1e3:.4g} mV RMS) and the noise of "
+                                      f"{drv.name}, the driver right after it ({', '.join(forms)}), are its output stage's noise at two "
+                                      "levels, and both are drawn and added, so the same noise may be counted twice: keep one ("
+                                      "under the rule)"))
+            if edged(tx) and drv.sparams is None:
+                out.append((drv.name, f"{tx.name}: its own edge (PamTransmitter.edge, {tx.edge.kind}) and the response of {drv.name}, "
+                                      f"the driver right after it ({drv.response}, {drv.bandwidth_hz / 1e9:.4g} GHz), both act on its "
+                                      "waveform: if the driver is the transmitter's own output stage (a DSP's driver), its response "
+                                      "already holds that stage's edge, so the edge is counted twice: keep one"))
+            pole = getattr(tx.tx_ffe, "pole_hz", None) if getattr(tx.tx_ffe, "node_sos", None) is not None else None
+            if pole is not None and drv.sparams is None:
+                out.append((drv.name, f"{tx.name}: the output node's pole of its driver's FFE {tx.tx_ffe.name} (DriverFfe.pole_hz, "
+                                      f"{pole / 1e9:.4g} GHz) and the response of {drv.name}, the driver right after it ({drv.response}, "
+                                      f"{drv.bandwidth_hz / 1e9:.4g} GHz), both act on its waveform: if the driver is that output stage, "
+                                      "its response already holds the node's pole, so the pole is counted twice: keep one ("
+                                      "under train E's rule)"))
+        seen = set()
+        for tx in (b for b in blocks if edged(b)):
+            for port in (x for b in blocks for x in ports(b)):
+                if port.edge is not None and (tx.name, port.name) not in seen:
+                    seen.add((tx.name, port.name))
+                    out.append((port.name, f"{tx.name}: its own edge (PamTransmitter.edge, {tx.edge.kind}) and the edge of port "
+                                           f"{port.name} (TxPort.edge, T_r {port.edge.t_r_ns * 1e3:.4g} ps) both act on its waveform, so "
+                                           "the edge is counted twice: keep one, the transmitter's own on PamTransmitter.edge (a port's "
+                                           "edge is a sheet's reference link's, whose transmitter holds none)"))
+        for drv, nxt in zip(blocks, blocks[1:] + [None]):
+            q = getattr(drv, "quoted_load", None) if isinstance(drv, TxDriver) and not drv.bypass else None
+            if q is None:
+                continue
+            driven = list({id(x): x for x in ([drv.output_port] if isinstance(drv.output_port, TxPort) else []) + ports(nxt)}.values())
+            for port in driven:
+                r = float(np.max(np.asarray(port.r_ohm, dtype=float)))
+                if not math.isclose(r, q.r_ohm, rel_tol=1e-9):
+                    out.append((port.name, f"{drv.name}: its response was quoted into {q.r_ohm:g} ohm per leg (quoted_load), and port "
+                                           f"{port.name} is {r:g} ohm: the response's poles, set by its output against the quote's load, "
+                                           f"are taken at another load: quote it into {r:g} ohm, or give the port the quote's"))
+            if not q.holds_c_out:
+                continue
+            for port in driven:
+                if port.c_f:
+                    out.append((port.name, f"{drv.name}: its response was quoted into {q.r_ohm:g} ohm with its own C_out on its pad "
+                                           f"(quoted_load), and port {port.name} carries {port.c_f * 1e15:.4g} fF beside it, so C_out is "
+                                           "counted twice: keep the port's capacitance at 0, or quote the response without C_out "
+                                           "(QuotedLoad(holds_c_out=False)) (the twin of the "
+                                           "quoted source)"))
+            shunt = _first_shunt(nxt)
+            if shunt is not None:
+                where, c = shunt
+                out.append((where, f"{drv.name}: its response was quoted into {q.r_ohm:g} ohm with its own C_out on its pad (quoted_load), "
+                                   f"and {where}, the first shunt element after it, carries {c * 1e15:.4g} fF beside it, so C_out is "
+                                   "counted twice: leave that capacitance out (the pad is inside the quote), or quote the response "
+                                   "without C_out (QuotedLoad(holds_c_out=False))"))
+    return out
+
+
+def _first_shunt(block) -> tuple | None:
+    """``(name, capacitance)`` of the first shunt element of the piece after a driver, where the link holds it as a number: a
+    package's die pad (its ball where it is turned round) or a shunt capacitance, or the first piece of a section; None where a series
+    element comes first, the piece is a file, or its capacitance is 0."""
+    from linkelf.blocks.network import PackageNetwork, ShuntAdmittance
+
+    if block is None or getattr(block, "bypass", False):
+        return None
+    if isinstance(block, NetworkSection):
+        return _first_shunt(block.blocks[0]) if len(block.blocks) else None
+    if getattr(block, "sparams", None) is not None:
+        return None
+    if isinstance(block, PackageNetwork):
+        c = block.c_ball_f if block.flip else block.c_pad_f
+    elif isinstance(block, ShuntAdmittance):
+        c = block.c_f
+    else:
+        return None
+    c = float(np.max(np.abs(np.asarray(c, dtype=float))))
+    return (block.name, c) if c > 0 else None
+
+
 @dataclass
 class Link:
     """A link: its blocks, by name, and how they connect (the module notes say what each part is).
@@ -189,6 +511,11 @@ class Link:
     a side chain, :meth:`add_adapter` an adaptation algorithm and :meth:`add_route` where an update goes; these change the link
     in place and give it back. Building it checks every connection's domain and every block's transfer curve, and a mismatch
     is a :class:`LinkError` naming both blocks; :meth:`check` lists what an engine needs besides.
+
+    A TIA built from its circuit holds for a high-impedance current source at its summing node with every capacitance in its C_T:
+    building the link refuses a section it ends that is not that source (pieces, a source that is not a Norton port
+    of at least 100 R_F with no capacitance and no file, a load with a capacitance, a file or more than 1 % of the source's
+    resistance).
 
     A link is data. :meth:`with_settings` changes knobs and :meth:`insert`, :meth:`remove` and :meth:`replace` change the blocks,
     each giving a new link with the edit in ``edits``; :meth:`to_spec` and :meth:`from_spec` turn it into plain JSON and back.
@@ -213,6 +540,45 @@ class Link:
     feeds : dict of str to tuple of str
         Side chains into a block's second input: ``"block.input"`` to the chain's block names, a source first.
         Empty: none.
+    feed_symbols : dict of str to str
+        The side chains that carry an aggressor's own symbols (:meth:`add_feed`'s ``symbols_of``): ``"block.input"``
+        to the aggressor's name; such a chain starts with a block that takes symbols. Empty: none.
+
+    Raises
+    ------
+    LinkError
+        A link that cannot be built, with every reason: blocks whose domains or curves do not meet; a TIA built from its circuit
+        (:meth:`Tia.from_shunt_feedback <linkelf.blocks.analog.Tia.from_shunt_feedback>`) at the end of a network section that is not
+        a high-impedance current source at its summing node: a section with pieces, a source that is not a Norton TxPort of at least
+        100 R_F with no capacitance and no file, or a load with a capacitance, a file or more than 1 % of the source's resistance;
+        a TIA built from its circuit referred to its pin whose section ends at an RxPort block before it (its own
+        port, the circuit's Z_in, must end it).
+
+    Warns
+    -----
+    FrontEndDoubleCountWarning
+        A photodiode's or a TIA's front end given twice (:class:`~linkelf.blocks.optical.FrontEndDoubleCountWarning`), once per photodiode and text however often the link is built
+        again on the way to a run (a replace, its sections, its placed noise); a link built anew says it again.
+    LinkElfWarning
+        A block's stated loading (a CTLE's ``loading``) that is not the capacitance the next block's circuit presents at its input;
+        the stated value is kept. A loading not stated, on a CTLE with no circuit yet, is taken from it.
+    FrontEndBeyondDataWarning
+        A TIA referred to its pin whose source side is read from files whose data end below its front end's -3 dB point or
+        resonance (:class:`~linkelf.blocks.network.FrontEndBeyondDataWarning`), once per TIA and
+        text in the same way.
+    TxFrontEndDoubleCountWarning
+        A transmitter's front end given twice (:class:`~linkelf.blocks.analog.TxFrontEndDoubleCountWarning`):
+        a :class:`~linkelf.blocks.transmitter.PamTransmitter`'s noise per symbol beside the noise of a
+        :class:`~linkelf.blocks.analog.TxDriver` right after it, its output stage; the transmitter's own edge beside a port's edge on
+        its lane (a tolerance builder's test link given a transmitter with an edge among them), or right before a
+        driver's response; a driver's response quoted into one load and driving another, or quoted with its C_out beside a
+        capacitance on its output port or on the first shunt element after it (a package's die pad, a shunt capacitance). Once per
+        block and text in the same way.
+
+    Notes
+    -----
+    A TIA built from its circuit referred to its pin at the end of a network section is given what its pin sees, the section's
+    pieces closed by its source (:meth:`Tia.at_source <linkelf.blocks.analog.Tia.at_source>`), for its noise.
 
     Examples
     --------
@@ -235,12 +601,40 @@ class Link:
     edits: tuple[str, ...] = ()
     adapters: dict = field(default_factory=dict)
     feeds: dict = field(default_factory=dict)
+    feed_symbols: dict = field(default_factory=dict)
+    #: what this link has said of its front end, ``(photodiode's name, text)``: shared with the links made from it (a replace, its
+    #: sections, its placed noise), so a link built again on the way to a run says each once, and a link built anew says it again
+    #: (per link, not global)
+    _said: set = field(default_factory=set, repr=False, compare=False)
 
     def __post_init__(self):
         self.feeds = {k: tuple(v) for k, v in self.feeds.items()}
-        problems = self._domain_problems() + self._curve_problems()
+        self.feed_symbols = {str(k): str(v) for k, v in self.feed_symbols.items()}
+        problems = self._domain_problems() + self._curve_problems() + _circuit_tia_problems(self)
         if problems:
             raise LinkError("link cannot be built:\n  - " + "\n  - ".join(problems))
+        attached, beyond = _pin_sources(self)          # what a pin-form TIA's pin sees, for its noise
+        if attached:
+            self.blocks = {n: attached.get(n, b) for n, b in self.blocks.items()}
+        loaded, mismatched = _resolved_loadings(self)  # each block's loading from the next block's input
+        if loaded:
+            self.blocks = {n: loaded.get(n, b) for n, b in self.blocks.items()}
+        for name, text in mismatched:
+            if (name, text) not in self._said:
+                self._said.add((name, text))
+                warnings.warn(text, LinkElfWarning, stacklevel=3)
+        for name, text in beyond:
+            if (name, text) not in self._said:
+                self._said.add((name, text))
+                warnings.warn(text, FrontEndBeyondDataWarning, stacklevel=3)
+        for pd, text in _front_end_double_counts(self):
+            if (pd.name, text) not in self._said:
+                self._said.add((pd.name, text))
+                warnings.warn(text, FrontEndDoubleCountWarning, stacklevel=3)
+        for name, text in _tx_front_end_double_counts(self):
+            if (name, text) not in self._said:
+                self._said.add((name, text))
+                warnings.warn(text, TxFrontEndDoubleCountWarning, stacklevel=3)
 
     @classmethod
     def chain(cls, *blocks: Block, feeds: Mapping[str, list[Block]] | None = None) -> "Link":
@@ -280,8 +674,9 @@ class Link:
         return cls(blocks=named, through=tuple(el.name for el in blocks),
                    feeds={k: tuple(b.name for b in v) for k, v in side.items()})
 
-    def add_feed(self, input: str, blocks: list[Block]) -> "Link":
-        """Feed a block's named second input from a side chain: ``blocks`` in signal order, a source first.
+    def add_feed(self, input: str, blocks: list[Block], *, symbols_of: str | None = None) -> "Link":
+        """Feed a block's named second input from a side chain: ``blocks`` in signal order, a source first, or a block that takes
+        symbols first when the chain carries an aggressor's symbols.
 
         Parameters
         ----------
@@ -289,6 +684,12 @@ class Link:
             ``"block.input"``, an input the block lists in its ``side_inputs``, such as ``"mzm.carrier"``.
         blocks : list of Block
             The side chain, a source first (a block that takes no input, such as a laser), on no other path.
+        symbols_of : str, optional, keyword only
+            The name of an aggressor path of this link, added before: the chain starts with a block that takes
+            symbols, a transmitter, and the time-domain engine gives it the symbols that aggressor's path sends, UI for UI (the
+            same draw, not a copy of its statistics), so a block on the victim's light driven by a neighbour's data is driven by
+            that neighbour's own data. A block in the chain may have a side chain of its own (a ring's carrier). Default None: a
+            source first, as before.
 
         Returns
         -------
@@ -299,9 +700,33 @@ class Link:
         Raises
         ------
         LinkError
-            A name is taken, the input is fed already or is not the block's, or a connection joins two domains; the link
-            does not change.
+            A name is taken, the input is fed already or is not the block's, a connection joins two domains, ``symbols_of``
+            names no aggressor of the link, or the chain does not start as it must (a source; with ``symbols_of``, a block that
+            takes symbols); the link does not change.
+
+        Examples
+        --------
+        >>> from linkelf.blocks import CwLaser, MicroRing, PamTransmitter, Photodetector, Tia, FIRBlock
+        >>> from linkelf.core.types import TimeBase
+        >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=8)
+
+        A transmit bus's neighbour ring on the victim's light, driven by the neighbour's own data:
+
+        >>> ring = lambda name: MicroRing(name, tb, radius_m=5e-6, power_coupling=0.05, round_trip_loss_db=0.3, detuning_hz=-25e9,
+        ...                               resonance_shift_hz_per_v=-4e9)
+        >>> link = Link.chain(PamTransmitter("tx", tb), ring("ring"), Photodetector("pd", tb), Tia("tia", tb, 1e3, 40e9))
+        >>> link = link.add_aggressor("a1", [PamTransmitter("a1_tx", tb), FIRBlock("a1_xt", [0.0], tb)], join_before="ring")
+        >>> link = link.add_feed("ring.carrier", [PamTransmitter("a1_bus_tx", tb), ring("a1_bus_ring")], symbols_of="a1")
+        >>> link = link.add_feed("a1_bus_ring.carrier", [CwLaser("laser", tb)])
+        >>> link.feed_symbols, link.check("time_domain")
+        ({'ring.carrier': 'a1'}, None)
+        >>> link.add_feed("tx.carrier", [PamTransmitter("x", tb)], symbols_of="a9")
+        Traceback (most recent call last):
+        linkelf.blocks.link.LinkError: side chain 'tx.carrier' carries the symbols of 'a9', which is no aggressor of the link; it has ['a1']
         """
+        if symbols_of is not None and symbols_of not in {a.name for a in self.aggressors}:
+            raise LinkError(f"side chain {input!r} carries the symbols of {symbols_of!r}, which is no aggressor of the link; it has "
+                            f"{[a.name for a in self.aggressors]}")
         named = dict(self.blocks)
         for el in blocks:
             if el.name in named:
@@ -309,9 +734,10 @@ class Link:
             named[el.name] = el
         if input in self.feeds:
             raise LinkError(f"{input!r} is fed already")
+        symbols = {**self.feed_symbols, input: str(symbols_of)} if symbols_of is not None else dict(self.feed_symbols)
         fed = dataclasses.replace(self, blocks=named, aggressors=list(self.aggressors), routes=list(self.routes),
-                                  feeds={**self.feeds, input: tuple(el.name for el in blocks)})
-        self.blocks, self.feeds = fed.blocks, fed.feeds
+                                  feeds={**self.feeds, input: tuple(el.name for el in blocks)}, feed_symbols=symbols)
+        self.blocks, self.feeds, self.feed_symbols = fed.blocks, fed.feeds, fed.feed_symbols
         return self
 
     def add_aggressor(self, name: str, blocks: list[Block], join_before: str,
@@ -376,7 +802,7 @@ class Link:
     # editing: each gives a new link
     def _edited(self, edit: str, **changes) -> "Link":
         fresh = {"blocks": dict(self.blocks), "adapters": dict(self.adapters), "aggressors": list(self.aggressors),
-                 "routes": list(self.routes), "feeds": dict(self.feeds)}
+                 "routes": list(self.routes), "feeds": dict(self.feeds), "feed_symbols": dict(self.feed_symbols)}
         return dataclasses.replace(self, **{**fresh, **changes}, edits=(*self.edits, edit))
 
     def with_settings(self, settings: Mapping[str, object]) -> "Link":
@@ -399,14 +825,6 @@ class Link:
         ValueError
             The block has no such knob.
 
-        Warns
-        -----
-        UserWarning
-            A setting turns a transmitter's jitter on or off, which moves its jittered hold's delay
-            (:attr:`PamTransmitter.delay_samples <linkelf.blocks.transmitter.PamTransmitter.delay_samples>`, half a UI by default),
-            while a sampler of the link keeps its phase, so it samples that much early or late; giving the sampler's
-            ``phase_samples`` in the same settings says it was placed for the new delay.
-
         Examples
         --------
         >>> from linkelf.blocks import FIRBlock, Link
@@ -427,7 +845,6 @@ class Link:
         for name, changes in grouped.items():
             home = adapters if name in adapters else blocks
             home[name] = home[name].with_settings(**changes)
-        _warn_hold_delay(self.blocks, blocks, grouped)
         edits = tuple(f"bypass {n}" for n, c in grouped.items() if c.get("bypass"))
         return dataclasses.replace(self, blocks=blocks, adapters=adapters, aggressors=list(self.aggressors), routes=list(self.routes),
                                    edits=(*self.edits, *edits))
@@ -561,7 +978,8 @@ class Link:
                                                             join_before=new(a.join_before)) for a in self.aggressors],
                             routes=[dataclasses.replace(r, source=new(r.source), target=new(r.target))
                                     for r in self.routes],
-                            feeds={fed(k): tuple(new(n) for n in v) for k, v in self.feeds.items()})
+                            feeds={fed(k): tuple(new(n) for n in v) for k, v in self.feeds.items()},
+                            feed_symbols={fed(k): v for k, v in self.feed_symbols.items()})
 
     def to_spec(self) -> dict:
         """The link as plain JSON (:mod:`linkelf.blocks.spec`): ``json.dumps`` takes it as it is.
@@ -577,7 +995,8 @@ class Link:
                 "routes": [dataclasses.asdict(r) for r in self.routes], "edits": list(self.edits),
                 "adapters": [encode(a) for a in self.adapters.values()]}
         if self.feeds:
-            spec["feeds"] = [{"input": k, "blocks": list(v)} for k, v in self.feeds.items()]
+            spec["feeds"] = [{"input": k, "blocks": list(v), **({"symbols_of": self.feed_symbols[k]} if k in self.feed_symbols else {})}
+                             for k, v in self.feeds.items()]
         return spec
 
     @classmethod
@@ -596,7 +1015,8 @@ class Link:
                    [AggressorPath(a["name"], tuple(a["blocks"]), a["join_before"], a["kind"]) for a in spec["aggressors"]],
                    [SettingRoute(**r) for r in spec["routes"]], tuple(spec["edits"]),
                    {a.name: a for a in (decode(x) for x in spec.get("adapters", ()))},
-                   {f["input"]: tuple(f["blocks"]) for f in spec.get("feeds", ())})
+                   {f["input"]: tuple(f["blocks"]) for f in spec.get("feeds", ())},
+                   {f["input"]: f["symbols_of"] for f in spec.get("feeds", ()) if "symbols_of" in f})
 
     # latency
     def route_latency_ui(self, route: SettingRoute) -> int:
@@ -821,6 +1241,8 @@ class Link:
             if units and units[-1][2] == "field":
                 problems.append(f"aggressor {a.name!r} carries an optical field: optical crosstalk is not modelled yet")
         on_paths = {n: "the through path" for n in self.through} | {n: f"aggressor {a.name!r}" for a in self.aggressors for n in a.blocks}
+        problems += [f"{key!r} carries the symbols of {name!r} but is no side chain of the link" for key, name in self.feed_symbols.items()
+                     if key not in self.feeds]
         for key, names in self.feeds.items():
             target, _, inp = key.rpartition(".")
             el = self.blocks.get(target)
@@ -840,7 +1262,11 @@ class Link:
                     problems.append(f"{n!r} is in side chain {key!r} and on {on_paths[n]}: a block is on one path")
                 on_paths.setdefault(n, f"side chain {key!r}")
             units = [(n, self.blocks[n].input_domain, self.blocks[n].output_domain) for n in names if n in self.blocks]
-            if units and units[0][1] is not None:
+            if key in self.feed_symbols:                               # an aggressor's symbols first
+                if units and units[0][1] is None:
+                    problems.append(f"side chain {key!r} carries the symbols of {self.feed_symbols[key]!r} and starts with "
+                                    f"{units[0][0]!r}, a source: a chain that carries symbols starts with a block that takes them")
+            elif units and units[0][1] is not None:
                 problems.append(f"side chain {key!r} starts with {units[0][0]!r}, which takes {units[0][1]}: a side chain starts "
                                 "with a source, such as a laser")
             joined(units, el.side_inputs[inp], f"{target!r} on its input {inp!r}")
@@ -922,7 +1348,8 @@ class Link:
         aggressors = [AggressorPath(a.name, collapsed(a.blocks),
                                     heads[a.join_before].section_name if a.join_before in heads else a.join_before, a.kind)
                       for a in self.aggressors]
-        return Link(blocks, collapsed(self.through), aggressors, list(self.routes), self.edits, dict(self.adapters), dict(self.feeds))
+        return Link(blocks, collapsed(self.through), aggressors, list(self.routes), self.edits, dict(self.adapters), dict(self.feeds),
+                    dict(self.feed_symbols), _said=self._said)
 
     def check(self, engine: Literal["statistical", "time_domain"],
               mode: Literal["open_loop", "closed_loop"] | None = None) -> None:

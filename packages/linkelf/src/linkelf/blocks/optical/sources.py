@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 
 from dataclasses import dataclass, field
 
@@ -12,6 +13,9 @@ import numpy as np
 from linkelf.blocks.base import Block, Knob, ProcessResult
 from linkelf.blocks.linear import ConvolutionFIR, RationalFilter
 from linkelf.blocks.stages import Filter, Source, TransferCurve
+from linkelf.core.noise.optical.laser import _check_laser_profile, _check_rin
+from linkelf.core.noise.phase_noise import PhaseNoiseProfile
+from linkelf.core.noise.streams import _MR_LOWEST
 from linkelf.core.signal.optical.laser import cw_laser_new, cw_laser_read
 from linkelf.core.signal.optical.modulators import ea_curve_at_corner, electro_absorption_phase, electro_absorption_transmission
 from linkelf.core.signal.optical.field import SPEED_OF_LIGHT_M_S, dbm_to_w
@@ -34,7 +38,7 @@ def _components(e: np.ndarray, polarizations: int) -> np.ndarray:
     return e if polarizations == 1 else np.stack([e, np.zeros_like(e)])
 
 
-def _laser_declarations(name: str, linewidth_hz, rin_db_per_hz) -> tuple:
+def _laser_declarations(name: str, linewidth_hz, rin_db_per_hz, phase_noise=None) -> tuple:
     out = []
     if rin_db_per_hz is not None:
         out.append(OpticalNoise(f"{name}.rin", "intensity", rin_db_per_hz, "dB/Hz",
@@ -42,7 +46,35 @@ def _laser_declarations(name: str, linewidth_hz, rin_db_per_hz) -> tuple:
     if linewidth_hz:
         out.append(OpticalNoise(f"{name}.phase", "phase", float(linewidth_hz), "Hz", signal_dependent=False,
                                 note="Wiener phase: variance 2 pi linewidth tau over a time tau"))
+    elif phase_noise is not None:
+        out.append(OpticalNoise(f"{name}.phase", "phase", phase_noise, "dBc/Hz", signal_dependent=False,
+                                note="a phase-noise profile L(f): its frequency noise f^2 S_phi summed into the phase"))
     return tuple(out)
+
+
+def _check_laser_noise(name: str, linewidth_hz, rin_db_per_hz, phase_noise, f_min_hz=None, timebase: TimeBase | None = None) -> None:
+    """A laser's noise as its block takes it: a linewidth or a phase-noise profile (one of them), a RIN that is a number, a pair of
+    increasing frequencies, a callable or a :class:`~linkelf.core.noise.optical.laser.RinProfile`, and a
+    ``phase_noise_f_min_hz`` only with a profile that is not white at every offset, within the stream's range at the block's rate."""
+    if phase_noise is not None:
+        if linewidth_hz:
+            raise ValueError(f"{name}: give the phase noise once, linewidth_hz (a number) or phase_noise (a profile), not both")
+        _check_laser_profile(phase_noise, name)
+    _check_rin(rin_db_per_hz, name)
+    if f_min_hz is None:
+        return
+    if phase_noise is None or phase_noise.white_fm_linewidth_hz is not None:
+        raise ValueError(f"{name}: phase_noise_f_min_hz is the lowest frequency of a shaped phase-noise profile's frequency noise, "
+                         "and " + ("there is no profile" if phase_noise is None else "this profile is white frequency noise at "
+                                   "every offset, drawn exactly as a Wiener phase") + ", so it is not read: leave it None")
+    fs = 1.0 / timebase.dt_s
+    if not (math.isfinite(float(f_min_hz)) and fs * _MR_LOWEST <= float(f_min_hz) <= fs / _N_FFT):
+        raise ValueError(f"{name}: phase_noise_f_min_hz lies between f_s / 2^48 = {fs * _MR_LOWEST:.3g} Hz and f_s / {_N_FFT} = "
+                         f"{fs / _N_FFT:.4g} Hz at its rate, not {f_min_hz!r}")
+
+
+#: the frequency resolution of the laser's shaped RIN and of each band of its profile's frequency-noise stream
+_N_FFT = 4096
 
 
 @dataclass
@@ -65,19 +97,59 @@ class CwLaser(_OpticalPower, Block):
         Vacuum wavelength of the carrier; the chunks carry its frequency c / lambda.
     linewidth_hz : float, default 0
         Lorentzian full width at half maximum: the phase wanders with variance 2 pi linewidth tau over a time tau.
-    rin_db_per_hz : float, pair or callable, optional
-        One-sided relative intensity noise, as :func:`~linkelf.core.signal.optical.laser.cw_laser_field` takes it. None: none.
+    rin_db_per_hz : float, pair, callable or RinProfile, optional
+        One-sided relative intensity noise, as :func:`~linkelf.core.signal.optical.laser.cw_laser_field` takes it: a level in
+        dB/Hz, a pair ``(f_hz, dB/Hz)`` (linear in frequency, held beyond its ends), a callable ``f_hz -> dB/Hz``, or a
+        :class:`~linkelf.core.noise.optical.laser.RinProfile`, the RIN spectrum type (log frequency, held beyond its ends). None: none.
     polarizations : {1, 2}, optional
         Components of the field it gives, the light in the first; None: as :func:`~linkelf.system.config.configure`
         chooses for the link.
     phase0_rad : float, default 0
         Phase of the first sample.
+    phase_noise : PhaseNoiseProfile, optional, keyword only
+        The phase noise as a profile on the optical carrier, in place of ``linewidth_hz``: a
+        :class:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile` from a linewidth
+        (:meth:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile.from_linewidth`) or from a frequency-noise spectrum in
+        Hz^2/Hz (:meth:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile.from_frequency_noise`), extended beyond its points as
+        white frequency noise (``beyond="white_fm"``). Its frequency noise is drawn from f_s / 2^24 to f_s / 2 and summed into
+        the phase (:func:`~linkelf.core.signal.optical.laser.cw_laser_new`); one that is white at every offset draws the
+        linewidth's Wiener phase. None: the linewidth.
+    phase_noise_f_min_hz : float, optional, keyword only
+        The lowest frequency of a shaped profile's frequency noise a run draws, f_s / 2^48 to f_s / 4096 at the block's rate;
+        None: f_s / 2^24. Below it the frequency noise is a slow wander of the carrier that the run leaves out, and a run says so
+        when that part matters (``FrequencyNoiseBandWarning``); a lower one draws it, at the cost of a few slower bands of the
+        stream (:func:`~linkelf.core.noise.streams.multirate_noise_new`). Only with a profile that is not white at every offset.
+
+    Raises
+    ------
+    ValueError
+        Polarizations other than 1 or 2, a wavelength not above 0, a negative linewidth, a linewidth and a phase-noise profile both,
+        a phase-noise profile that is not one, whose rule beyond its points is not white frequency noise or that carries spurs,
+        a RIN that is none of its four forms (a string among them, one that reads as a number too),
+        a RIN pair whose frequencies do not increase or whose two arrays differ in length, and a
+        ``phase_noise_f_min_hz`` with no profile, with a white one, or outside its range.
+
+    Warns
+    -----
+    RinTableRangeWarning
+        When a run starts it, a RIN table (a pair or a profile) held flat beyond its ends inside the run's band (0 to f_s / 2),
+        where that held part, above its last point or below its first, holds more than a tenth of the RIN's variance: the warning
+        says how much (:class:`~linkelf.core.noise.optical.laser.RinTableRangeWarning`).
+    FrequencyNoiseTableRangeWarning
+        When a run starts it, a shaped phase-noise profile's table held as white frequency noise beyond its points inside the band
+        drawn, where that held part holds more than a tenth
+        (:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseTableRangeWarning`).
+    FrequencyNoiseBandWarning
+        When a run starts it, a shaped phase-noise profile whose frequency noise below the lowest frequency drawn holds more than a
+        tenth of the phase's change over the line's coherence delay (:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseBandWarning`).
 
     Notes
     -----
     Its linewidth and RIN are settings (knobs), declared as noise of the block (:class:`OpticalNoise`) and realized by its
-    code. Not modelled: a relaxation-oscillation peak beyond what a RIN table states, wavelength drift, light reflected back
-    into the cavity.
+    code; a phase-noise profile is declared the same way. Not modelled: a relaxation-oscillation peak beyond what a RIN table or
+    profile states, wavelength drift, light reflected back into the cavity; and the RIN and the phase noise are drawn
+    independently, so where dispersion, a ring or a reflection turns the phase noise into intensity noise, the
+    cross term of a real laser's correlated noise is missing.
 
     Examples
     --------
@@ -97,6 +169,8 @@ class CwLaser(_OpticalPower, Block):
     rin_db_per_hz: object = None
     polarizations: int | None = None
     phase0_rad: float = 0.0
+    phase_noise: PhaseNoiseProfile | None = field(default=None, kw_only=True)
+    phase_noise_f_min_hz: float | None = field(default=None, kw_only=True)
     views = frozenset({"process"})
     KNOBS = (Knob("power_dbm", "value", "dBm"), Knob("wavelength_nm", "value", "nm"), Knob("linewidth_hz", "value", "Hz"),
              Knob("rin_db_per_hz", "value", "dB/Hz"))
@@ -110,6 +184,8 @@ class CwLaser(_OpticalPower, Block):
             raise ValueError(f"{self.name}: wavelength_nm must be more than 0")
         if self.linewidth_hz < 0:
             raise ValueError(f"{self.name}: linewidth_hz cannot be negative")
+        _check_laser_noise(self.name, self.linewidth_hz, self.rin_db_per_hz, self.phase_noise, self.phase_noise_f_min_hz,
+                           self.timebase)
 
     @property
     def carrier_hz(self) -> float:
@@ -118,14 +194,14 @@ class CwLaser(_OpticalPower, Block):
 
     def noise_declarations(self) -> tuple:
         """The laser's noise, :class:`OpticalNoise`: its RIN and its phase noise, those it has."""
-        return _laser_declarations(self.name, self.linewidth_hz, self.rin_db_per_hz)
+        return _laser_declarations(self.name, self.linewidth_hz, self.rin_db_per_hz, self.phase_noise)
 
     def no_through(self) -> str:
         return "it is a source of light"
 
     def quiet(self) -> "CwLaser":
         """The same laser with no RIN and no phase noise: its power and its phase at the start, held."""
-        return dataclasses.replace(self, linewidth_hz=0.0, rin_db_per_hz=None)
+        return dataclasses.replace(self, linewidth_hz=0.0, rin_db_per_hz=None, phase_noise=None, phase_noise_f_min_hz=None)
 
     def stages(self) -> tuple:
         return Source("field", self.forward, what="field", declares=self.noise_declarations()), TransferCurve.linear()
@@ -133,7 +209,8 @@ class CwLaser(_OpticalPower, Block):
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         _check_grid(self.name, self.timebase, timebase)
         return cw_laser_new(1 / timebase.dt_s, dbm_to_w(self.power_dbm), rng, linewidth_hz=self.linewidth_hz,
-                            rin_db_per_hz=self.rin_db_per_hz, phase0_rad=self.phase0_rad)
+                            rin_db_per_hz=self.rin_db_per_hz, phase0_rad=self.phase0_rad, n_fft=_N_FFT, phase_noise=self.phase_noise,
+                            f_min_hz=self.phase_noise_f_min_hz, name=self.name)
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
         e, state = cw_laser_read(state, chunk.n)
@@ -150,15 +227,13 @@ class Eml(_OpticalPower, Block):
     stages on it: the electrode's response on the drive, the curve E_out = E_laser sqrt(T(V)) exp(j (alpha / 2) ln T(V))
     (:func:`~linkelf.core.signal.optical.modulators.electro_absorption_transmission`, T the measured power transmission of the drive plus
     ``bias_v``, alpha the chirp factor), and an optional optical pole. It takes the drive alone. Its laser's RIN and phase noise ride on
-    the field the curve gives, so the optical pole filters them with it; the statistical engine's pattern path carries them through
-    the pole too.
+    the field the curve gives, so the optical pole filters them with it.
 
     The chirp factor is a number, ``chirp_alpha``, or one that follows the bias, ``chirp_alpha_curve``: alpha(V) against the
     voltage at the curve, as an EAM's alpha follows its absorption (positive where it absorbs little, through zero and negative
     where it absorbs most), whose phase is the integral of (alpha(V) / 2) d(ln T) along the curve
     (:func:`~linkelf.core.signal.optical.modulators.electro_absorption_phase`). Both engines take it through the
-    curve's stage, :meth:`transmission`: the time domain runs it, and the statistical engine's pattern path runs the same code on
-    each pattern. :meth:`at_corner` gives the same EML at a temperature corner: its bias, its curve's voltage stretch about the
+    curve's stage, :meth:`transmission`, which the time domain runs. :meth:`at_corner` gives the same EML at a temperature corner: its bias, its curve's voltage stretch about the
     bias and its junction's capacitance.
 
     The electrode's response is a single pole (``bandwidth_hz``, the voltage form), the junction of its electrical port
@@ -181,7 +256,12 @@ class Eml(_OpticalPower, Block):
     bandwidth_hz, optical_bandwidth_hz : float, optional
         The electrode's and the optical output's poles, as :class:`MachZehnder`'s.
     power_dbm, wavelength_nm, linewidth_hz, rin_db_per_hz, polarizations, phase0_rad
-        Its laser's, as :class:`CwLaser`'s.
+        Its laser's, as :class:`CwLaser`'s: the RIN a level, a pair, a callable or a
+        :class:`~linkelf.core.noise.optical.laser.RinProfile`.
+    phase_noise : PhaseNoiseProfile, optional, keyword only
+        Its laser's phase noise as a profile, in place of ``linewidth_hz``, as :class:`CwLaser`'s.
+    phase_noise_f_min_hz : float, optional, keyword only
+        The lowest frequency of a shaped profile's frequency noise a run draws, as :class:`CwLaser`'s.
     input_port : LumpedElectrode, optional, keyword only
         The modulator's electrical port, as :class:`MachZehnder` takes it: the load of a driver's network section (an
         EML's termination and junction), and the junction's divider on the port's voltage. Not with ``bandwidth_hz`` or ``eo_s21``.
@@ -200,7 +280,22 @@ class Eml(_OpticalPower, Block):
         than one electrical response, an ``input_port`` that is not an electrode, and an ``eo_s21`` that
         :class:`~linkelf.blocks.optical.modulators.MachZehnder` refuses, among them one too short to run; a
         ``chirp_alpha_curve`` with a ``chirp_alpha`` other than 0, one whose voltages do not increase or whose values are not
-        finite, and a callable one with a callable curve.
+        finite, and a callable one with a callable curve; its laser's noise as :class:`CwLaser` refuses it (a linewidth and a
+        phase-noise profile both, a profile not extended as white frequency noise or with spurs, a RIN of none of its forms, a
+        string among them, a RIN pair whose frequencies do not increase, a ``phase_noise_f_min_hz`` with no shaped profile or out
+        of its range).
+
+    Warns
+    -----
+    RinTableRangeWarning
+        When a run starts it, its laser's RIN table held flat beyond its ends where that part holds more than a tenth of the RIN's
+        variance, as :class:`CwLaser` warns (:class:`~linkelf.core.noise.optical.laser.RinTableRangeWarning`).
+    FrequencyNoiseTableRangeWarning
+        When a run starts it, its laser's shaped phase-noise profile's table held beyond its points, as :class:`CwLaser` warns
+        (:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseTableRangeWarning`).
+    FrequencyNoiseBandWarning
+        When a run starts it, its laser's frequency noise below the lowest frequency drawn, as :class:`CwLaser` warns
+        (:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseBandWarning`).
 
     Notes
     -----
@@ -216,7 +311,9 @@ class Eml(_OpticalPower, Block):
     alpha(V) moved with it, and the junction's capacitance is the corner's.
 
     Not modelled: the laser's own chirp from the modulator's load, light reflected into the cavity, a junction capacitance that
-    follows the bias within a swing.
+    follows the bias within a swing; and its laser's RIN and phase noise are drawn independently, so where
+    dispersion, a ring or a reflection turns the phase noise into intensity noise, the cross term of a real laser's correlated
+    noise is missing.
 
     Examples
     --------
@@ -258,6 +355,8 @@ class Eml(_OpticalPower, Block):
     input_port: object = field(default=None, kw_only=True)
     eo_s21: Response | None = field(default=None, kw_only=True)
     chirp_alpha_curve: object = field(default=None, kw_only=True)
+    phase_noise: PhaseNoiseProfile | None = field(default=None, kw_only=True)
+    phase_noise_f_min_hz: float | None = field(default=None, kw_only=True)
     views = frozenset({"process"})
     KNOBS = (Knob("bias_v", "value", "V"), Knob("chirp_alpha", "value"), Knob("insertion_loss_db", "value", "dB"),
              Knob("bandwidth_hz", "value", "Hz"), Knob("power_dbm", "value", "dBm"), Knob("wavelength_nm", "value", "nm"),
@@ -276,6 +375,8 @@ class Eml(_OpticalPower, Block):
         _polarizations(self.polarizations)
         if not self.wavelength_nm > 0 or self.linewidth_hz < 0:
             raise ValueError(f"{self.name}: wavelength_nm must be more than 0 and linewidth_hz 0 or more")
+        _check_laser_noise(self.name, self.linewidth_hz, self.rin_db_per_hz, self.phase_noise, self.phase_noise_f_min_hz,
+                           self.timebase)
         if not callable(self.curve):                                         # the table's points lie in [0, 1]
             electro_absorption_transmission(self.curve[0], self.curve, chirp_alpha=0.0)
         if self.chirp_alpha_curve is not None:
@@ -351,14 +452,14 @@ class Eml(_OpticalPower, Block):
 
     def noise_declarations(self) -> tuple:
         """Its laser's noise, as :meth:`CwLaser.noise_declarations`."""
-        return _laser_declarations(self.name, self.linewidth_hz, self.rin_db_per_hz)
+        return _laser_declarations(self.name, self.linewidth_hz, self.rin_db_per_hz, self.phase_noise)
 
     def no_through(self) -> str:
         return "it turns a drive voltage into a field"
 
     def quiet(self) -> "Eml":
         """The same EML with no RIN and no phase noise on its laser."""
-        return dataclasses.replace(self, linewidth_hz=0.0, rin_db_per_hz=None)
+        return dataclasses.replace(self, linewidth_hz=0.0, rin_db_per_hz=None, phase_noise=None, phase_noise_f_min_hz=None)
 
     def stages(self) -> tuple:
         return (Source("laser", what="field", declares=self.noise_declarations()),
@@ -371,7 +472,8 @@ class Eml(_OpticalPower, Block):
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         _check_grid(self.name, self.timebase, timebase)
         laser = cw_laser_new(1 / timebase.dt_s, dbm_to_w(self.power_dbm), rng, linewidth_hz=self.linewidth_hz,
-                             rin_db_per_hz=self.rin_db_per_hz, phase0_rad=self.phase0_rad)
+                             rin_db_per_hz=self.rin_db_per_hz, phase0_rad=self.phase0_rad, n_fft=_N_FFT, phase_noise=self.phase_noise,
+                             f_min_hz=self.phase_noise_f_min_hz, name=self.name)
         return {"laser": laser, "electrode": None, "optical": None}
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:

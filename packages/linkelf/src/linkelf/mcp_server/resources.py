@@ -42,10 +42,13 @@ The tools, in the order of use:
 4. create_link: a standard's reference link on a channel (a config sheet and a channel), the link a design profile describes, or blocks.
 5. describe_link, edit_link: a link's blocks and settings; typed edits, each giving a new link.
 6. check_link: whether each engine would run a link, and whether a run of it is a compliance claim.
-7. run: one analysis in one engine on a link (ber, sensitivity, tdecq, jitter_transfer, jitter_tolerance). It returns a job at
-   once, with its estimate and its memory class; a run estimated above the server's threshold (ten minutes by default) starts only
-   when called again with accept_cost=true, so tell the user the estimate first. Heavy runs (up to about 9 GB) go one at a time. A link a
-   standard's config sheet configured runs at the settings it holds, as any link does: the sheet is an input.
+7. run: one analysis in one engine on a link (ber, sensitivity, tdecq, tdec, jitter_transfer, jitter_tolerance). tdecq judges a
+   PAM4 transmitter, tdec an NRZ one, each on a design's transmitter (options {"part": "transmitter"}). It returns a job at once,
+   with its estimate and its memory class; a run estimated above the server's threshold (ten minutes by default) starts only when
+   called again with accept_cost=true, so tell the user the estimate first. Heavy runs go one at a time: a time-domain
+   count of more than 8 million symbols, and on nrz-200g-mrm-cpo every ber, sensitivity and jitter_transfer, and tdec above 64 samples
+   per UI. An optical design (a link with a curve) runs in the time domain only. A link a standard's config sheet configured runs at
+   the settings it holds, as any link does: the sheet is an input.
 8. job_status, cancel_job: where a job is, its time against its estimate; stop it.
 9. get_result, compare_results, plot: a finished job's figures, warnings, provenance and the Python that reruns it; several jobs side
    by side with what differs in their links; its plots as images. Its arrays are resources (linkelf://job/<job>/data/<name>).
@@ -58,7 +61,7 @@ again.
 Give a result's warnings to the user as they are: each says what the run left out or where a model does not hold.
 
 Report results in the terms the field reads: the bit error ratio against the target; for an optical link, the receiver sensitivity
-(OMA at the target), the power margin and TDECQ beside it, and the slicer margin second. A result is never a COM figure: COM is
+(OMA at the target), the power margin and TDECQ (TDEC for NRZ) beside it, and the slicer margin second. A result is never a COM figure: COM is
 the benchmark LinkElf is checked against, and a sheet an input.
 
 The server reads files only inside the folders it was started with (--allow), writes only in its workspace, reaches no network and

@@ -10,6 +10,9 @@
   happens only when an optimizer is passed;
 - :mod:`~linkelf.system.tdecq`: :func:`~linkelf.system.tdecq.run_tdecq`, a builder: a transmitter's TDECQ through a
   profile's compliance channel and reference receiver, built from blocks;
+- :mod:`~linkelf.system.tdec`: :func:`~linkelf.system.tdec.run_tdec`, a builder: an NRZ optical transmitter's TDEC and its interface's
+  transmitter rows through a TDEC profile's reference receiver, and :func:`~linkelf.system.tdec.judge_sensitivity`, a receiver
+  sensitivity against the limit the same profile sets;
 - :mod:`~linkelf.system.tx_characterization`: :func:`~linkelf.system.tx_characterization.run_tx_characterization`, a builder: an
   electrical transmitter's linear fit, linearity, SNDR and jitter at its test point, against a profile's limits;
 - :mod:`~linkelf.system.stressed_rx`: :func:`~linkelf.system.stressed_rx.calibrate_stressed_signal` and
@@ -43,6 +46,7 @@ from linkelf.system.run import ScenarioResult, SystemResult, run_system
 from linkelf.system.build import build_link, build_options
 from linkelf.system.link_analysis import JitterTransfer, link_jitter_tolerance, link_jitter_transfer, optical_sensitivity
 from linkelf.system.table import SHEET_BINDINGS, READER_FIELDS, Binding, BindingTable, Role
+from linkelf.system.tdec import TdecCheck, TdecRun, judge_sensitivity, rin_test_links, run_tdec
 from linkelf.system.tdecq import TdecqRun, reference_receiver, run_tdecq, score_captures
 from linkelf.system.tx_characterization import TxCharacterizationRun, characterize_captures, run_tx_characterization
 
@@ -52,4 +56,4 @@ __all__ = ["BetweenRuns", "Binding", "BindingTable", "SHEET_BINDINGS", "ChannelF
            "package_scenarios", "reference_link", "reference_receiver", "run_system", "run_tdecq", "score_captures", "sheet_parameters",
            "sheet_rules", "to_time_domain_settings", "TdecqRun", "TxCharacterizationRun", "characterize_captures",
            "run_tx_characterization", "build_link", "build_options", "optical_sensitivity", "JitterTransfer", "link_jitter_transfer",
-           "link_jitter_tolerance"]
+           "link_jitter_tolerance", "TdecCheck", "TdecRun", "judge_sensitivity", "rin_test_links", "run_tdec"]

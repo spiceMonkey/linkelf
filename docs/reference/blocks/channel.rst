@@ -75,7 +75,8 @@ ConvolutionFIR
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
 
 RationalFilter
 ~~~~~~~~~~~~~~
@@ -120,7 +121,8 @@ RationalFilter
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
    * - ``sos``
      - —
      - derived
@@ -165,7 +167,8 @@ SampleDelay
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
 
 SlowCorner
 ~~~~~~~~~~
@@ -200,7 +203,8 @@ SlowCorner
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
 
 Noise
 -----

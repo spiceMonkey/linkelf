@@ -25,6 +25,14 @@ a design value with its reason: the loop's bandwidth (10 MHz, which follows Tabl
 interval, latency and phase interpolator, and the receiver clock's jitter and offset (100 ppm). The profile's module page gives each
 reason.
 
+The design states its transmitter's jitter model, ``jitter_mode="edge"``: the table's jitter moves the driver's
+edges, as the package's default does (:doc:`jitter`). At the design point the search finds the Tx FFE (-0.18, 0.82,
+0) on the synthetic link, where the link keeps a bit error ratio of 1.7e-13 and a slicer margin of 0.32 dB, and (-0.12, 0.88, 0) on
+the Touchstone link, 2.5e-41 and 4.77 dB. Both pass the target; the jitter tolerance in edge mode is below.
+
+Those are kept as history, and so are the comparisons of the two engines further down this page,
+which were measured in pulse mode and say so.
+
 .. literalinclude:: ../examples/guide/plot_guide_nrz_link.py
    :language: python
    :start-at: profile = nrz_reference_profile()
@@ -42,6 +50,12 @@ around either
   Test 2 packages, with an illustrative capacitive far-end and near-end crosstalk path, so the link runs anywhere; or
 - a through file and its crosstalk files, ``build_link(profile, channels=ChannelFiles(thru, fext, next))``, read as a COM sheet
   reads them.
+
+The channel's files here are the sheet's way: one through file between the sheet's own packages, with its crosstalk files, read as a
+standard's sheet reads them. A design whose electrical chain is pieces, a package, a board, a connector, takes each piece's files in
+the piece itself (``sparams=``), cascaded with the parametric pieces around it: :doc:`sparameter_sections`.
+The two ways read a file alike, and on a sheet's case they give the same channel: a chip-to-module case's through file between its packages,
+built as pieces, equals the sheet path's channel response to the bit.
 
 :func:`~linkelf.system.build.build_options` lists what ``build_link`` takes for the profile: here the package case (``package_case``,
 2 by default), the synthetic line's length (``length_mm``) and its crosstalk (``crosstalk``), the channel files (``channels``) and
@@ -79,7 +93,10 @@ the UI, the margin at the target (the figure of Equation (93A-1)), and the loop'
 loop's orbit under the clock's offset, and the search's own record (``search``). Its ``verdict`` is ``"pass"`` when the bit error
 ratio is at most the ``target``.
 
-The bit error ratio reads the transmitter's jitter as the time domain moves it: each symbol's pulse is read where its
+The bit error ratio reads the transmitter's jitter as the time domain moves it. In edge mode, the design's own, the jitter goes
+through the transmitter's kernel, the step's slope at each edge with the offsets' correlation, the bounded jitter and the edges
+nearest the decision by their exact law, and the error ratio read given the symbols (:doc:`jitter`). The rest of this
+section is of pulse mode, the design's: each symbol's pulse is read where its
 own offset puts it (:func:`~linkelf.core.analysis.jitter_to_voltage.moved_pulse_pdf`), where Annex 93A takes the jitter to first
 order through the pulse's slope. The margin at the target keeps the annex's term. On this link's own dual-Dirac of 0.05 UI the moved pulses
 read 24 % more variance from it than the slope does, as the time domain does, and the top level 0.15 mV lower. Where the
@@ -101,7 +118,8 @@ two-sided 99 % interval, the eye at the sampling instant (the slicer's input of 
 wander. Its verdict says what the count proves: at 1e-12 a run proves a fail, never a pass, since a pass needs some 4.6e12 bits with no
 error; ``"not proven"`` is the verdict of a clean run of any length one can simulate. A link pushed to a ratio a run can count (more
 noise) is where the two engines are compared, in the package's own validation. With the loop closed and the DFE fed the symbols sent, as the walk takes them, the walk lies inside the
-time domain's two-sided 99 % interval at 1e-3, 3e-4, 1e-4 and 1e-5 on both links, on PRBS31 and on independent symbols. PRBS31's register (x^31 + x^28 + 1) ties each symbol to two earlier ones, which makes the interference's tails
+time domain's two-sided 99 % interval at 1e-3, 3e-4, 1e-4 and 1e-5 on both links, on PRBS31 and on independent symbols.
+PRBS31's register (x^31 + x^28 + 1) ties each symbol to two earlier ones, which makes the interference's tails
 heavier than independent symbols' at low noise; the walk takes the symbols as independent. At these points the receiver's noise
 dominates, so Annex 93A's slope term lies inside too (at one of the eight); where the transmitter's jitter dominates it
 misses by orders of magnitude, as above.
@@ -117,7 +135,8 @@ often an error is followed by another, which suggests the same factor of about 1
 The clock recovery on the link
 ------------------------------
 
-The loop is characterized in both engines (the example :ref:`sphx_glr_auto_examples_guide_plot_guide_nrz_cdr.py`).
+The loop is characterized in both engines (the example :ref:`sphx_glr_auto_examples_guide_plot_guide_nrz_cdr.py`). The figures
+of this section until "In edge mode" were measured with the design in pulse mode.
 
 **Where the walk samples.** The walk reads the bang-bang loop's lock itself, between the pulse's grid samples, as the time domain
 samples it (and as it reads a Mueller-Muller loop's). It used to read the grid sample nearest the lock, up to half a sample (1/64 UI)
@@ -167,6 +186,14 @@ describing gain, from the branch on which the loop tracks it (a locked loop's), 
 the runs' within a few per cent until that branch folds, a little below where the runs begin to err; the linear estimate,
 margin over :math:`|1 - H|` at the loop's linearized gain (:func:`~linkelf.core.analysis.jtol.jtol_linear`), reads two to three times the
 tolerance there and meets it from the corner up.
+
+**In edge mode**, the design's, the same sweep at the edge-mode search's settings puts the walk's tolerance at 1e-4 inside the
+time domain's bracket widened by 10 % at all eight frequencies on both links (the mask's seven and the loop's 10 MHz), 0.95 to 1.07
+times the largest amplitude that passed. The error ratio reads each tone the loop leaves by its arcsine law, as the moved pulses
+read it. At the design's own 1e-12 the Touchstone link meets the illustrative mask with +2.4 to +11.5 dB
+(+2.1 to +11.7 dB in pulse mode); the synthetic link, which keeps 0.32 dB of slicer margin at its design point in edge mode,
+tolerates about 0.08 UI peak to peak from the corner up and misses the mask by 1.5 to 7.4 dB at every frequency, a result of the
+link in edge mode and the illustrative mask.
 
 **The phase interpolator's table** (:func:`~linkelf.profiles.nrz_reference.nrz_reference_interpolator`, the link built with it by
 ``build_link(profile, interpolator="illustrative")``) is illustrative, not measured: over one turn of a

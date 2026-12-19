@@ -1,4 +1,11 @@
-"""The statistical engine's pattern path: a link whose curves are not all linear.
+"""Internal and exploratory: the pattern walk and the linearized screen, a link whose curves are not all linear.
+
+**Not public**. The statistical engine refuses a link whose curves are not all linear
+(:class:`~linkelf.engines.statistical.engine.StatisticalEngine`), and every link with a curve runs in the time-domain engine, which
+runs each block's filter and curve on the signal and its noise. This module is kept as internal development code: nothing public
+imports it, no manual page lists it, and the MCP server does not reach it. Its tests import it from here, and so does exploratory
+work; :class:`PatternEngine` runs a link as the statistical engine used to (the pattern walk where a curve is not linear, the
+linearized screen with ``nonlinear="linearized"``). Its results are not a design's figures: a design reports the time domain's.
 
 A pulse response describes a link only while every block is linear: then the decision sample is a sum of one shifted pulse
 per symbol. After a curve with memory before it (a dispersed field into a photodiode's square law, a driver that compresses
@@ -10,7 +17,8 @@ symbols are still independent and equally likely, so its distribution is a mixtu
    (two noiseless passes of the time-domain engine with the transmitter's swing scaled down by :data:`SMALL_SIGNAL`, one with
    the symbols mirrored), gives its cursors, the memory before the curves, after them and the equalizer's span at once. The
    window holds every cursor above ``window_tolerance`` of the main one, and the DFE's span. It is split: the near symbols
-   exact, the far cursors a linear tail, as long as those add to at most ``tail_fraction`` of the main cursor.
+   exact, the far cursors a linear tail, as long as those add to at most ``tail_fraction`` of the main cursor. What the window
+   leaves out is checked, and the range of cursors fitted follows the link (below, "The window and what it leaves out").
 2. **The patterns.** One noiseless pass of the time-domain engine, its blocks quiet (:meth:`Block.quiet
    <linkelf.blocks.base.Block.quiet>`), over a sequence that holds every window: a de Bruijn sequence in a random order
    (:func:`~linkelf.core.analysis.patterns.random_de_bruijn`, so that the symbols beyond the window, which a slow tail such as
@@ -27,7 +35,9 @@ symbols are still independent and equally likely, so its distribution is a mixtu
 3. **Noise per pattern.** Thermal and other additive noise as on the pulse path, carried to the sampler through the blocks'
    responses and through the Rx FFE (:func:`~linkelf.blocks.paths.receiver_spectrum`), an ADC's declared quantization source left
    out. Shot noise 2 q (i + I_d) from each
-   pattern's own current, sample by sample, through the response that follows the photodiode
+   pattern's own current, sample by sample, where it arises: in the photodiode's junction, i the square law's current R P before
+   the diode's pole, so that the pole shapes the shot noise as it shapes the signal (a density of 2 q i abs(H_pd)^2 at the diode's
+   output), through the pole and the response that follows the photodiode
    (:func:`~linkelf.core.analysis.patterns.nonstationary_variance`). The laser's RIN, and its phase noise, which dispersion (or a
    chirped field through a filter) turns into intensity noise, to first order on the field at the modulator's curve, carried through
    the modulator's own optical output filter and the optical blocks after it as they act on the field (``_laser_noise_on_the_field``).
@@ -44,12 +54,19 @@ symbols are still independent and equally likely, so its distribution is a mixtu
    components' powers. A ring's resonator, a filter that moves with the drive, takes the noise where the time domain puts it, on the
    ring's input: the ring is linear in the field for a given drive, so the noise reaches each decision through the ring's
    propagator along that pattern's own drive, its coupled-mode step sample by sample at the junction's voltage the noiseless pass
-   records, run backwards from each decision (its adjoint); at a drive held still it is the ring as a fixed filter there. All of it is
+   records, read at each step's middle as the ring reads it, run backwards from each decision (its adjoint); at a drive
+   held still it is the ring as a fixed filter there. All of it is
    first order in the laser's noise. The filters' intensity and phase responses, the form of a carrier at its mean field,
    are the linearized screen's (with a ring's resonator at its mean drive and the Jones blocks run per component), and a pass's that records no modulator field, where no laser noise reaches a decision. An echo whose phase is random
    takes, in every one of these, the draw its noiseless field takes, and a PM fiber's random birefringent phase the pass's
    own draw.
-   The transmitter's noise through the small-signal response. Multipath interference per decision, from the reflection pairs and
+   The transmitter's noise (SNR_TX, ``noise_rms_v``) from its output after its DSP, as the time domain adds it (to the per-UI output
+   after the Tx FFE, the memoryless DPD and the DAC, or after the FFE on the held waveform where the FFE acts there, before the hold
+   and the edge) and the walk takes it (through the pulse with no Tx FFE): through the small-signal response from that point, the
+   link's with the transmit DSP taken out (the Tx FFE one tap of 1, no 2D LUT, memoryless DPD or DAC, the levels equally spaced), at
+   the operating point of the symbols' own. Two small-signal passes more where the DSP stands there (a Tx FFE other
+   than one tap of 1, a 2D LUT, a memoryless DPD, a level table not equally spaced); without, the symbols' response is that one.
+   First order in the noise, as the rest. Multipath interference per decision, from the reflection pairs and
    the coherence regime: the beat of each pattern's field with the copy's mean field at equally likely angles
    (:func:`~linkelf.core.noise.optical.mpi.mpi_beat_phasors`: an arcsine far from coherence, an offset near it) and the copy's own
    symbols' spread as a Gaussian, or a Gaussian of the whole. The sampling instant's jitter (the sampler's, and what a clock recovery
@@ -154,6 +171,37 @@ the pluggable (P = 107, eight code passes) a walk at the design point takes as l
 jitter-only model, 246 and 243 s on the full model); where the random pass is read again, each pass takes a pass's time (six
 passes, 545 s, on the receiver with a DFE alone at 12 pA/rtHz).
 
+**The window and what it leaves out**. A cursor enters the window by its own size, so many small cursors (a long Rx
+FFE's, a slow tail's) can stay outside it while adding to much; and a de Bruijn pass holds whatever is outside its window as one draw
+per pattern, the symbols its sequence happens to put there, not as a distribution. So the window reports what it leaves
+(:class:`PatternWindow`: ``left_sum`` and ``left_rms``, the fitted cursors outside it over the main one) and acts on it:
+
+- *Within the fit.* Where the cursors left out add to more than the tolerance (``window_tolerance``, at least
+  :data:`WINDOW_TOLERANCE`), the largest side first they join the window until what is left adds to the tolerance at most. The exact
+  part stays as it was; the cursors that joined are its linear tail (their part subtracted from each pattern's value, their
+  distribution convolved on, on a bin fine enough for cursors that small), and a tail above ``tail_fraction`` of the main cursor sends the window to a random pass, which
+  realizes every cursor. A window that leaves at most the tolerance is as it was, to the bit. A whole window asked exact
+  (``method="enumerate"``) stays whole, and the run's warnings say what it leaves.
+- *The fit's range.* The response is fitted first over 32 cursors before and 128 after the decision's own UI. Where it has not ended
+  there (a cursor of the tolerance at the fit's last lags, or the main cursor within 16 UI of them), or the fit leaves more than the
+  tolerance unexplained (``unexplained_rms``: the fit's residual, which cursors past the fit raise, and so do a quantizer or a curve
+  at a small signal), it is fitted once to :data:`FIT_LIMIT_UI` after the main cursor. A cursor of the tolerance
+  found past the first range widens the fit: its range, doubled until it holds the last such cursor with room after it, is moved onto
+  the main cursor (a link's delay past the sampler's phase counts no longer against the range). With none found the first fit stays,
+  to the bit. A response that has not ended at the limit is said in the run's warnings.
+- *Before the main cursor.* A fit moved onto the main cursor keeps the cursors a fit has found before it, 32 at least. Where a fit
+  still leaves more than the tolerance unexplained it is read once over 128 cursors before the main one, and where its first lags
+  hold a cursor the range before the main cursor is doubled until they hold none, to :data:`FIT_LIMIT_UI` at most; a response that
+  has begun before that is said. (A fit that leaves a part unexplained scatters its cursors, each by the residual over the root of
+  the fit's rows: a cursor counts there from 5 such standard errors, not from the tolerance alone.)
+- *The setting.* ``span_ui`` gives the cursors fitted after the main one in place of the range found; the window says what a fit to
+  the limit finds past it (``beyond_sum``) and the run warns of it. It counts cursors from the main one, where the pulse walk's
+  ``span_ui`` counts UI from the transmitter's start; ``"link"`` is the range found, as None, and ``"firs"``, the pulse walk's
+  FIRs' span, has no meaning here and is refused.
+
+The linearized screen walks a stand-in link, so the span of its pulse after the cut is the walk's: found from the blocks that follow
+the cut, or its ``span_ui`` (:mod:`~linkelf.engines.statistical.walk`, "The pulse's span").
+
 **An ADC's quantization error**. An :class:`~linkelf.blocks.receiver.AdcQuantizer` that quantizes (with bits, not
 bypassed) is a through in the noiseless pass, and its error, the time domain's rounding of each sample to its codes, is taken by its
 own distribution: bounded, uniform on plus or minus LSB / 2, independent from sample to sample, as a signal and noise that cross many
@@ -201,17 +249,21 @@ locks, if anywhere, where the right curve rises (an FFE that inverts its own cur
 :func:`linearized_walk` is the labelled fast screen: the small-signal response of the nonlinear part (dispersion notches
 included), cut after its last curve, put through the pulse path as a pulse response. It keeps the first-order term and drops
 the signal-signal beating and the curves' compression, so its results are approximate and say so. Its optical noise is one Gaussian at
-the decision at the mean power: the shot noise of the mean current, and the laser's RIN and phase noise to first order on a carrier at
+the decision at the mean power: the shot noise of the mean current through the photodiode's pole, and the laser's RIN and phase noise to first order on a carrier at
 its mean field, through the optical filters' and the echoes' intensity and phase responses, a ring's resonator at its mean drive and a
 Jones block's response per component. It takes the transmitter's jitter at its stand-in's sampler, as
-the pulse path takes it, not symbol by symbol as the pattern path does.
+the pulse path takes it, not symbol by symbol as the pattern path does. The transmitter's noise reaches
+the decision from the transmitter's output after its DSP, as in the time domain and the walk: where the DSP stands
+there, the stand-in's transmitter carries the DSP's small-signal taps and the stand-in's pulse is measured with the DSP taken out, so
+the walk takes the noise through the pulse without them and the signal through both.
 
 **The transmit DSP**. The level table, the memoryless DPD and the DPD FFE act on the symbols before any noise, so
 the noiseless pass takes them as they are: each pattern maps to its drive. The small-signal passes scale the transmitter
 (:meth:`PamTransmitter.small_signal <linkelf.blocks.transmitter.PamTransmitter.small_signal>`): a 2D LUT stands there as its linear
 part, a level table that is not equally spaced is read per unit of its own levels, its second pass negated rather than mirrored,
-and the linear tail is taken over its levels. The slicer's thresholds are the DFE's when it holds them (``thresholds_v``), else
-midway between its levels.
+and the linear tail is taken over its levels. The transmitter's noise joins the per-UI output after all of them and the DAC, so its
+small-signal response is read with them taken out (step 3). The slicer's thresholds are the DFE's when it holds them
+(``thresholds_v``), else midway between its levels.
 
 **Precoding**. An enabled precoder or precoding decoder is taken as off, as the pulse path takes it
 (:func:`~linkelf.engines.statistical.walk.precoding_off`), with the same warning: its noiseless and small-signal passes run with the
@@ -219,7 +271,7 @@ precoder off, since each decision is labelled by the symbol sent and precoding a
 The symbol and bit error ratios are then the detector's, not the decoded ones. A decoder in the receiver's chain is passed over: its
 output is its input.
 
-**A clock recovery loop**. A :class:`~linkelf.blocks.receiver.ClockRecovery` wired as the time-domain engine runs
+**A clock recovery loop**. A :class:`~linkelf.blocks.clock.base.ClockRecovery` wired as the time-domain engine runs
 it (a timing route to the through path's sampler, the sampler's ``timing_input``, the slicer it observes; :func:`pattern_walk`'s Raises)
 is read from the noiseless pass, not run in it: the pass records the waveform at the sampler's input, which the sampling phase does
 not change, and the loop's lock, its detector's gain and the jitter it leaves come from it (:class:`PatternClock`):
@@ -230,10 +282,10 @@ not change, and the loop's lock, its detector's gain and the jitter it leaves co
   patterns; its falling zero nearest the sampler's phase is the lock, and minus its slope there the gain.
 - **Bang-bang.** Each window's edge sample, half a UI before its data sample, read from the pass as the sampler reads it, with that
   window's own Gaussian noise at its edge instant (the voltage sources before the sampler, the transmitter's noise through the
-  small-signal response there, and each pattern's shot noise, laser RIN and phase noise before the Rx FFE, and the reflections'
-  interference as a Gaussian of its variance), gives the window's probabilities of early and late, and its decisions of UIs k - 2,
-  k - 1 and k, each its own slicer input at the offset with its noise there (no jitter), the detector's decided sign: the loop runs
-  on its own decisions, and a DFE fed its own decisions carries each into the next (the walk's shared code,
+  small-signal response there from its output after its DSP, step 3, and each pattern's shot noise, laser RIN and phase noise before
+  the Rx FFE, and the reflections' interference as a Gaussian of its variance), gives the window's probabilities of early and late,
+  and its decisions of UIs k - 2, k - 1 and k, each its own slicer input at the offset with its noise there (no jitter), the
+  detector's decided sign: the loop runs on its own decisions, and a DFE fed its own decisions carries each into the next (the walk's shared code,
   :func:`~linkelf.core.analysis.bb_detector.decided_signs`); their mean over the pass is the detector's curve with no jitter
   (:class:`~linkelf.core.analysis.bb_detector.BbEdgeCurve`). Its gain, the residual and the hunting
   are solved with the jitter on the clocks as the walk solves them
@@ -261,10 +313,9 @@ not change, and the loop's lock, its detector's gain and the jitter it leaves co
 
 Not taken here, and refused: crosstalk, a sequence detector, a loop that adapts during a run (an adapter, a route other than a clock
 recovery's timing route, a block that waits for a loop's settings), a clock recovery with no timing route or a second one, noise that
-enters before a curve with memory after it (other than the transmitter's, taken through the small-signal response), and a second
-transmitter, sampler or slicer, of which it reads one (:func:`~linkelf.engines.statistical.walk.second_blocks`); it runs
-every Rx FFE after the sampler and takes their taps together, so a second Rx FFE is taken (the linearized screen's walk reads one,
-and refuses it).
+enters before a curve with memory after it (other than the transmitter's, taken through the small-signal response from its output
+after its DSP, step 3), and a second transmitter, sampler or slicer, of which it reads one (:func:`~linkelf.engines.statistical.walk.second_blocks`); it runs every Rx FFE after the sampler and takes their taps together, so a
+second Rx FFE is taken (the linearized screen's walk reads one, and refuses it).
 
 Not taken, and said in the warnings: with no clock recovery on the link, any clock jitter beyond RJ and dual-Dirac, the transmitter's
 or the sampler's (every ``jitter_extra`` level, tones and drifts included, and every ``jitter_sources`` spectrum), in one warning; the
@@ -278,7 +329,9 @@ jitter); a clock recovery goes to the pulse path with it (:func:`linearized_walk
 
 from __future__ import annotations
 
+import copy
 import dataclasses
+import math
 import warnings as _warnings
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -289,12 +342,13 @@ from scipy.special import ndtr
 
 from linkelf.blocks.base import Block, ProcessResult, Probe
 from linkelf.blocks.linear import ConvolutionFIR, SampleDelay
-from linkelf.blocks.noise import _unplaced_block_noise
-from linkelf.blocks.optical import CwLaser, Eml, MicroRing, Photodetector, PmFiber, Reflections
+from linkelf.blocks.noise import _noise_said_by_the_caller, _unplaced_block_noise, _unweighed_block_noise, _warn_noise_not_taken
+from linkelf.blocks.optical import CwLaser, Eml, MicroRing, Photodetector, PmFiber, Reflections, SingleModeFiber
 from linkelf.blocks.optical.common import _OpticalPower, _PowerReport, _electrical_run, _filtered
 from linkelf.blocks.paths import (_is_rational, _voltage_sources, _zpks, clock_tones, jitter_levels, nonlinear_blocks, path_stages,
                                   pulse_filters, receiver_spectrum)
-from linkelf.blocks.receiver import (AdcQuantizer, ClockRecovery, DecisionFeedback, MlseDetector, SymbolFFE, decision_delay_refusal,
+from linkelf.blocks.clock import ClockRecovery
+from linkelf.blocks.receiver import (AdcQuantizer, DecisionFeedback, MlseDetector, SymbolFFE, decision_delay_refusal,
                                      wired_decision_delay)
 from linkelf.blocks.stages import Decision, Filter, Source, TransferCurve
 from linkelf.blocks.transmitter import JitterDoubleCountWarning, PamTransmitter
@@ -313,12 +367,13 @@ from linkelf.core.signal.optical.field import ELEMENTARY_CHARGE_C, SPEED_OF_LIGH
 from linkelf.core.types import Chunk, SettingUpdate, Stimulus, TimeBase
 from linkelf.engines.statistical import candidate as CD
 from linkelf.engines.statistical import walk as W
+from linkelf.engines.statistical.engine import StatisticalEngine
 from linkelf.engines.statistical.walk import precoding_off, precoding_stages, precoding_warning, _refuse_second_blocks
 from linkelf.engines.base import _polarity_note
 
 __all__ = ["PatternWindow", "PatternResult", "PatternClock", "LinearizedResult", "by_patterns", "pattern_walk", "linearized_walk",
            "PATTERN_LIMIT", "SEQUENCE_SYMBOLS", "SEQUENCE_PRECISION", "SEQUENCE_MAX_PASSES", "SEQUENCE_FLOOR", "TAIL_FRACTION",
-           "WINDOW_TOLERANCE", "SMALL_SIGNAL", "ECHO_UI", "MIN_PERIOD"]
+           "WINDOW_TOLERANCE", "SMALL_SIGNAL", "ECHO_UI", "MIN_PERIOD", "FIT_LIMIT_UI"]
 
 #: the largest de Bruijn pass, in symbols (patterns): 4^9 for PAM4, 2^18 for NRZ. About 2 million samples at 8 per UI, a few
 #: seconds through an optical link; each step above it multiplies the pass by M
@@ -347,8 +402,27 @@ ECHO_UI = 64
 #: the shortest de Bruijn pass, in symbols: a small window's pass is lengthened (each of its patterns several times), so that the
 #: symbols outside it, whose cursors are below the window's tolerance, vary and average out instead of repeating with the window
 MIN_PERIOD = 4096
-#: cursors fitted around the decision: precursors and postcursors
+#: cursors fitted around the decision, to start with: precursors and postcursors, from the decision's own UI
 _FIT = (32, 128)
+#: the most cursors after the main one that the fit is widened to, where the link's response runs past the first range;
+#: past it the run's warnings say what is left
+FIT_LIMIT_UI = 1024
+#: the linear tail of a split window is subtracted by its decisions' windows, a matrix, up to this many entries, and above it as a
+#: convolution over the symbols
+_TAIL_DIRECT = 1 << 26
+#: a grown window's tail is convolved on a bin this many times finer than a split window's (the smallest spacing of the levels over
+#: 4000, on which a cursor of 0.1 % of the main one is rounded by up to a quarter of itself)
+_GROWN_TAIL_BINS = 16
+#: a grown window's tail is built on a grid that rounds its cursors by at most this fraction of the tail's variance in all (many
+#: equal cursors round the same way, so each must be resolved, not only their sum), then shared onto the tail's bin
+_TAIL_RESOLVED = 0.002
+#: the finest such grid, as a division of the tail's bin
+_TAIL_FINEST = 1024
+#: the cursors after the main one that a fit keeps room for, at least: nearer its last lag than this, the fit is moved onto the main
+_FIT_ROOM = 16
+#: the cursors before the main one that a fit which leaves more than the tolerance unexplained is read over once more, to find a
+#: cursor that the 32 it keeps there do not hold
+_FIT_PROBE_BEFORE = 128
 #: the offsets a clock recovery's S-curve is given at (:class:`PatternClock`), the time-domain measurement's default grid
 _S_OFFSETS = np.linspace(-0.5, 0.5, 41)
 #: the step of a Mueller-Muller detector's slope at its lock, UI
@@ -383,6 +457,30 @@ class PatternWindow:
         The decision's delay behind the symbol it decides: the decision of UI k is symbol k - ``delay_ui``. Below 0 when the
         sampler's ``phase_samples`` counts past the link's own delay, so that its UI 0 decides a later symbol; the DFE is fed the
         symbols sent at this delay either way.
+    fit : tuple of int
+        The cursors the small-signal response was fitted over, before and after the main one: 32 and 128 about the
+        decision's own UI to start with, widened and moved onto the main cursor where the link's response runs past that, or as
+        ``span_ui`` gives it after the main one; before it, widened to hold the cursors a fit finds there.
+    left_sum : float
+        What the window leaves out within the fit: the sum of the magnitudes of the fitted cursors outside the window, over the main
+        cursor. A de Bruijn pass's window is grown until it is at most the window's tolerance; a random pass realizes every cursor.
+    left_rms : float
+        The same cursors' root of the sum of squares, over the main cursor.
+    unexplained_rms : float
+        The part of the small-signal response the fitted cursors do not explain, as an RMS over the main cursor (the fit's residual
+        over the RMS of the symbols' levels): cursors past the fit, and what a curve or a quantizer bends even at a small signal.
+    beyond_sum : float
+        The sum of the magnitudes of the cursors of at least the window's tolerance that a fit to :data:`FIT_LIMIT_UI` found past a
+        span given with ``span_ui``, over the main cursor; 0 with no span given (the fit is widened to hold them) and where that fit
+        was not needed.
+    grown : bool
+        The window was grown past the cursors of the tolerance each, to take the fitted cursors it left out as its linear tail
+        (``left_sum`` was above the tolerance). The tail of such a window is convolved on a bin a sixteenth of a split window's,
+        its cursors resolved on a finer grid first (to 0.2 % of the tail's variance), so that many cursors of a few bins each do
+        not all round the same way.
+    limited : bool
+        The fit ends where the response has not, or may not have: a cursor of at least the window's tolerance at its first or last
+        lags, or past a span given, or a fit at :data:`FIT_LIMIT_UI` that leaves more than the tolerance unexplained.
     """
 
     pre: int
@@ -395,6 +493,13 @@ class PatternWindow:
     cursors_v: np.ndarray = field(repr=False)
     tail_v: np.ndarray = field(repr=False)
     delay_ui: int
+    fit: tuple = _FIT
+    left_sum: float = 0.0
+    left_rms: float = 0.0
+    unexplained_rms: float = 0.0
+    beyond_sum: float = 0.0
+    limited: bool = False
+    grown: bool = False
 
     @property
     def size(self) -> int:
@@ -494,7 +599,7 @@ class PatternClock(NamedTuple):
     gain : float
         Minus the S-curve's slope at the lock: V per UI for the Mueller-Muller detector, per UI for the bang-bang one (read with the
         jitter at its edges at its operating point, a transmitter's on the curve as its symbols move), what a
-        :class:`~linkelf.blocks.receiver.ClockRecovery`'s ``pd_gain`` stands for. The loop runs at its gains times this over
+        :class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``pd_gain`` stands for. The loop runs at its gains times this over
         ``pd_gain``.
     given : bool
         The lock and gain were given (``clock=``), not read from the patterns.
@@ -596,6 +701,7 @@ class _Plan:
     modulator: str | None = None       # the block whose output is the modulated field
     cdr: str | None = None             # the clock recovery, wired to the sampler by its timing route
     negate: bool = False               # the receiver corrects the polarity: its DSP reads the signal negated
+    fit: tuple = _FIT                  # the lags the small-signal response is fitted over, before and after lag 0
 
 
 def _unwired(name: str) -> str:
@@ -617,8 +723,11 @@ def _wired_loop(link, route, sampler: str, dfe: str | None, tx) -> None:
     detector's edge samples, a declared decision delay that is the wiring's (the Rx FFEs' cursors before the slicer; any detector), the transmitter's levels."""
     cdr = link.blocks[route.source]
     smp = link.blocks[sampler]
-    if cdr.detector not in ("mm", "bb"):
-        raise NotImplementedError(f"{cdr.name}: a {cdr.detector} detector has no S-curve from the patterns")
+    if not isinstance(cdr, ClockRecovery):                        # read through the clock recovery's contract
+        raise NotImplementedError(f"{cdr.name}: a {type(cdr).__name__} is not a clock recovery; it has no S-curve from the patterns")
+    pd = cdr.phase_detector
+    if not (pd.edge_samples or pd.reads_slicer_input):           # a detector of a later model's that reads neither
+        raise NotImplementedError(f"{cdr.name}: a {pd.label} detector has no S-curve from the patterns")
     if route.target != sampler:
         raise ValueError(f"the timing route of {cdr.name!r} goes to {route.target!r}, not to the through path's sampler {sampler!r}")
     if not smp.timing_input:
@@ -636,8 +745,8 @@ def _wired_loop(link, route, sampler: str, dfe: str | None, tx) -> None:
     if int(cdr.n_levels) != int(tx.n_levels):
         raise ValueError(f"{cdr.name}: its n_levels ({cdr.n_levels}) is not the transmitter's ({tx.n_levels}), so its detector would "
                          "read the decisions at other levels")
-    if cdr.detector == "bb" and not smp.edge_samples:
-        raise ValueError(f"a bang-bang CDR needs edge samples: Sampler({sampler!r}, edge_samples=True)")
+    if pd.edge_samples and not smp.edge_samples:
+        raise ValueError(f"a {pd.label} CDR needs edge samples: Sampler({sampler!r}, edge_samples=True)")
     why = decision_delay_refusal(cdr, link, sampler, dfe)        # the decisions' delay is the wiring's, any detector
     if why:
         raise ValueError(why)
@@ -677,6 +786,8 @@ def _plan(link) -> _Plan:
         raise NotImplementedError(f"{tx}: the pattern path scales a PamTransmitter's swing for its small-signal response")
     ffes = tuple(n for n in after if isinstance(link.blocks[n], SymbolFFE))
     dfes = [n for n in after if isinstance(link.blocks[n], DecisionFeedback)]
+    for n in dfes:
+        W._refuse_slicer_comparators(link.blocks[n])                 # its comparators, the time domain's
     pds = [n for n in through if isinstance(link.blocks[n], Photodetector) and not link.blocks[n].bypass]
     bent = [n for n in nonlinear_blocks(link) if n in through]
     if not bent:
@@ -697,7 +808,8 @@ _PASS_SEED = 0
 
 def _quiet(conf, plan: _Plan, delay_ui=None):
     """The configuration with every block quiet, the ADC as its linear view, the long reflections' copies left out (their MPI is
-    noise), the DFE fed the symbols sent, and the sampler moved by what the transmitter's quiet hold no longer delays.
+    noise), the DFE fed the symbols sent, and the sampler moved by any change of the transmitter's hold delay (none,
+    the delay the same with jitter or without).
 
     An echo whose phase is ``"random"`` is given the number its block draws in a noiseless pass (the time-domain engine's generator of
     that block at :data:`_PASS_SEED`), so the noiseless field, the field's impulse response and the echo's field response take one
@@ -758,6 +870,9 @@ def _quiet(conf, plan: _Plan, delay_ui=None):
         through = (*through[:at], own.name, *through[at:])
     quiet = dataclasses.replace(link, blocks=blocks, through=through, aggressors=list(link.aggressors), routes=routes)
     drawn = [n for n, b in blocks.items() if isinstance(b, PmFiber) and b.birefringent_phase_rad == "random"]
+    for n, b in blocks.items():
+        if isinstance(b, SingleModeFiber) and b.pmd_ps_per_sqrt_km and b.mean_dgd_ps > 0:
+            raise NotImplementedError(f"{n}: a fiber whose PMD is drawn runs in the time domain; state its DGD (dgd_ps) here")
     if drawn:                                                         # the pass's own draw, held
         gens = _run_generators(quiet, _PASS_SEED)[1]
         held = {n: dataclasses.replace(blocks[n], birefringent_phase_rad=float(blocks[n].init_state(blocks[n].timebase, gens[n])["delta"]))
@@ -828,8 +943,9 @@ def _td_pass(conf, plan: _Plan, symbols, *, swing=1.0, cut=False):
                 record += [Probe(plan.modulator, point="in", kind="waveform"), feed]
     if cut:
         record.append(plan.cut)
-    r = TimeDomainEngine().run(conf, Stimulus("symbols", symbols=np.asarray(symbols)), int(np.size(symbols)), record=tuple(record),
-                               seed=_PASS_SEED, skip_ui=0)
+    with _noise_said_by_the_caller():                # a block's noise not taken is said by the walk, of its own link, once
+        r = TimeDomainEngine().run(conf, Stimulus("symbols", symbols=np.asarray(symbols)), int(np.size(symbols)), record=tuple(record),
+                                   seed=_PASS_SEED, skip_ui=0)
     out = {"wave": r.values["inputs"][plan.sampler]}
     if plan.pd is not None:
         out["current"] = r.values["outputs"][plan.pd]
@@ -843,6 +959,19 @@ def _td_pass(conf, plan: _Plan, symbols, *, swing=1.0, cut=False):
     if cut:
         out["cut"] = r.values["outputs"][plan.cut]
     return out
+
+
+def _pattern_pass(conf, plan: _Plan, symbols, held: int, m: int):
+    """:func:`_td_pass` over ``symbols`` with each record cut to the pattern's own samples, the ``symbols.size`` UIs after the
+    transmitter's hold delay of ``held`` samples (none before it), so a mean over a record is the pattern's: the
+    pass runs as many symbols more as the delay reaches into, and the records start at the first symbol's start. The screen's means
+    (the photocurrent, the received power, a field's covariance, a ring's drive) read it."""
+    s = np.asarray(symbols)
+    if held <= 0:
+        return _td_pass(conf, plan, s)
+    got = _td_pass(conf, plan, np.r_[s, s[:-(-held // m)]])
+    lo, hi = held, held + s.size * m
+    return {k: (max(int(start), lo), np.asarray(a)[..., max(lo - int(start), 0):max(hi - int(start), 0)]) for k, (start, a) in got.items()}
 
 
 def _decide(quiet_link, plan: _Plan, wave, symbols, *, tau_ui=0.0, through_dfe=True, delay_ui=0, until_ffe=False):
@@ -924,16 +1053,74 @@ def _lagged(levels, first, n, lags) -> np.ndarray:
     return np.stack([levels[k - j] for j in lags], axis=1)
 
 
-def _small_signal(quiet, plan: _Plan, n_levels, *, cut=False, n_symbols=6144, seed=7, until_ffe=False):
+def _noisy(tx) -> bool:
+    """Whether the transmitter adds noise of its own: ``snr_tx_db`` or ``noise_rms_v`` given, and an RMS above 0."""
+    return bool(tx.has_tx_noise and float(tx.tx_noise_rms_v))
+
+
+def _dsp_shapes(tx) -> bool:
+    """Whether the transmit DSP stands between the symbols' small-signal response and the response from where the transmitter's
+    noise enters: a Tx FFE other than one tap of 1, a 2D LUT, a memoryless DPD acting, or a level table that is not
+    equally spaced. The time domain adds the noise to the per-UI output after all of them (and after the DAC, which the small-signal
+    passes leave out), so with any of them the noise has a response of its own (:func:`_after_dsp`); without, the symbols' is it."""
+    return bool(tx.tx_ffe.is_lut or tx.dpd_on or not tx.equal_levels
+                or not np.array_equal(np.asarray(tx.ffe_taps, dtype=float), np.ones(1)))
+
+
+def _after_dsp(quiet, plan: _Plan):
+    """The quiet configuration whose small-signal response is the one from the transmitter's per-UI output after its DSP, where the
+    time domain adds its noise, to the decision: its transmitter with the transmit DSP taken out (the Tx FFE one tap
+    of 1, no 2D LUT, memoryless DPD, DAC or precoder, the levels equally spaced) and all else as it is (its swing, hold, edge and a
+    driver's DDJ, so its hold's delay too, and every block after it), so the response is read at the same operating point, the small
+    swing about the drive's zero. The configuration itself where the DSP does not shape the response (:func:`_dsp_shapes`): no extra
+    pass, every result as before."""
+    tx = quiet.link.blocks[plan.tx]
+    if not _dsp_shapes(tx):
+        return quiet
+    plain = dataclasses.replace(tx, ffe=None, ffe_taps=(1.0,), floating_banks=(), n_fixed=None, dpd=None, dac=None, levels=None,
+                                precoder=None)
+    blocks = {**quiet.link.blocks, plan.tx: plain}
+    link = dataclasses.replace(quiet.link, blocks=blocks, aggressors=list(quiet.link.aggressors), routes=list(quiet.link.routes))
+    return dataclasses.replace(quiet, link=link)
+
+
+def _dsp_taps(tx, n_levels, *, n_symbols=4096, seed=7) -> np.ndarray:
+    """The transmit DSP's small-signal taps: the change of its per-UI output, over its swing, per unit of symbol level
+    by lag, read from its own code (:meth:`PamTransmitter.transmit_dsp
+    <linkelf.blocks.transmitter.PamTransmitter.transmit_dsp>`) at the small-signal passes' swing as :func:`_small_signal` reads the
+    link: two runs, one with the symbols mirrored (a level table's negated), so the even orders cancel. The Tx FFE's taps (a 2D LUT's
+    linear part, as :meth:`~linkelf.blocks.transmitter.PamTransmitter.small_signal` takes it) times a memoryless DPD's slope there;
+    the linearized screen's stand-in transmitter carries them (:func:`linearized_walk`)."""
+    small = tx.small_signal(SMALL_SIGNAL)
+    sym = np.random.default_rng(seed).integers(0, n_levels, n_symbols)
+    if tx.equal_levels:
+        lev = pam_levels(n_levels)
+        d = small.transmit_dsp(sym).drive_v - small.transmit_dsp(n_levels - 1 - sym).drive_v
+    else:
+        lev = tx.level_table
+        d = small.transmit_dsp(sym).drive_v - tx.small_signal(-SMALL_SIGNAL).transmit_dsp(sym).drive_v
+    d = np.asarray(d, dtype=float) / (2 * SMALL_SIGNAL * float(tx.amplitude_v))
+    lags = np.arange(np.size(tx.ffe_taps))
+    first = int(lags[-1])                                     # from rest: the first full window
+    g, *_ = np.linalg.lstsq(_lagged(lev[sym], first, sym.size - first, lags), d[first:], rcond=None)
+    return g
+
+
+def _small_signal(quiet, plan: _Plan, n_levels, *, cut=False, n_symbols=6144, seed=7, until_ffe=False, tx_noise=False):
     """The cursors at the decision (before the DFE) per unit of symbol level, from two passes of a small swing, one with the symbols
     mirrored, so the even orders cancel; with ``cut``, also the full-rate pulse at the last nonlinear block's output; with
-    ``until_ffe``, the cursors at the sampler (the Rx FFE's input) instead."""
+    ``until_ffe``, the cursors at the sampler (the Rx FFE's input) instead. With ``tx_noise``, also the same from the transmitter's
+    per-UI output after its DSP, where its noise enters: ``"h_tx"`` (and with ``cut`` ``"pulse_tx"``), per unit of
+    symbol level of the transmitter with its DSP taken out (:func:`_after_dsp`), two passes more where the DSP shapes the response,
+    else the symbols' own (the same arrays)."""
     tb = quiet.link.blocks[plan.sampler].timebase
     m = tb.samples_per_ui
     fir_ui = max([int(np.ceil(np.size(getattr(b, "taps", None) if getattr(b, "taps", None) is not None else 0) / m))
                   for b in quiet.link.blocks.values()] + [0])
     smp_ui = int(np.ceil(float(quiet.link.blocks[plan.sampler].phase_samples) / m))
-    warm = _FIT[1] + smp_ui + fir_ui + 64
+    fit = plan.fit                                         # the lags fitted, before and after lag 0
+    n_symbols = max(int(n_symbols), 6 * (fit[0] + fit[1] + 1))          # a wider fit reads more symbols; the first range as before
+    warm = max(fit[1], 0) + smp_ui + fir_ui + 64
     sym = np.random.default_rng(seed).integers(0, n_levels, n_symbols + 2 * warm)
     tx = quiet.link.blocks[plan.tx]
     eps = SMALL_SIGNAL
@@ -949,16 +1136,17 @@ def _small_signal(quiet, plan: _Plan, n_levels, *, cut=False, n_symbols=6144, se
     k0p, yp = _decide(quiet.link, plan, plus["wave"], sym, through_dfe=False, until_ffe=until_ffe)
     n = min(yp.size, ym.size)
     d = (yp[:n] - ym[:n]) / (2 * eps)
-    lags = np.arange(-_FIT[0], _FIT[1] + 1)
-    first = max(warm, k0p + _FIT[1])
-    count = min(k0p + n - _FIT[0], sym.size - _FIT[0]) - first
+    lags = np.arange(-fit[0], fit[1] + 1)
+    first = max(warm, k0p + max(fit[1], 0))
+    count = min(k0p + n - max(fit[0], 0), sym.size - max(fit[0], 0)) - first
     a = _lagged(lev[sym], first, count, lags)
     h, *_ = np.linalg.lstsq(a, d[first - k0p: first - k0p + count], rcond=None)
-    out = {"lags": lags, "h": h, "residual": float(np.sqrt(np.mean((a @ h - d[first - k0p: first - k0p + count]) ** 2)))}
+    out = {"lags": lags, "h": h, "residual": float(np.sqrt(np.mean((a @ h - d[first - k0p: first - k0p + count]) ** 2))),
+           "rows": int(count), "fit": tuple(fit), "level_rms": float(np.sqrt(np.mean(np.square(lev[sym[first: first + count]]))))}
     if cut:
         (cs, cp), (_, cm) = plus["cut"], minus["cut"]
         c = (np.asarray(cp, dtype=float) - np.asarray(cm, dtype=float)) / (2 * eps)
-        k_cut = _FIT[1] + fir_ui + 16
+        k_cut = max(fit[1], 0) + fir_ui + 16
         pulse = np.zeros(k_cut * m)
         cl = np.arange(0, k_cut)
         rows = np.arange(warm + k_cut, sym.size - warm)
@@ -968,11 +1156,49 @@ def _small_signal(quiet, plan: _Plan, n_levels, *, cut=False, n_symbols=6144, se
             hp, *_ = np.linalg.lstsq(_lagged(lev[sym], int(rows[0]), int(np.count_nonzero(ok)), cl), c[at[ok]], rcond=None)
             pulse[cl * m + phase] = hp
         out["pulse"] = pulse
+    if tx_noise:                                            # from where the transmitter's noise enters
+        own = _after_dsp(quiet, plan)
+        noise = out if own is quiet else _small_signal(own, plan, n_levels, cut=cut, n_symbols=n_symbols, seed=seed, until_ffe=until_ffe)
+        out["h_tx"] = noise["h"]
+        if cut:
+            out["pulse_tx"] = noise["pulse"]
     return out
 
 
+def _unexplained(ss, main) -> float:
+    """The part of a small-signal response its fitted cursors do not explain, as an RMS over the main cursor: the fit's residual
+    over the RMS of the symbols' levels. Cursors past the fit's lags leave that much (on independent symbols a cursor c adds c^2
+    times the levels' mean square to the residual's), and so does what a curve or a quantizer bends even at a small signal."""
+    return float(ss["residual"]) / (float(ss.get("level_rms", 1.0)) * main) if main else 0.0
+
+
+def _seen(ss, window_tolerance) -> float:
+    """The size, over the main cursor, from which a fitted cursor is one of the link's and not the fit's own scatter: the window's
+    tolerance, or 5 standard errors of a fitted cursor where the fit leaves a part unexplained (a cursor outside the fit's lags
+    leaves a residual r, and each of the fit's cursors then scatters by r over the root of the fit's rows)."""
+    h = ss["h"]
+    main = float(np.max(np.abs(h)))
+    scatter = _unexplained(ss, main) / math.sqrt(max(int(ss.get("rows", 6144)), 1))
+    return max(float(window_tolerance), 5.0 * scatter)
+
+
+def _ends(ss, window_tolerance, *, seen=None) -> tuple:
+    """Whether a fitted small-signal response may run on before its fit and after it: a cursor of at least the window's tolerance
+    (``seen``: of that size instead, :func:`_seen`) at the fit's first lags; a cursor of the tolerance at its last lags, or the
+    main cursor within :data:`_FIT_ROOM` of them."""
+    h, lags, fit = ss["h"], ss["lags"], ss.get("fit", _FIT)
+    j0 = int(np.argmax(np.abs(h)))
+    main, delay = abs(h[j0]), int(lags[j0])
+    head = bool(np.any(np.abs(h[: _FIT_ROOM // 4]) >= (window_tolerance if seen is None else seen) * main))
+    tail = bool(np.any(np.abs(h[-_FIT_ROOM // 2:]) >= window_tolerance * main)) or fit[1] - delay < _FIT_ROOM
+    return head, tail
+
+
 def _window(ss, *, n_levels, n_dfe, exact, limit, tail_fraction, window_tolerance, method) -> PatternWindow:
+    """The window of a small-signal response (:class:`PatternWindow`; the module notes, step 1 and "The window and what it leaves
+    out")."""
     lags, h = ss["lags"], ss["h"]
+    fit = ss.get("fit", _FIT)
     j0 = int(np.argmax(np.abs(h)))
     main = abs(h[j0])
     delay = int(lags[j0])
@@ -980,44 +1206,239 @@ def _window(ss, *, n_levels, n_dfe, exact, limit, tail_fraction, window_toleranc
     big = np.flatnonzero(np.abs(h) >= window_tolerance * main)
     pre = int(max(0, -c[big].min()))
     post = int(max(n_dfe, c[big].max()))
-    pre, post = min(pre, _FIT[0] + delay), min(post, _FIT[1] - delay)
-    full = h[(c >= -pre) & (c <= post)]
-    cursors = np.zeros(pre + 1 + post)
-    cursors[c[(c >= -pre) & (c <= post)] + pre] = full
+    pre, post = min(pre, fit[0] + delay), min(post, fit[1] - delay)
+    # the sum of what a window may leave out: what one cursor may be, the default at least (a tighter tolerance
+    # brings more cursors in; the fit's own floor, some 1e-9 of the main cursor each, is not a cursor left out)
+    left_tolerance = max(float(window_tolerance), WINDOW_TOLERANCE)
 
-    def far(ep, eq):
-        keep = np.zeros(cursors.size, dtype=bool)
-        keep[pre - ep: pre + eq + 1] = True
-        return cursors[~keep]
+    def left(pre, post):
+        out = np.abs(h[(c < -pre) | (c > post)])
+        return float(np.sum(out)) / main, float(np.sqrt(np.sum(out ** 2))) / main
 
-    n_full = pre + 1 + post
-    if exact is not None:                                               # the exact part as given
-        ep, eq = (int(exact[0]), int(exact[1])) if np.ndim(exact) else (min(pre, int(exact) // 2), None)
-        if eq is None:
-            eq = min(post, int(exact) - 1 - ep)
-        ep, eq = min(ep, pre), max(min(eq, post), min(n_dfe, post))
-    elif method in ("auto", "enumerate") and (n_levels ** n_full <= limit or method == "enumerate"):
-        ep, eq = pre, post                                              # every pattern of the window
-    else:                                                               # the largest exact part within the limit, the largest cursors first
-        ep, eq = 0, min(n_dfe, post)
-        while n_levels ** (ep + eq + 2) <= limit and (ep < pre or eq < post):
-            nxt_pre = abs(cursors[pre - ep - 1]) if ep < pre else -1.0
-            nxt_post = abs(cursors[pre + eq + 1]) if eq < post else -1.0
-            if nxt_pre >= nxt_post:
-                ep += 1
-            else:
-                eq += 1
-    tail = far(ep, eq)
-    if method == "sequence" or (method == "auto" and exact is None and np.sum(np.abs(tail)) > tail_fraction * main):
-        return PatternWindow(pre, post, pre, post, "sequence", 0, 0, cursors, np.zeros(0), delay)
-    whole = ep == pre and eq == post
-    if n_levels ** (ep + eq + 1) > limit:
-        raise ValueError(f"an exact window of {ep + eq + 1} symbols needs {n_levels ** (ep + eq + 1)} patterns, above the limit of {limit}")
-    order = ep + eq + 1
-    while n_levels ** order < max(MIN_PERIOD, 4 * (pre + post + 1)) and n_levels ** (order + 1) <= max(limit, MIN_PERIOD):
-        order += 1                                                     # a period long enough that the far symbols vary
-    return PatternWindow(pre, post, ep, eq, "enumerate" if whole and method != "split" else "split", order, n_levels ** order,
-                         cursors, tail, delay)
+    def build(pre, post, keep=None) -> PatternWindow:
+        """The window of ``pre`` and ``post`` cursors; ``keep``: its exact part as a first window had it, the rest its tail."""
+        full = h[(c >= -pre) & (c <= post)]
+        cursors = np.zeros(pre + 1 + post)
+        cursors[c[(c >= -pre) & (c <= post)] + pre] = full
+
+        def far(ep, eq):
+            inside = np.zeros(cursors.size, dtype=bool)
+            inside[pre - ep: pre + eq + 1] = True
+            return cursors[~inside]
+
+        n_full = pre + 1 + post
+        if keep is not None:
+            ep, eq = keep
+        elif exact is not None:                                             # the exact part as given
+            ep, eq = (int(exact[0]), int(exact[1])) if np.ndim(exact) else (min(pre, int(exact) // 2), None)
+            if eq is None:
+                eq = min(post, int(exact) - 1 - ep)
+            ep, eq = min(ep, pre), max(min(eq, post), min(n_dfe, post))
+        elif method in ("auto", "enumerate") and (n_levels ** n_full <= limit or method == "enumerate"):
+            ep, eq = pre, post                                              # every pattern of the window
+        else:                                                               # the largest exact part within the limit, the largest cursors first
+            ep, eq = 0, min(n_dfe, post)
+            while n_levels ** (ep + eq + 2) <= limit and (ep < pre or eq < post):
+                nxt_pre = abs(cursors[pre - ep - 1]) if ep < pre else -1.0
+                nxt_post = abs(cursors[pre + eq + 1]) if eq < post else -1.0
+                if nxt_pre >= nxt_post:
+                    ep += 1
+                else:
+                    eq += 1
+        tail = far(ep, eq)
+        if method == "sequence" or (method == "auto" and exact is None and np.sum(np.abs(tail)) > tail_fraction * main):
+            return PatternWindow(pre, post, pre, post, "sequence", 0, 0, cursors, np.zeros(0), delay)
+        whole = ep == pre and eq == post
+        if n_levels ** (ep + eq + 1) > limit:
+            raise ValueError(f"an exact window of {ep + eq + 1} symbols needs {n_levels ** (ep + eq + 1)} patterns, above the limit of {limit}")
+        order = ep + eq + 1
+        while n_levels ** order < max(MIN_PERIOD, 4 * (pre + post + 1)) and n_levels ** (order + 1) <= max(limit, MIN_PERIOD):
+            order += 1                                                     # a period long enough that the far symbols vary
+        return PatternWindow(pre, post, ep, eq, "enumerate" if whole and method != "split" else "split", order, n_levels ** order,
+                             cursors, tail, delay)
+
+    def reported(win) -> PatternWindow:
+        left_sum, left_rms = left(win.pre, win.post)
+        return dataclasses.replace(win, fit=(int(fit[0] + delay), int(fit[1] - delay)), left_sum=left_sum, left_rms=left_rms,
+                                   unexplained_rms=_unexplained(ss, main), limited=any(_ends(ss, window_tolerance)))
+
+    first = build(pre, post)
+    # what the window leaves out. Within the tolerance: the window of the cursors at least the tolerance each, as
+    # before. A random pass realizes every cursor, and a whole window asked exact stays whole (the run says what it leaves).
+    if first.method == "sequence" or method == "enumerate" or left(pre, post)[0] <= left_tolerance:
+        return reported(first)
+    # Above it, the fitted cursors left out join the window, the larger side first, until what is left adds to the tolerance at most.
+    # The exact part stays; the cursors that joined are its linear tail, their part subtracted from each pattern's value and their
+    # distribution convolved on; a tail above ``tail_fraction`` of the main cursor sends the window to a random pass, as it did.
+    lo, hi = int(fit[0] + delay), int(fit[1] - delay)
+    while left(pre, post)[0] > left_tolerance and (pre < lo or post < hi):
+        before = float(np.sum(np.abs(h[c < -pre]))) if pre < lo else -1.0
+        after = float(np.sum(np.abs(h[c > post]))) if post < hi else -1.0
+        if before >= after:
+            pre += 1
+        else:
+            post += 1
+    grown = build(pre, post, keep=(first.exact_pre, first.exact_post))
+    if grown.method == "sequence":                          # the random pass, over the window of the cursors of the tolerance each
+        return reported(dataclasses.replace(first, exact_pre=first.pre, exact_post=first.post, method="sequence", order=0, n_samples=0,
+                                            tail_v=np.zeros(0)))
+    return dataclasses.replace(reported(grown), grown=True)
+
+
+def _grown_tail_masses(cursors, n_levels, bin_v, levels=None) -> tuple:
+    """A grown window's linear tail as point masses on the grid ``bin_v`` (:func:`~linkelf.core.analysis.patterns.linear_tail_masses`), its cursors resolved first. A tail of many small cursors rounded one by one to the grid is biased: 110 cursors
+    of 3.84 bins each all round to 4, and the tail's variance reads 8.5 % high. So the masses are built on a grid finer by a whole
+    factor k, chosen so that the rounding changes the tail's variance by :data:`_TAIL_RESOLVED` of it at most (a mass a c moved by
+    half a fine bin changes the variance by at most abs(a c) times the bin, so the bin is that fraction of sum c^2 / sum abs c
+    times the levels' mean square over their mean magnitude; k at most :data:`_TAIL_FINEST`), and each mass is then shared between the two bins of
+    ``bin_v`` either side of it in proportion, which keeps the distribution's mean and adds at most a quarter of a bin squared to
+    its variance, once. With k of 1 the masses are the function's own."""
+    c = np.asarray(cursors, dtype=float).ravel()
+    weight = float(np.sum(np.abs(c)))
+    if not weight:
+        return PT.linear_tail_masses(c, n_levels, bin_v, levels=levels)
+    a = np.abs(pam_levels(int(n_levels)) if levels is None else np.asarray(levels, dtype=float))
+    fine = _TAIL_RESOLVED * float(np.sum(c ** 2)) / weight * float(np.mean(a ** 2)) / max(float(np.mean(a)), 1e-300)
+    k = int(min(max(math.ceil(bin_v / fine), 1), _TAIL_FINEST)) if fine > 0 else _TAIL_FINEST
+    v, p = PT.linear_tail_masses(c, n_levels, bin_v / k, levels=levels)
+    if k == 1:
+        return v, p
+    at = v / bin_v
+    lo = np.floor(at + 1e-9).astype(np.int64)
+    share = np.clip(at - lo, 0.0, 1.0)
+    y = np.bincount(lo - lo.min(), weights=p * (1.0 - share), minlength=int(lo.max() - lo.min()) + 2)
+    y += np.bincount(lo - lo.min() + 1, weights=p * share, minlength=y.size)
+    keep = y > 0
+    return (lo.min() + np.arange(y.size))[keep] * bin_v, y[keep] / y[keep].sum()
+
+
+def _span_given(span_ui):
+    """The cursors after the main one that ``span_ui`` gives a pattern walk; None for a range that follows the link (None, or
+    ``"link"``). The pulse walk's ``"firs"`` has no meaning here and is refused by name."""
+    if span_ui is None or (isinstance(span_ui, str) and span_ui == "link"):
+        return None
+    if isinstance(span_ui, str):
+        raise ValueError(f'span_ui={span_ui!r}: a link walked by its patterns takes None or "link" (a range of cursors that follows the '
+                         'link) or a number of cursors after the main one; "firs" is the span of a pulse walk\'s pulse, in UI from the '
+                         "transmitter's start, and a pattern walk forms no such pulse")
+    given = int(math.ceil(float(span_ui)))
+    if given < 1:
+        raise ValueError(f"span_ui is a number of UI above 0, not {span_ui!r}")
+    return given
+
+
+def _fitted(quiet, plan: _Plan, n_levels, window_of, span_ui, window_tolerance, **measured) -> tuple:
+    """The small-signal response over a range of cursors that follows the link, and its window (the module notes,
+    "The window and what it leaves out").
+
+    The first fit is 32 cursors before and 128 after the decision's own UI, and a link it holds keeps it, to the bit. Where the
+    response has not ended there (a cursor of the window's tolerance at the fit's last lags, or the main cursor near them), or the
+    fit leaves more than the tolerance (RMS) unexplained, the response is fitted once to :data:`FIT_LIMIT_UI` after the main cursor.
+    A cursor of the tolerance it finds past the first range widens the fit: the range, doubled until it holds the last such cursor
+    with room after it, is moved onto the main cursor and fitted again. With none (the unexplained part is a curve's or a
+    quantizer's, not a far cursor's) the first fit stays. A fit at the limit that still leaves more than the tolerance unexplained,
+    or ends on a cursor, is marked ``limited``.
+
+    Before the main cursor a fit moved onto it keeps 32 cursors, or as many as hold the earliest cursor of the tolerance that a fit
+    holding the main cursor has found, with room before it (a fit that leaves more unexplained than the main cursor itself has
+    not found it, and says nothing of what lies before; where a fit leaves a part unexplained its cursors scatter, and one counts
+    from 5 standard errors, :func:`_seen`). A fit that still leaves more than the tolerance unexplained is read once more over
+    128 cursors before the main one, and a cursor found there is kept the same way (none found: the fit stays, to the bit).
+    Where the fit so found has a cursor at its first lags, the range before the main cursor is doubled, to :data:`FIT_LIMIT_UI` at
+    most, until none lies there; one that still does at the limit leaves the fit ``limited``. A cursor before every fit's first
+    lag is not seen: it shows in ``unexplained_rms``.
+
+    ``span_ui`` given: that many cursors after the main one, as given; the fit to the limit is then made only to say what lies past
+    the span (``beyond_sum``).
+
+    Returns ``(plan, small signal, window)``, the plan with the fit's range."""
+    before = [_FIT[0]]                                     # the cursors a fit moved onto the main cursor keeps before it
+
+    def at(plan):
+        ss = _small_signal(quiet, plan, n_levels, **measured)
+        win = window_of(ss)
+        if win.unexplained_rms < 1:                        # the main cursor is in it: the earliest cursor before it, with room
+            h, lags = ss["h"], ss["lags"]
+            j0 = int(np.argmax(np.abs(h)))
+            first = lags[np.abs(h) >= _seen(ss, window_tolerance) * abs(h[j0])].min()
+            before[0] = max(before[0], int(lags[j0] - first) + _FIT_ROOM // 4)
+        return plan, ss, win
+
+    def moved(plan, win, post, pre=0):
+        return dataclasses.replace(plan, fit=(max(before[0], pre) - int(win.delay_ui), int(post) + int(win.delay_ui)))
+
+    def after(plan):
+        """The fit over the range after the main cursor that the link asks for, or as given."""
+        plan, ss, win = at(plan)
+        if given is not None and win.fit[1] != given:
+            plan, ss, win = at(moved(plan, win, given))
+            if win.fit[1] != given:                       # the main cursor lay outside the first range
+                plan, ss, win = at(moved(plan, win, given))
+        if not (_ends(ss, window_tolerance)[1] or win.unexplained_rms > window_tolerance) or win.fit[1] >= FIT_LIMIT_UI:
+            return plan, ss, win
+        far = at(moved(plan, win, FIT_LIMIT_UI))
+        h, lags = far[1]["h"], far[1]["lags"]
+        j0 = int(np.argmax(np.abs(h)))
+        c = lags - lags[j0]
+        found = np.abs(h) >= _seen(far[1], window_tolerance) * abs(h[j0])       # (not the scatter of a fit that leaves a part out)
+        last = int(c[found].max())
+        if given is not None:                             # as given: what the fit to the limit finds past it is said
+            past = found & (c > given)
+            return plan, ss, dataclasses.replace(win, beyond_sum=float(np.sum(np.abs(h[past])) / abs(h[j0])),
+                                                 limited=win.limited or bool(np.any(past)))
+        if int(lags[j0]) == int(win.delay_ui) and last + _FIT_ROOM <= win.fit[1] and (before[0] == _FIT[0] or before[0] <= win.fit[0]):
+            return plan, ss, dataclasses.replace(win, limited=_ends(ss, window_tolerance)[0])   # nothing past the first range: it stays
+        post = _FIT[1]
+        while post < min(last + _FIT_ROOM, FIT_LIMIT_UI):
+            post *= 2
+        if post >= FIT_LIMIT_UI:                           # at the limit: said where the response may run past it
+            return far[0], far[1], dataclasses.replace(far[2], limited=far[2].limited or far[2].unexplained_rms > window_tolerance)
+        return at(moved(far[0], far[2], post))
+
+    def again(plan, win):
+        """The same range after the main cursor with the cursors now kept before it; what the fit to the limit said stays said."""
+        beyond = win.beyond_sum
+        plan, ss, win = at(moved(plan, win, win.fit[1]))
+        return plan, ss, dataclasses.replace(win, beyond_sum=beyond, limited=win.limited or beyond > 0 or (
+            win.fit[1] >= FIT_LIMIT_UI and win.unexplained_rms > window_tolerance))
+
+    given = _span_given(span_ui)
+    plan, ss, win = after(plan)
+    # more than the tolerance still unexplained, the main cursor found: read once over more cursors before it, and keep any found
+    if window_tolerance < win.unexplained_rms < 1 and win.fit[0] < min(_FIT_PROBE_BEFORE, FIT_LIMIT_UI):
+        at(moved(plan, win, win.fit[1], min(_FIT_PROBE_BEFORE, FIT_LIMIT_UI)))
+        if before[0] > win.fit[0]:                         # found: the range after the main cursor again, from a fit that holds it
+            plan, ss, win = after(moved(plan, win, max(win.fit[1], _FIT[1]) if given is None else given))
+    # a cursor at the fit's first lags: more before the main cursor, the range after it kept
+    while win.unexplained_rms < 1 and _ends(ss, window_tolerance, seen=_seen(ss, window_tolerance))[0] and win.fit[0] < FIT_LIMIT_UI:
+        before[0] = min(2 * max(before[0], win.fit[0]), FIT_LIMIT_UI)
+        plan, ss, win = again(plan, win)
+    return plan, ss, win
+
+
+def _window_said(win: PatternWindow, window_tolerance: float, given: bool, head: bool = False) -> list:
+    """What a fit or a window that leaves out too much says: a fit that ends where the response has not, at
+    :data:`FIT_LIMIT_UI` or at the span given; one that begins where the response already has (``head``: a cursor at its first
+    lags with the range before the main cursor at the limit); a whole window asked exact that leaves fitted cursors out."""
+    out = []
+    if head and win.limited and win.fit[0] >= FIT_LIMIT_UI:
+        out.append(f"the pattern walk's small-signal response has begun before the {win.fit[0]} UI before the main cursor that the fit "
+                   f"is widened to at most: a cursor of at least {window_tolerance:g} of the main one lies at the fit's first lags, and "
+                   "what lies before them is in no window; the time domain runs the link itself")
+    if win.limited and (given or win.fit[1] >= FIT_LIMIT_UI):
+        where = f"the {win.fit[1]} UI after the main cursor that " + ("span_ui gives" if given else "the fit is widened to at most")
+        what = (f"cursors of at least {window_tolerance:g} of the main one lie past it, {win.beyond_sum:.3g} of it in sum" if win.beyond_sum
+                else (f"the cursors fitted, from {win.fit[0]} UI before the main one, leave {win.unexplained_rms:.3g} of it (RMS) unexplained, "
+                      "which cursors past the fit or before it do") if win.unexplained_rms > window_tolerance
+                else f"a cursor of at least {window_tolerance:g} of the main one lies at the fit's first or last lags")
+        how = ("the random pass realizes them, and the transmitter's noise and the reach of its jitter take the fitted cursors only"
+               if win.method == "sequence" else "a de Bruijn pass holds them as one draw per pattern: method='sequence' realizes them")
+        out.append(f"the pattern walk's small-signal response has not ended at {where}: {what}; {how}"
+                   + ("; give a longer span_ui, or None for a range that follows the link" if given else ""))
+    if win.method == "enumerate" and win.left_sum > max(float(window_tolerance), WINDOW_TOLERANCE):
+        out.append(f"the pattern walk's window, every pattern exact, leaves out fitted cursors that add to {win.left_sum:.3g} of the "
+                   f"main one: the de Bruijn pass holds them as one draw per pattern; method='auto' takes them as the linear tail")
+    return out
 
 
 # ------------------------------------------------------------------ responses for the noise that follows the signal
@@ -1204,12 +1625,15 @@ _RING_TAIL = 1e-12
 
 class _RingPass(NamedTuple):
     """A ring's recursion along a noiseless pass (:func:`_ring_pass`), per sample s from ``start``: a[s + 1] = e[s] a[s] + kappa g[s]
-    x[s], y[s] = x[s] - kappa a[s] (:func:`~linkelf.core.signal.optical.microring.micro_ring_read`), and the carrier x its side chain
-    gives it, from ``carrier_start``."""
+    x[s], read at the step's middle, y[s] = x[s] - kappa (eh[s] a[s] + kappa gh[s] x[s])
+    (:func:`~linkelf.core.signal.optical.microring.micro_ring_read`), and the carrier x its side chain gives it, from
+    ``carrier_start``."""
 
     start: int
     e: np.ndarray                  # exp(lambda_s dt), lambda_s = j w0(v_s) - 1/tau
     g: np.ndarray                  # (exp(lambda_s dt) - 1) / lambda_s
+    eh: np.ndarray                 # exp(lambda_s dt / 2): the same step over half a sample, to the read at its middle
+    gh: np.ndarray                 # (exp(lambda_s dt / 2) - 1) / lambda_s
     kappa2: float                  # kappa^2 = 2 / tau_e
     carrier_start: int
     carrier: np.ndarray            # (n,) or (2, n)
@@ -1221,7 +1645,8 @@ def _ring_pass(quiet_link, plan, got, carrier_hz) -> _RingPass | None:
     """A ring modulator's recursion along the noiseless pass: the junction's voltage from the ring's recorded drive through its own
     junction filter (:meth:`MicroRing.forward <linkelf.blocks.optical.MicroRing.forward>`'s ``_electrical_run``), the resonance it moves
     to (:meth:`~linkelf.blocks.optical.MicroRing.detuning_at`), and each sample's step of the coupled-mode equation as the block takes
-    it (:func:`~linkelf.core.signal.optical.microring.micro_ring_read`: the drive and the field held over a sample, the step exact).
+    it (:func:`~linkelf.core.signal.optical.microring.micro_ring_read`: the drive and the field held over a sample, the step exact, the
+    output read at the step's middle).
     The ring is linear in the field for a given drive, so a small change of its input field reaches its output through these steps
     (:func:`_through_the_ring`). None when the modulator is not a ring, or the pass did not record its drive."""
     ring = quiet_link.blocks[plan.modulator]
@@ -1234,8 +1659,8 @@ def _ring_pass(quiet_link, plan, got, carrier_hz) -> _RingPass | None:
     lam = 1j * 2.0 * np.pi * np.asarray(ring.detuning_at(v), dtype=float) - rates.total_per_s
     step = lam * dt
     memory = int(np.ceil(np.log(1.0 / _RING_TAIL) / (rates.total_per_s * dt)))
-    return _RingPass(int(s_d), np.exp(step), np.expm1(step) / lam, 2.0 * float(rates.coupling_per_s), int(s_c),
-                     np.asarray(carrier, dtype=complex), bool(ring.te_only), memory)
+    return _RingPass(int(s_d), np.exp(step), np.expm1(step) / lam, np.exp(0.5 * step), np.expm1(0.5 * step) / lam,
+                     2.0 * float(rates.coupling_per_s), int(s_c), np.asarray(carrier, dtype=complex), bool(ring.te_only), memory)
 
 
 def _through_the_ring(bs, n_b, tk, n_w, rp: _RingPass) -> np.ndarray:
@@ -1243,15 +1668,16 @@ def _through_the_ring(bs, n_b, tk, n_w, rp: _RingPass) -> np.ndarray:
     component, ``b_k(t_k - w)``, None where the output carries nothing), taken back through the ring's propagator along the pass to its
     input, where the laser's noise rides on the carrier: x_k(s) = sum_c E_c(s) (K^T b_c)(s), s = t_k - w, w = 0 .. ``n_w`` - 1.
 
-    The propagator of a perturbation x on the ring's input: y[t] = x[t] - kappa^2 sum_{s < t} g[s] prod_{s < j < t} e[j] x[s], so
-    (K^T b)(s) = b(s) - kappa^2 g[s] q(s) with q(s) = sum_{t > s} b(t) prod_{s < j < t} e[j], which is the adjoint recursion
-    q(s) = b(s + 1) + e[s + 1] q(s + 1), run backwards from the decision once (in w: q[w] = b[w - 1] + e(t_k - w + 1) q[w - 1],
-    q[0] = 0), every decision of the chunk at once; ``n_b`` of the w hold b, the rest the ring's memory alone. A TE-only ring blocks
-    the second component, so nothing on it reaches the output."""
+    The propagator of a perturbation x on the ring's input, read at each step's middle: y[t] = (1 - kappa^2 gh[t])
+    x[t] - kappa^2 eh[t] sum_{s < t} g[s] prod_{s < j < t} e[j] x[s], so (K^T b)(s) = (1 - kappa^2 gh[s]) b(s) - kappa^2 g[s] q(s) with
+    q(s) = sum_{t > s} eh[t] b(t) prod_{s < j < t} e[j], which is the adjoint recursion q(s) = eh[s + 1] b(s + 1) + e[s + 1] q(s + 1),
+    run backwards from the decision once (in w: q[w] = eh(t_k - w + 1) b[w - 1] + e(t_k - w + 1) q[w - 1], q[0] = 0), every decision
+    of the chunk at once; ``n_b`` of the w hold b, the rest the ring's memory alone. A TE-only ring blocks the second component, so
+    nothing on it reaches the output."""
     s = tk[:, None] - np.arange(n_w)[None, :]
     if int(s.min()) < max(rp.start, rp.carrier_start):
         raise RuntimeError("the noiseless pass is too short for its window: the ring's memory reaches before its start")
-    e, g = rp.e[s - rp.start], rp.g[s - rp.start]
+    e, g, eh, gh = (v[s - rp.start] for v in (rp.e, rp.g, rp.eh, rp.gh))
     carrier = rp.carrier if rp.carrier.ndim == 2 else rp.carrier[None, :]
     x = np.zeros(s.shape, dtype=complex)
     for c, b in enumerate(bs):
@@ -1261,8 +1687,8 @@ def _through_the_ring(bs, n_b, tk, n_w, rp: _RingPass) -> np.ndarray:
         bb[:, :n_b] = b
         q = np.zeros(s.shape, dtype=complex)
         for k in range(1, n_w):
-            q[:, k] = bb[:, k - 1] + e[:, k - 1] * q[:, k - 1]
-        x = x + carrier[c][s - rp.carrier_start] * (bb - rp.kappa2 * g * q)
+            q[:, k] = eh[:, k - 1] * bb[:, k - 1] + e[:, k - 1] * q[:, k - 1]
+        x = x + carrier[c][s - rp.carrier_start] * ((1.0 - rp.kappa2 * gh) * bb - rp.kappa2 * g * q)
     return x
 
 
@@ -1297,9 +1723,9 @@ def _laser_noise_on_the_field(quiet_link, plan, path, got, at, taps, m, fs, *, r
     of its side chain, and the ring is linear in the field for a given drive, so it reaches the ring's output through the ring's
     propagator along that pattern's own drive (:func:`_ring_pass`, :func:`_through_the_ring`): g_k(s) = R Re(c sum_c E_c,c(s)
     (K^T B_k,c)(s)), K the ring's recursion linearized along the pass (its own step, sample by sample, at the junction's voltage
-    there). B_k,c is read from the ring's output on (h from there), and K^T is its adjoint, run backwards once per decision over the
-    receiver's, the filters' and the ring's memory (the last to an amplitude of :data:`_RING_TAIL`). At a drive held still over many
-    photon lifetimes it is the ring taken as a fixed filter at that drive.
+    there, read at the step's middle). B_k,c is read from the ring's output on (h from there), and K^T is its
+    adjoint, run backwards once per decision over the receiver's, the filters' and the ring's memory (the last to an amplitude of
+    :data:`_RING_TAIL`). At a drive held still over many photon lifetimes it is the ring taken as a fixed filter at that drive.
 
     First order in the noise: RIN's n / 2 and the phase j phi, the phase's change over the memory the filters and the ring mix small.
     None when the modulator's field was not recorded (a link with no photodiode or no modulator, where no laser noise reaches a
@@ -1444,6 +1870,20 @@ def _rin_source(link, plan):
     return None if src is None else src.rin_db_per_hz
 
 
+def _linewidth(src) -> float:
+    """The laser's linewidth, the phase noise these patterns take: its ``linewidth_hz``, or the linewidth of a phase-noise profile
+    that is white frequency noise at every offset; a shaped profile is refused, as only the time domain draws one."""
+    if src is None:
+        return 0.0
+    profile = getattr(src, "phase_noise", None)
+    if profile is not None:
+        if profile.white_fm_linewidth_hz is not None:
+            return float(profile.white_fm_linewidth_hz)
+        raise ValueError(f"{src.name}: its phase noise is a shaped profile, which the time-domain engine draws; these patterns take "
+                         "a linewidth, or a profile that is white frequency noise at every offset")
+    return float(getattr(src, "linewidth_hz", 0.0))
+
+
 def _mpi_pairs(link, plan):
     """The reflection pairs whose round trip is longer than an echo: (copy amplitude, round trip in s, phase or None)."""
     out = []
@@ -1487,7 +1927,7 @@ def _noiseless_pass(conf, plan: _Plan, win: PatternWindow, n_levels: int, sequen
     else:
         seq = PT.random_de_bruijn(n_levels, win.order, seed=seed)
         period = seq.size
-    span = win.size + _FIT[1] + int(np.ceil(float(smp.phase_samples) / m)) + 64
+    span = win.size + max(plan.fit[1], 0) + int(np.ceil(float(smp.phase_samples) / m)) + 64
     reps = 1 + int(np.ceil((period + 2 * span) / period))
     symbols = np.tile(seq, reps)
     return _Pass(win, quiet, period, span, symbols, _td_pass(quiet, plan, symbols))
@@ -1564,9 +2004,10 @@ def _offset_pass(quiet, plan: _Plan, symbols, offsets_ui) -> np.ndarray:
     blocks[plan.tx] = held
     blocks[plan.sampler] = SampleDelay(plan.sampler, 0, link.blocks[plan.sampler].timebase)
     prefix = Link(blocks, tuple(upto), [], [r for r in link.routes if r.source in blocks and r.target in blocks],
-                  adapters={}, feeds=dict(link.feeds))
-    r = TimeDomainEngine().run(dataclasses.replace(quiet, link=prefix), Stimulus("symbols", symbols=np.asarray(symbols)),
-                               int(np.size(symbols)), record=(plan.sampler,), seed=_PASS_SEED, skip_ui=0)
+                  adapters={}, feeds=dict(link.feeds), feed_symbols=dict(link.feed_symbols))
+    with _noise_said_by_the_caller():                # as _td_pass: the walk says it, once
+        r = TimeDomainEngine().run(dataclasses.replace(quiet, link=prefix), Stimulus("symbols", symbols=np.asarray(symbols)),
+                                   int(np.size(symbols)), record=(plan.sampler,), seed=_PASS_SEED, skip_ui=0)
     start, values = r.values["outputs"][plan.sampler]
     if int(start) != 0:
         raise RuntimeError("a pass's waveform starts at its first sample")
@@ -1656,7 +2097,7 @@ def _tx_reach(conf, plan: _Plan, win: PatternWindow, n_levels: int, mode: str, s
 def _moved_unit_shift(tx) -> int:
     """How many UIs after its symbol a transmitter's moved unit carries the symbol's main part: 0 where its hold moves
     each symbol (``jitter_point="symbol"``, or an FFE of one tap); where it moves each UI of its FFE's output, D, the index of the
-    FFE's largest tap, since output UI n carries symbol n - D through it (with :data:`_TX_MODEL`'s ``"units"`` False, the reading, 0 whatever the FFE)."""
+    FFE's largest tap, since output UI n carries symbol n - D through it (with :data:`_TX_MODEL`'s ``"units"`` False, 0 whatever the FFE)."""
     taps = np.atleast_1d(np.asarray(getattr(tx, "ffe_taps", (1.0,)), dtype=float))
     if not _TX_MODEL.get("units", True) or str(getattr(tx, "jitter_point", "symbol")) != "output" or taps.size <= 1:
         return 0
@@ -1924,22 +2365,37 @@ class _TxEdges:
         return self.sign * moved, variance
 
 
+#: where a photodiode's shot noise arises: in the junction, before the diode's pole, which shapes it with the signal
+#: (density 2 q i abs(H_pd)^2). False: after the pole, white at the diode's output on the filtered current, as the package took it
+#: before; a private switch, for the tests that hold the earlier figures to the bit
+_SHOT_AT_JUNCTION = True
+
+
+def _junction_current(pd, got) -> tuple:
+    """A pass's photocurrent where its shot noise arises, in the junction before the diode's pole: the square law's
+    current, R times the received power, with the dark current. ``(first sample, current)``."""
+    s0, p = got["power"]
+    return s0, float(pd.responsivity_a_per_w) * np.asarray(p, dtype=float) + float(pd.dark_current_a)
+
+
 def _optical_variances(quiet_link, plan: _Plan, path, link, got, at, taps, m, fs) -> dict:
     """Shot noise, the laser's RIN and its phase noise of each decision, at its instant ``at`` (a sample of the pass) through the Rx
     FFE's ``taps`` (None: at the sampler): ``shot``, ``rin`` and ``phase``, each only when the link has it. Shot noise 2 q (i + I_d) of
-    each pattern's own current; every RIN and the phase noise by the field method, on one component or two and
+    each pattern's own current in the junction, before the diode's pole and through it; every RIN and the phase noise by the field method, on one component or two and
     through a ring's propagator; the filters' responses only where it gives up, a pass that records no modulator
     field."""
     out = {}
     pd = link.blocks[plan.pd]
     n_fft = 1 << 15
     if pd.shot_noise:
-        r = _with_ffe(_response_after(path, plan, from_pd_filter=False, fs=fs, n=n_fft), taps, m)
-        s0, i = got["current"]
+        # shot noise arises in the junction, before the diode's pole: its density is 2 q i |H_pd|^2, i the square law's current
+        # with the dark current, before the pole; through the pole and what follows it to the decision
+        r = _with_ffe(_response_after(path, plan, from_pd_filter=_SHOT_AT_JUNCTION, fs=fs, n=n_fft), taps, m)
+        s0, i = _junction_current(pd, got) if _SHOT_AT_JUNCTION else got["current"]
         per = 2 * ELEMENTARY_CHARGE_C * np.maximum(np.asarray(i, dtype=float), 0.0) * fs / 2
         out["shot"] = PT.nonstationary_variance(per, r, at - int(s0))
     rin = _rin_source(link, plan)
-    linewidth = float(getattr(link.blocks[plan.light], "linewidth_hz", 0.0)) if plan.light else 0.0
+    linewidth = _linewidth(link.blocks[plan.light]) if plan.light else 0.0
     echoes = _echo_copies(quiet_link, plan) if plan.light else {}
     field = None
     if rin is not None or linewidth:
@@ -2167,14 +2623,14 @@ def _bb_decided(p: _Pass, plan: _Plan, link, ks, n_levels: int, transitions: str
 
 def _decision_sigma(plan: _Plan, path, link, tx, p: _Pass, ss, ks, n_levels):
     """The Gaussian noise at each decision's data sample with no jitter, as :func:`pattern_walk` takes it there (the additive noise
-    through the Rx FFE, the transmitter's through the small-signal response, and each pattern's optical noise), for the decided sign
-    of a bang-bang detector's curve (:func:`_bb_decided`); the reflections' interference is left out."""
+    through the Rx FFE, the transmitter's through the small-signal response from its output after its DSP, ``ss["h_tx"]``, and each pattern's optical noise), for the decided sign of a bang-bang detector's curve (:func:`_bb_decided`); the
+    reflections' interference is left out."""
     smp = p.quiet.link.blocks[plan.sampler]
     tb = smp.timebase
     m, f_b, fs = tb.samples_per_ui, 1 / tb.ui_s, 1 / tb.dt_s
     var = np.full(ks.size, _thermal_variance(path, link, plan, m, f_b))
     if tx.has_tx_noise and float(tx.tx_noise_rms_v):
-        var = var + (float(tx.tx_noise_rms_v) / float(tx.amplitude_v)) ** 2 * float(np.sum(ss["h"] ** 2))
+        var = var + (float(tx.tx_noise_rms_v) / float(tx.amplitude_v)) ** 2 * float(np.sum(ss["h_tx"] ** 2))
     if plan.pd is not None:
         phase = int(round(float(smp.phase_samples)))
         for v in _optical_variances(p.quiet.link, plan, path, link, p.got, ks * m + phase, _ffe_taps(link, plan), m, fs).values():
@@ -2185,8 +2641,9 @@ def _decision_sigma(plan: _Plan, path, link, tx, p: _Pass, ss, ks, n_levels):
 def _edge_variance(conf, plan: _Plan, path, link, tx, p: _Pass, ks, n_levels, *, delay_ui, mpi):
     """The Gaussian noise at a bang-bang detector's edge samples, each decision's own, read at the sampler's own edge instant: the
     voltage sources before the sampler carried to it (a per-UI source after it reaches no edge), the transmitter's noise through the
-    small-signal response at the edge, and each pattern's optical noise at its edge instant before the Rx FFE (shot noise, the laser's
-    RIN and phase noise, the reflections' interference as a Gaussian of its variance)."""
+    small-signal response at the edge from its output after its DSP (:func:`_after_dsp`), and each pattern's optical
+    noise at its edge instant before the Rx FFE (shot noise, the laser's RIN and phase noise, the reflections' interference as a
+    Gaussian of its variance)."""
     smp = p.quiet.link.blocks[plan.sampler]
     tb = smp.timebase
     m, f_b, fs = tb.samples_per_ui, 1 / tb.ui_s, 1 / tb.dt_s
@@ -2195,7 +2652,7 @@ def _edge_variance(conf, plan: _Plan, path, link, tx, p: _Pass, ks, n_levels, *,
         base = conf.link.blocks[plan.sampler]
         early = dataclasses.replace(conf, link=conf.link.replace(plan.sampler, base.with_settings(
             phase_samples=float(base.phase_samples) - m / 2)))
-        h = _small_signal(_quiet(early, plan)[0], plan, n_levels, until_ffe=True)["h"]
+        h = _small_signal(_after_dsp(_quiet(early, plan)[0], plan), plan, n_levels, until_ffe=True)["h"]
         var = var + (float(tx.tx_noise_rms_v) / float(tx.amplitude_v)) ** 2 * float(np.sum(h ** 2))
     if plan.pd is not None:
         data = int(round(float(smp.phase_samples)))
@@ -2237,15 +2694,16 @@ def _the_loop(conf, plan: _Plan, path, link, tx, p: _Pass, ss, window_of, *, n_l
     tones = clock_tones(path)
     reach = rj_in * 8 + dd_in + float(sum(abs(a) for a, _ in tones)) + 1.5     # the lock, an edge half a UI early, the jitter
     margin = int(np.ceil(max(reach, jitter_step_ui))) + 2
-    if clock is not None and cdr.detector != "bb":
-        raise NotImplementedError(f"{cdr.name}: a given lock point and gain are for a bang-bang detector; a {cdr.detector} detector's "
+    pd = cdr.phase_detector                                         # through the clock recovery's contract
+    if clock is not None and not pd.sign:
+        raise NotImplementedError(f"{cdr.name}: a given lock point and gain are for a bang-bang detector; a {pd.label} detector's "
                                   "are read from the patterns")
     interp = W._interpolator(cdr)
     rotation = None if interp is None else W.clock_rotation(path)
-    pi_tones = () if interp is None or cdr.detector != "bb" else W._dominant(interp, rotation.ppm, f_b)
+    pi_tones = () if interp is None or not pd.sign else W._dominant(interp, rotation.ppm, f_b)
     # the transmitter's jitter on a bang-bang detector's curve as its symbols move: the curve holds it, so the jitter
     # that smooths the curve at the operating point is the other clocks' (a path with the transmitter's random and dual-Dirac taken off)
-    moved = cdr.detector == "bb" and clock is None and _takes_tx_jitter(tx)
+    moved = pd.edge_samples and clock is None and _takes_tx_jitter(tx)
     tx_dd = float(tx.jitter_dd_ui) if moved else 0.0
     smoothed = path_stages(link.replace(plan.tx, dataclasses.replace(tx, jitter_rj_ui=0.0, jitter_dd_ui=0.0)), curves="any")[0] if moved \
         else path
@@ -2257,16 +2715,16 @@ def _the_loop(conf, plan: _Plan, path, link, tx, p: _Pass, ss, window_of, *, n_l
     for _ in range(_LOCK_PASSES):
         k0, z0 = _decide(p.quiet.link, plan, p.got["wave"], p.symbols, delay_ui=p.win.delay_ui)
         ks = _decisions(p, k0, z0.size, margin)
-        if cdr.detector == "mm":
+        if pd.reads_slicer_input:
             lock, gain, mean = _mm_lock(p, plan, ks, n_levels, cdr.name)
         else:
             if clock is None:
                 sigma = _edge_variance(conf, plan, path, link, tx, p, ks, n_levels, delay_ui=cdr.decision_delay_ui, mpi=mpi)
-                decided = _bb_decided(p, plan, link, ks, n_levels, cdr.transitions,          # on its own decisions
+                decided = _bb_decided(p, plan, link, ks, n_levels, pd.transitions,          # on its own decisions
                                       _decision_sigma(plan, path, link, tx, p, ss, ks, n_levels))
                 if moved and p.moves is None:
                     p = dataclasses.replace(p, moves=_tx_moves(conf, plan, p, tx, n_levels, jitter_step_ui))
-                curve = _bb_edge_curve(p, plan, ks, cdr.decision_delay_ui, n_levels, cdr.transitions, sigma, decided=decided,
+                curve = _bb_edge_curve(p, plan, ks, cdr.decision_delay_ui, n_levels, pd.transitions, sigma, decided=decided,
                                        moves=p.moves if moved else None)
             operating, loop, _ = W._bb_clock(smoothed, None, 0.0, m, n_levels, cdr, f_b, clock=clock, interpolator_tones=pi_tones,
                                              curve=curve)
@@ -2277,7 +2735,7 @@ def _the_loop(conf, plan: _Plan, path, link, tx, p: _Pass, ss, window_of, *, n_l
         base = conf.link.blocks[plan.sampler]
         moved = dataclasses.replace(conf, link=conf.link.replace(plan.sampler, base.with_settings(
             phase_samples=float(base.phase_samples) + lock * m)))
-        ss = _small_signal(_quiet(moved, plan)[0], plan, n_levels)
+        ss = _small_signal(_quiet(moved, plan)[0], plan, n_levels, tx_noise=_noisy(tx))
         win = window_of(ss)
         same = _same_pass(win, p.win) and win.delay_ui == p.win.delay_ui
         if not _same_pass(win, p.win):
@@ -2295,7 +2753,7 @@ def _the_loop(conf, plan: _Plan, path, link, tx, p: _Pass, ss, window_of, *, n_l
     if abs(lock) > float(smp.max_offset_ui):
         said.append(f"{cdr.name}: its lock, {lock:+.4f} UI, is beyond the sampler's max_offset_ui ({float(smp.max_offset_ui):g} UI), "
                     "where the time-domain loop's phase is clipped")
-    if cdr.detector == "mm":                                       # the loop at the patterns' gain over pd_gain, as it runs
+    if pd.reads_slicer_input:                                      # the loop at the patterns' gain over pd_gain, as it runs
         rj, clocked, interpolated, notes = W._mm_loop_jitter(path, cdr, gain, lock, interp, rotation, f_b, rj_in)
         dd = dd_in
         said.extend(notes)
@@ -2310,7 +2768,7 @@ def _the_loop(conf, plan: _Plan, path, link, tx, p: _Pass, ss, window_of, *, n_l
                                   tones_ui=tuple(operating.tones_ui))[0]
     rj, dd = W._with_clock_jitter(clocked, rj, dd)
     said.extend(clocked.notes)
-    out = PatternClock(cdr.detector, float(lock), float(gain), clock is not None, _S_OFFSETS.copy() if mean.size else np.zeros(0),
+    out = PatternClock(pd.name, float(lock), float(gain), clock is not None, _S_OFFSETS.copy() if mean.size else np.zeros(0),
                        mean, curve, operating, interpolated, (float(rj_in), float(dd_in)), (float(rj), float(dd)))
     return p, ss, out, margin, said
 
@@ -2352,7 +2810,7 @@ def _polarity(plan: _Plan, ss, p: _Pass, n_levels: int) -> tuple:
 def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=None, method: str = "auto", limit: int = PATTERN_LIMIT,
                  sequence_symbols: int = SEQUENCE_SYMBOLS, tail_fraction: float = TAIL_FRACTION,
                  window_tolerance: float = WINDOW_TOLERANCE, jitter_step_ui: float = 0.01, mpi: str = "exact", seed: int = 0,
-                 bin_centre: bool = False, clock=None) -> PatternResult:
+                 bin_centre: bool = False, clock=None, span_ui=None) -> PatternResult:
     """A configured link whose curves are not all linear, by its symbol patterns: see the module notes.
 
     Parameters
@@ -2393,6 +2851,13 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
         :class:`~linkelf.engines.timedomain.s_curve.SCurve`), computed (:class:`~linkelf.core.analysis.bb_detector.BbSCurve`), or
         ``(lock_ui, gain)``, a pair or a mapping with those keys, as :func:`~linkelf.engines.statistical.walk.walk` takes them: used
         in place of the curve from the patterns. Default: read from the patterns.
+    span_ui : float or "link", optional
+        The cursors after the main one that the small-signal response is fitted over, in UI (the module notes, "The
+        window and what it leaves out"). Default None, or ``"link"``: 128 about the decision's own UI, widened while the response
+        has not ended there, up to :data:`FIT_LIMIT_UI`. A number: that many, as given. The result's ``window`` says what was
+        fitted (``fit``) and what the window leaves out (``left_sum``, ``left_rms``), and the warnings name a fit that ends where
+        the response has not. It counts from the main cursor: the pulse walk's option of the same name
+        (:func:`~linkelf.engines.statistical.walk.walk`) counts from the transmitter's start, and its ``"firs"`` is refused here.
 
     Returns
     -------
@@ -2406,6 +2871,7 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
         A link that is not configured.
     ValueError
         A link with no sampler, one whose curves are all linear, an exact window above ``limit``, an unknown ``method`` or ``mpi``; a
+        ``span_ui`` that is not above 0, or a text other than ``"link"`` (``"firs"`` is the pulse walk's); a
         clock recovery wired otherwise than the time-domain engine takes it (its route to another block than the through path's
         sampler, a sampler without ``timing_input``, a route latency other than the loop's, no slicer to observe or another block
         observed, levels other than the transmitter's, a bang-bang detector with no edge samples, a declared decision delay other
@@ -2421,8 +2887,24 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
         before the pass's start (the pass is sized from the window, so this is a check of the walk itself), or a ring modulator's
         memory, with the receiver's and the optical filters', would (a loaded Q in the tens of thousands at these rates).
 
+    Warns
+    -----
+    BlockNoiseNotTakenWarning
+        A block on the link's paths holds sources in its ``noise`` that it declares on none of its stages (a
+        :class:`~linkelf.blocks.analog.TxDriver`'s or a :class:`~linkelf.blocks.analog.Ctle`'s ``noise``): the walk weighs that
+        noise nowhere, so it is not in the result (:class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning`). Once
+        per block, naming it (the walk's own noiseless passes raise none); the same text is in the result's ``warnings``.
+
     Notes
     -----
+    **The transmitter's noise** (the module notes, step 3). SNR_TX's (or ``noise_rms_v``'s) noise per symbol reaches each
+    decision from the transmitter's output after its DSP, as the time domain adds it there and the walk takes it: through the link's
+    small-signal response with the transmit DSP taken out (no Tx FFE, 2D LUT, memoryless DPD or DAC, the levels equally spaced), at
+    the operating point of the symbols' own, its variance (sigma / A)^2 times the sum of that response's squared cursors; at a bang-bang
+    detector's decisions and edges too. Where the DSP stands there (a Tx FFE other than one tap of 1, a 2D LUT, a memoryless DPD, a
+    level table not equally spaced) that response is measured by two more small-signal passes (at each lock a clock recovery reads);
+    without, it is the symbols' own.
+
     **The laser's noise** (the module notes, step 3). Its RIN, a number, a table or a function, and its phase noise are taken to first
     order on each pattern's own noiseless field, as the time domain applies them: on the field at the modulator's curve, through the
     modulator's own optical output filter and the optical blocks after it as they act on the field; on a field
@@ -2469,6 +2951,9 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
     m, f_b, fs = tb.samples_per_ui, 1 / tb.ui_s, 1 / tb.dt_s
     warnings = [precoding_warning(precoded)] if precoded else []
     warnings += _unplaced_block_noise(link)                         # a declared noise nothing placed
+    unweighed = _unweighed_block_noise(link)                        # a block's noise declared on no stage: said and raised
+    warnings += unweighed
+    _warn_noise_not_taken(unweighed)
     if tx.jitter_extra or getattr(tx, "jitter_sources", ()) or getattr(smp, "jitter_extra", ()) or getattr(smp, "jitter_sources", ()):
         if plan.cdr is None:
             warnings.append("jitter beyond RJ and dual-Dirac (duty cycle, bounded, periodic, shaped) is not on the patterns: a time-domain run shows it")
@@ -2477,14 +2962,15 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
                             "on the patterns: a time-domain run shows it")
 
     quiet, shift = _quiet(conf, plan)
-    ss = _small_signal(quiet, plan, n_levels)
     n_dfe = 0 if plan.dfe is None else len(link.blocks[plan.dfe].taps)
 
     def window_of(ss):
         return _window(ss, n_levels=n_levels, n_dfe=n_dfe, exact=exact, limit=limit, tail_fraction=tail_fraction,
                        window_tolerance=window_tolerance, method=method)
 
-    win = window_of(ss)
+    # the small-signal response over a range that follows the link, and its window; and the transmitter's noise's
+    # own response
+    plan, ss, win = _fitted(quiet, plan, n_levels, window_of, span_ui, window_tolerance, tx_noise=_noisy(tx))
 
     # the sequence, and one noiseless pass
     p = _noiseless_pass(conf, plan, win, n_levels, sequence_symbols, seed)
@@ -2499,6 +2985,9 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
         warnings.extend(said)
         rj_ui, dd_ui = loop.jitter_ui
     win = p.win
+    # a fit or a window that leaves out too much
+    warnings.extend(_window_said(win, window_tolerance, _span_given(span_ui) is not None,
+                                 head=_ends(ss, window_tolerance, seen=_seen(ss, window_tolerance))[0]))
     taps = _ffe_taps(link, plan)
     # the transmitter's random and dual-Dirac jitter move its symbols, each by its own offset: what is left at the
     # sampling instant, which moves every sample alike, is the sampler's and what a clock recovery leaves (its own noise, its hunting,
@@ -2510,7 +2999,8 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
     # noise per decision; an ADC's quantization error is a bounded term of its own, not the Gaussian of its linear view
     adc = _adc_errors(link, plan)
     thermal = _thermal_variance(_without_adc_noise(path, link, plan), link, plan, m, f_b)
-    tx_noise = (float(tx.tx_noise_rms_v) / float(tx.amplitude_v)) ** 2 * float(np.sum(ss["h"] ** 2))
+    # the transmitter's noise from its output after its DSP, where the time domain adds it and the walk takes it
+    tx_noise = (float(tx.tx_noise_rms_v) / float(tx.amplitude_v)) ** 2 * float(np.sum(ss["h_tx"] ** 2)) if _noisy(tx) else 0.0
     pairs = _mpi_pairs(link, plan)
 
     def one_pass(p):
@@ -2541,10 +3031,13 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
             jitter, tx_random, tx_spread, term_var = _tx_terms(at, tx_rj, tx_dd, node)
             rj_var = rj_var + tx_random
         if win.method == "split":
-            far = PT.window_symbols(symbols, mains, win.pre, win.post)
             keep = np.zeros(win.size, dtype=bool)
             keep[win.pre - win.exact_pre: win.pre + win.exact_post + 1] = True
-            values = values - (lev[far[:, ~keep]] @ win.cursors_v[~keep])[:, None]
+            if mains.size * win.size <= _TAIL_DIRECT:
+                far = PT.window_symbols(symbols, mains, win.pre, win.post)
+                values = values - (lev[far[:, ~keep]] @ win.cursors_v[~keep])[:, None]
+            else:               # a long window: the same sum as a convolution, cursor k on the symbol k before
+                values = values - np.convolve(lev[symbols], np.where(keep, 0.0, win.cursors_v))[mains + win.pre][:, None]
         var = {}
         var["thermal"] = np.full(ks.size, thermal)
         var["tx"] = np.full(ks.size, tx_noise)
@@ -2579,8 +3072,12 @@ def pattern_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, exact=N
 
     # the independent term: the linear tail
     bin0 = max(float(np.min(np.abs(np.diff(parts[0]["before"])))) / 4000, 1e-15)
-    tail = (PT.linear_tail_masses(win.tail_v, n_levels, bin0, levels=None if tx.equal_levels else lev)
-            if win.method == "split" and win.tail_v.size else (np.zeros(1), np.ones(1)))
+    if win.method != "split" or not win.tail_v.size:
+        tail = (np.zeros(1), np.ones(1))
+    elif win.grown:               # the cursors that joined the window are below its tolerance each: a grid that resolves them
+        tail = _grown_tail_masses(win.tail_v, n_levels, bin0 / _GROWN_TAIL_BINS, None if tx.equal_levels else lev)
+    else:
+        tail = PT.linear_tail_masses(win.tail_v, n_levels, bin0, levels=None if tx.equal_levels else lev)
     additive = tail if win.method == "split" else None
     uniform = adc if adc.size else None
     given = None if plan.dfe is None else link.blocks[plan.dfe].thresholds_v
@@ -2729,14 +3226,15 @@ def _mpi(link, plan, path, got, pairs, ks, mains, level, phase, m, fs, n_levels,
     spread2 = float(np.mean(np.abs(lev - mu) ** 2))                   # E|delta|^2 and E[delta^2] of the far symbols' field
     pseudo2 = complex(np.mean((lev - mu) ** 2))
     beat = mu * win.sum(axis=1)                                       # b_k
-    lw = float(getattr(src, "linewidth_hz", 0.0))
+    lw = _linewidth(src)
     carrier = SPEED_OF_LIGHT_M_S / (src.wavelength_nm * 1e-9)
     offsets = np.zeros((ks.size, 1))
     var = np.zeros(ks.size)
+    held = int(link.blocks[plan.tx].delay_samples)          # the UIs start the transmitter's hold delay after the pass's
     for a, tau, theta in pairs:
         th = None if theta is None else (float(np.mod(-2 * np.pi * carrier * tau, 2 * np.pi)) if theta == "carrier" else float(theta))
         d = int(round(tau * fs))
-        block = (at[:, None] - u[None, :] - d) // m                       # the far UI of each sample
+        block = (at[:, None] - u[None, :] - d - held) // m                # the far UI of each sample
         block = block[:, :1] - block                                      # 0, 1, ...: the far UIs back from the newest
         w_abs2, w_sq = np.zeros(ks.size), np.zeros(ks.size, dtype=complex)
         for j in range(int(block.max()) + 1):
@@ -2775,8 +3273,10 @@ class _SmallSignal(ConvolutionFIR):
 def _ring_at_its_mean_drive(quiet_link, plan, got, carrier_hz):
     """A ring modulator's resonator as the linearized screen takes it: a fixed filter at its mean drive, the ring's own
     step held at the detuning of the junction's voltage averaged over the screen's noiseless pass (the recorded drive through the
-    junction's own filter, as :func:`_ring_pass` reads it): a[s + 1] = e a[s] + kappa g x[s], y[s] = x[s] - kappa a[s], so
-    H(f) = 1 - kappa^2 g z / (1 - e z), z = exp(-j 2 pi f dt), e = exp(lambda dt), g = (e - 1) / lambda, lambda = j w0(v) - 1/tau.
+    junction's own filter, as :func:`_ring_pass` reads it): a[s + 1] = e a[s] + kappa g x[s], read at the step's middle,
+    y[s] = x[s] - kappa (eh a[s] + kappa gh x[s]), so H(f) = 1 - kappa^2 (eh g z / (1 - e z) + gh),
+    z = exp(-j 2 pi f dt), e = exp(lambda dt), g = (e - 1) / lambda, eh = exp(lambda dt / 2), gh = (eh - 1) / lambda,
+    lambda = j w0(v) - 1/tau.
     The ring is linear in the field for a given drive, so this is its first-order response at the mean field, the carrier's form the
     screen takes every filter in; the pattern path takes each pattern's own drive (:func:`_through_the_ring`). Returns ``(H, te_only)``,
     H a function of the frequency, or None when the modulator is not a ring or the pass did not record its drive."""
@@ -2788,10 +3288,11 @@ def _ring_at_its_mean_drive(quiet_link, plan, got, carrier_hz):
     dt = ring.timebase.dt_s
     lam = 1j * 2.0 * np.pi * float(ring.detuning_at(float(np.mean(v)))) - rates.total_per_s
     e, g, k2 = np.exp(lam * dt), np.expm1(lam * dt) / lam, 2.0 * float(rates.coupling_per_s)
+    eh, gh = np.exp(0.5 * lam * dt), np.expm1(0.5 * lam * dt) / lam
 
     def h(f):
         z = np.exp(-2j * np.pi * np.asarray(f, dtype=float) * dt)
-        return 1.0 - k2 * g * z / (1.0 - e * z)
+        return 1.0 - k2 * (eh * g * z / (1.0 - e * z) + gh)
 
     return h, bool(ring.te_only)
 
@@ -2938,6 +3439,16 @@ def linearized_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, **op
     phase response; the pattern path takes each pattern's. It keeps the first-order term: the signal-signal beating and the curves'
     compression are left out, so the result is approximate (``label``); the pattern path measures by how much.
 
+    The transmitter's noise (SNR_TX, ``noise_rms_v``) joins its per-UI output after its DSP, where the time domain adds it, so it
+    reaches the decision through the link without the DSP, as the walk takes it on any link. The stand-in's
+    transmitter, of swing 1, carries it over the swing (sigma / A). Where the DSP shapes the small-signal response (a Tx FFE other
+    than one tap of 1, a 2D LUT, a memoryless DPD, a level table not equally spaced) and the transmitter has noise, the stand-in's
+    transmitter carries the DSP's small-signal taps as its Tx FFE (the Tx FFE's taps, a 2D LUT's linear part, times a memoryless
+    DPD's slope there, read from the DSP's own code at the small swing) and the stand-in's pulse is measured with the DSP taken out,
+    so the walk takes the noise through the pulse with no Tx FFE and the signal through both, the same pulse to first order;
+    otherwise the stand-in's transmitter is one tap of 1 and its pulse is the link's (:attr:`LinearizedResult.pulse_v` is the link's
+    in either case).
+
     The clocks: the stand-in's transmitter holds no jitter, and the transmitter's jitter moves to the stand-in's sampler, where the
     walk takes it as the pulse path takes it on the transmitter (so the screen takes it at the sampling instant, every symbol moved
     alike, where :func:`pattern_walk` moves each symbol by its own offset): its RJ and dual-Dirac jitter added to the
@@ -2986,6 +3497,12 @@ def linearized_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, **op
         :class:`~linkelf.blocks.transmitter.PamTransmitter`, or voltage noise before a curve; and what
         :func:`~linkelf.engines.statistical.walk.walk` refuses on the stand-in link (a second block of a kind it reads one of, an Rx
         FFE among them).
+
+    Warns
+    -----
+    BlockNoiseNotTakenWarning
+        As :func:`pattern_walk`, of the whole link (the walk of the stand-in raises none of its own): once per block, the same
+        text in the result's ``warnings``.
     """
     from linkelf.engines.statistical.walk import walk
 
@@ -3003,7 +3520,7 @@ def linearized_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, **op
     tb = smp.timebase
     m, fs = tb.samples_per_ui, 1 / tb.dt_s
     quiet, shift = _quiet(conf, plan)
-    ss = _small_signal(quiet, plan, n_levels, cut=True)
+    ss = _small_signal(quiet, plan, n_levels, cut=True, tx_noise=_noisy(tx))
     pulse = ss["pulse"]
     cut = link.blocks[plan.cut]
     through = list(link.through)
@@ -3014,9 +3531,23 @@ def linearized_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, **op
         rest = [b.with_settings(phase_samples=float(b.phase_samples) - shift, jitter_rj_ui=rj, jitter_dd_ui=dd)
                 if b.name == plan.sampler else b for b in rest]
         rest = [_carried(b, tx) if b.name == plan.sampler else b for b in rest]       # its tones and spectra too
+    # the transmitter's noise joins its per-UI output after its DSP: where the DSP shapes the response, the stand-in
+    # carries the DSP's small-signal taps and the pulse is measured from there, so the walk takes the noise through the pulse without them
+    own = _noisy(tx) and _dsp_shapes(tx)
     new_tx = PamTransmitter(tx.name, tb, n_levels=n_levels, amplitude_v=1.0, levels=tx.levels,
+                            ffe_taps=tuple(_dsp_taps(quiet.link.blocks[plan.tx], n_levels)) if own else (1.0,),
                             noise_rms_v=(float(tx.tx_noise_rms_v) / float(tx.amplitude_v)) if tx.has_tx_noise else None)
-    fir = _SmallSignal(f"{plan.cut}.small_signal", _impulse_of_pulse(pulse, m), tb, unit=cut.output_domain)
+    # the measured pulse holds the quiet transmitter's hold delay (the delay the same with jitter or without), which a
+    # walk's pulse leaves out: the stand-in's filter takes the pulse from the symbol's start, and its own hold delays it by its own,
+    # which the walk takes off its sampling instant, so the sampler moves by the difference and the walk reads the pulse where the
+    # link's sampler reads the link, at the link's walk's cursor
+    held = int(quiet.link.blocks[plan.tx].delay_samples)
+    with _warnings.catch_warnings():                         # the stand-in's sampler, built above with its two levels quietly
+        _warnings.simplefilter("ignore", JitterDoubleCountWarning)
+        rest = [b.with_settings(phase_samples=float(b.phase_samples) + int(new_tx.delay_samples) - held) if b.name == plan.sampler
+                else b for b in rest]
+    fir = _SmallSignal(f"{plan.cut}.small_signal", _impulse_of_pulse((ss["pulse_tx"] if own else pulse)[held:], m), tb,
+                       unit=cut.output_domain)
     from linkelf.blocks.link import Link
 
     surrogate = Link.chain(new_tx, fir, *rest)
@@ -3027,21 +3558,24 @@ def linearized_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, **op
     sigma2 = 0.0
     if plan.pd is not None:
         pd = link.blocks[plan.pd]
-        got = _td_pass(quiet, plan, PT.de_bruijn(n_levels, 6))
-        i_mean = float(np.mean(got["current"][1]))
+        got = _pattern_pass(quiet, plan, PT.de_bruijn(n_levels, 6), held, m)
+        # the junction's own current where the shot noise arises there, as the photodiode draws it: the mean of the
+        # square law's current with the dark current, not of the diode's output, which starts the pass from its pole at rest
+        i_mean = float(np.mean((_junction_current(pd, got) if _SHOT_AT_JUNCTION else got["current"])[1]))
         taps = _ffe_taps(link, plan)
         n_fft = 1 << 15
-        if pd.shot_noise:
-            r = _with_ffe(_response_after(path, plan, from_pd_filter=False, fs=fs, n=n_fft), taps, m)
+        if pd.shot_noise:                    # the mean current's, from the junction through the diode's pole
+            r = _with_ffe(_response_after(path, plan, from_pd_filter=_SHOT_AT_JUNCTION, fs=fs, n=n_fft), taps, m)
             sigma2 += 2 * ELEMENTARY_CHARGE_C * max(i_mean, 0.0) * fs / 2 * float(np.sum(r ** 2))
-        linewidth = float(getattr(link.blocks[plan.light], "linewidth_hz", 0.0)) if plan.light else 0.0
+        linewidth = _linewidth(link.blocks[plan.light]) if plan.light else 0.0
         laser = _screen_laser_noise(quiet.link, plan, path, link, got, taps, m, fs, rin=_rin_source(link, plan), linewidth=linewidth,
                                     n=n_fft)
         for term in ("rin", "phase"):                                # the RIN, then the phase noise
             if term in laser:
                 sigma2 += laser[term]
-    w = walk(dataclasses.replace(conf, link=surrogate, placed=None), der_target=der_target, bin_v=bin_v,
-             calibration_sigma_v=float(np.sqrt(sigma2)), **options)
+    with _noise_said_by_the_caller():                # the stand-in's blocks are the link's: said below of the whole link
+        w = walk(dataclasses.replace(conf, link=surrogate, placed=None), der_target=der_target, bin_v=bin_v,
+                 calibration_sigma_v=float(np.sqrt(sigma2)), **options)
     x = w.pdf.x_v
     j = int(np.searchsorted(x, -w.A_s))
     ser = float(2 * (n_levels - 1) / n_levels * w.cdf[min(j, w.cdf.size - 1)]) if j > 0 else 0.0
@@ -3049,9 +3583,12 @@ def linearized_walk(conf, *, der_target: float = 1e-4, bin_v: float = 1e-5, **op
     warnings = ("approximate: the linearized response keeps the first-order term of the nonlinear part; the signal-signal beating "
                 "and the curves' compression are left out",) + ((precoding_warning(precoded),) if precoded else ()) + tuple(w.warnings)
     warnings += tuple(x for x in _unplaced_block_noise(link) if x not in warnings)    # a declared noise nothing placed
+    unweighed = _unweighed_block_noise(link)                        # a block's noise declared on no stage: said and raised
+    warnings += tuple(x for x in unweighed if x not in warnings)
+    _warn_noise_not_taken(unweighed)
     warnings += _off_the_screen(tx)
     cdr = None if plan.cdr is None else link.blocks[plan.cdr]
-    if cdr is not None and cdr.detector == "bb" and sigma2 > 0:
+    if cdr is not None and cdr.phase_detector.edge_samples and sigma2 > 0:
         warnings += (f"{cdr.name}: the optical noise the screen adds at the decision (shot noise, and the laser's RIN and phase noise, at the "
                      "mean power) is not at the bang-bang detector's edge samples, so its gain may read high; the pattern path takes each "
                      "pattern's at its edge",)
@@ -3082,3 +3619,61 @@ def _off_the_screen(tx) -> tuple:
         return ()
     return (f"{tx.name}: its extra jitter levels ({', '.join(left)}) are not on the linearized screen, which moves its RJ, dual-Dirac "
             "jitter, tones and timing spectra to the sampler",)
+
+
+# ------------------------------------------------------------------ the internal engine
+
+class PatternEngine(StatisticalEngine):
+    """The statistical engine on a configured link with curves too: a link whose curves are not all linear by its
+    patterns (:func:`pattern_walk`), or with ``nonlinear="linearized"`` by the labelled screen (:func:`linearized_walk`); any other
+    link, and a sheet's setup, as :class:`~linkelf.engines.statistical.engine.StatisticalEngine` runs it. Internal and exploratory
+    (module notes): the public engine refuses a curved link."""
+
+    def evaluator(self, conf, **options):
+        from linkelf.engines.base import RunEvaluator
+        from linkelf.engines.statistical.engine import _PrecodedRunEvaluator
+
+        if not by_patterns(conf.link):
+            return super().evaluator(conf, **options)
+        precoded = precoding_stages(conf.link)
+        engine = copy.copy(self)
+        engine.observables = self.observables | ({"detector_ser", "detector_ber"} if precoded else {"ser", "ber"})
+        return _PrecodedRunEvaluator(engine, conf, precoded, **options) if precoded else RunEvaluator(engine, conf, **options)
+
+    def _walk(self, conf, **options):
+        nonlinear = options.pop("nonlinear", "patterns")
+        if nonlinear not in ("patterns", "linearized"):
+            raise ValueError(f"nonlinear is 'patterns' or 'linearized', not {nonlinear!r}")
+        if not by_patterns(conf.link):
+            return super()._walk(conf, **options)
+        W.refuse_time_domain_stages(conf.link)
+        return _by_patterns(conf, nonlinear, **options)
+
+
+def _by_patterns(conf, nonlinear, **options):
+    """A link whose curves are not all linear: by its patterns, or by the labelled linearized screen."""
+    from linkelf.engines.base import Provenance, Result
+    from linkelf.engines.statistical.engine import _at_the_detector, _linkelf_version
+
+    precoded = precoding_stages(conf.link)                       # its error ratios are the detector's
+    if nonlinear == "linearized":
+        r = linearized_walk(conf, **options)
+        w = r.walk
+        values = {"margin_db": [w.margin_db], "A_s": w.A_s, "A_ni": w.A_ni, "cursor": w.cursor, "pulses": w.pulses, "pdf": w.pdf, "cdf": w.cdf,
+                  "xt_phases": w.xt_phases, "spans": w.spans, "ser": r.ser, "ber": r.ber, "method": "linearized", "label": r.label}
+        values = _at_the_detector(values, precoded)
+        budget = {k: float(np.real(w.budget[k])) for k in ("sigma_N", "sigma_TX", "sigma_rjit", "sigma_G") if k in w.budget}
+        return Result(values=values, budget=budget, provenance=Provenance(
+            engine="statistical", warnings=r.warnings, linkelf_version=_linkelf_version(), config=conf.record,
+            methods=(("nonlinear", "linearized"),)))
+    r = pattern_walk(conf, **options)
+    values = {"margin_db": [r.margin_db], "ser": r.ser, "ber": r.ber, "ser_error": r.ser_error, "pdf": r.pdf, "cdf": np.cumsum(r.pdf.y),
+              "level_pdfs": r.pdfs, "levels_v": r.levels_v, "thresholds_v": r.thresholds_v, "level_ser": r.level_ser,
+              "margins_db": r.margins.margin_db, "window": r.window, "method": "patterns", "label": r.label}
+    if r.clock is not None:                                       # a clock recovery's lock, gain and jitter
+        values["clock"] = r.clock
+    values = _at_the_detector(values, precoded)
+    budget = {f"sigma_{k}": float(np.sqrt(np.mean(np.square(v)))) for k, v in r.budget.items()}
+    return Result(values=values, budget=budget, provenance=Provenance(
+        engine="statistical", warnings=r.warnings, linkelf_version=_linkelf_version(), config=conf.record,
+        methods=(("nonlinear", "patterns"), ("window", r.window.method))))

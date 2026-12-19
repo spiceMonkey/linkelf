@@ -19,14 +19,11 @@ peak to peak, through a 2nd-order Bessel filter or none; its light reaches a :cl
   (:class:`~linkelf.engines.adapters.DpdAdaptation`).
 
 Each is measured on the noiseless link by its residual distortion (the RMS distance of the samples from their level after the best
-gain and offset, in % of the level spacing), through the time-domain engine (bars) and through the statistical engine's pattern path
-(dots), which reads every pattern of its window from one noiseless pass; the two agree to about 0.1 % of the spacing, what the
-cursors below the window's tolerance and the time domain's own record leave. After the curve the memoryless
+gain and offset, in % of the level spacing), through the time-domain engine, which runs each block's filter and then its curve: the
+modulator's curve is not linear, so the link runs in the time domain (:doc:`/guide/time_domain`). After the curve the memoryless
 DPD is exact (its fitted fraction is 1: the curve's inverse, which needs no training) and the level table is not; with bandwidth on
 both sides neither memoryless form is (the whole inverse would over-correct, so the fit takes part of it), and the DPD FFE does best.
 """
-
-import dataclasses
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -40,7 +37,6 @@ from linkelf.core.operators.volterra import VolterraForm, lut2d_from_volterra
 from linkelf.core.signal.dsp.mapper import levels_from_curve
 from linkelf.core.types import Stimulus, TimeBase
 from linkelf.engines.adapters import DpdAdaptation
-from linkelf.engines.statistical import patterns as PP
 from linkelf.engines.timedomain import TimeDomainEngine
 from linkelf.system import configure
 from linkelf.system.adapt import between_runs
@@ -166,24 +162,18 @@ rows = {}
 for scenario, (pre, post) in {"after the curve": (None, 0.30), "both sides": (0.40, 0.40)}.items():
     rows[scenario] = {}
     for name, tx in forms(pre, post).items():
-        w = run(tx, pre, post, test)
-        td, ph = best_phase(w, test)
-        r = PP.pattern_walk(configure(link_of(tx, pre, post, float(ph))))     # no noise: each pattern's sample exactly
-        pat = distortion(r.samples["values"][:, 0], T[r.samples["level"]])
-        rows[scenario][name] = (td, pat)
-        print(f"{scenario:16s} {name:18s} time domain {td:5.2f} %   patterns {pat:5.2f} %   ({r.window.method}, {r.window.n_samples})")
+        td, ph = best_phase(run(tx, pre, post, test), test)
+        rows[scenario][name] = td
+        print(f"{scenario:16s} {name:18s} residual distortion {td:5.2f} % of the level spacing (phase {ph} samples)")
 
 with style():
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True)
     for ax, (scenario, row) in zip(axes, rows.items()):
         names = list(row)
         x = np.arange(len(names))
-        ax.bar(x, [row[n][0] for n in names], color=[PALETTE[i % len(PALETTE)] for i in range(len(names))], alpha=0.85,
-               label="time domain")
-        ax.plot(x, [row[n][1] for n in names], "o", color="black", ms=5, label="pattern path")
+        ax.bar(x, [row[n] for n in names], color=[PALETTE[i % len(PALETTE)] for i in range(len(names))], alpha=0.85)
         ax.set_xticks(x, names, rotation=25, ha="right", fontsize=8)
         ax.set_title(f"bandwidth {scenario}")
     axes[0].set_ylabel("residual distortion (% of the level spacing)")
-    axes[0].legend(fontsize=8)
     fig.tight_layout()
     plt.show()

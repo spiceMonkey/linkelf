@@ -55,6 +55,7 @@ import numpy as np
 
 from linkelf.blocks.analog import Ctle
 from linkelf.blocks.link import Link
+from linkelf.blocks.network import _piece_methods, touchstone_checks
 from linkelf.blocks.paths import sampling_instant
 from linkelf.blocks.receiver import DecisionFeedback, Sampler, SymbolFFE
 from linkelf.engines.base import NoSearch, Objective, Optimizer, Result, SearchRecord, Solvers, check_solver_inputs
@@ -141,7 +142,7 @@ def _point(link: Link, settings: Mapping[str, object]) -> dict:
         shelf = held.get(f"{ctle}.shelf_index")
         point["lf"] = 1 if shelf is None else int(shelf) + 1
     block = link.blocks[sampler].with_settings(phase_samples=held[f"{sampler}.phase_samples"])
-    if float(block.phase_samples) != neutral_phase(block.timebase.samples_per_ui):
+    if float(block.phase_samples) != neutral_phase(block.timebase.samples_per_ui) + tx.delay_samples:     # after the hold's delay
         point["sample"], fraction = sampling_instant(block, tx, 0)
         if fraction:
             point["fraction"] = fraction
@@ -308,6 +309,16 @@ def run_system(conf: ConfiguredLink, engine, *, optimizer: Optimizer | None = No
     link is not a block, so the sheet's run leaves it out in any mode, and a warning names it and what sets its settings instead (the
     sheet's search, or the profile's ADC chain); a gain control configure settled is on its VGA and is not named.
 
+    **S-parameters from data.** Where the link's pieces hold S-parameters from data (``sparams=`` on a
+    :class:`~linkelf.blocks.network.PackageNetwork`, :class:`~linkelf.blocks.network.BoardNetwork`,
+    :class:`~linkelf.blocks.network.ConnectorNetwork` or a lumped part, or a :class:`~linkelf.blocks.network.TouchstoneNetwork`
+    alone or in a group; not a channel block's own files), the result's warnings say what each file holds against what the run
+    needs and whether each section's cascade is passive (:func:`~linkelf.blocks.network.touchstone_checks`: its span, its lowest
+    frequency, its reference, its port order, its phase step and its passivity), and the provenance's
+    ``methods`` name each piece with the model it took (parametric, or its files with their grids, references and port orders)
+    and each such section with the modes it was cascaded in and the piece that set them. Nothing repairs the data, and causality
+    is not checked. A link with no piece from data has its provenance as before.
+
     **A design's link.** Where the link's profile carries a builder (:attr:`Profile.builder <linkelf.profiles.base.Profile.builder>`:
     a reference design built by :func:`~linkelf.system.build.build_link`) and the run is given no objective and no solvers, the run is
     the design's own against its target: with no optimizer the profile's own receiver search finds the settings (the NRZ reference
@@ -321,9 +332,21 @@ def run_system(conf: ConfiguredLink, engine, *, optimizer: Optimizer | None = No
     check_solver_inputs(engine, solvers)
     design = _design(conf, optimizer, objective, solvers)
     if design is not None:
-        return _design_run(conf, engine, design, optimizer, options)
-    return _run_link(conf, engine, optimizer=optimizer, objective=objective, solvers=solvers, workers=workers,
-                     keep_records=keep_records, **options)
+        return _file_checks(_design_run(conf, engine, design, optimizer, options), conf)
+    return _file_checks(_run_link(conf, engine, optimizer=optimizer, objective=objective, solvers=solvers, workers=workers,
+                                  keep_records=keep_records, **options), conf)
+
+
+def _file_checks(result: SystemResult, conf: ConfiguredLink) -> SystemResult:
+    """The result with what the link's S-parameter data hold against the run in its warnings
+    (:func:`~linkelf.blocks.network.touchstone_checks`) and each piece's model in its provenance's methods;
+    the same result when the link holds no data."""
+    said = [w for w in touchstone_checks(conf.link, rules=getattr(conf.engine, "section_rules", None)) if w not in result.provenance.warnings]
+    pieces = tuple(m for m in _piece_methods(conf.link) if m not in result.provenance.methods)
+    if not said and not pieces:
+        return result
+    return dataclasses.replace(result, provenance=dataclasses.replace(result.provenance, warnings=(*result.provenance.warnings, *said),
+                                                                      methods=(*result.provenance.methods, *pieces)))
 
 
 def _design(conf: ConfiguredLink, optimizer, objective, solvers):

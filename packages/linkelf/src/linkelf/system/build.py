@@ -7,7 +7,7 @@ A profile is data (:class:`~linkelf.profiles.base.Profile`); what it describes i
   (required), ``package_case`` and ``ports``;
 - **a design built by code** (a profile that names a builder, :attr:`Profile.builder <linkelf.profiles.base.Profile.builder>`): the
   reference designs, each from its profile's values, at a corner where it has them, and as a part where it has more than one (the
-  100G PAM4 pluggable's ``"transmitter"``, the link TDECQ judges); its variants are the builder's own, which
+  pluggables' ``"transmitter"``, the link TDECQ judges); its variants are the builder's own, which
   :func:`build_options` lists;
 - **a link held as data** (a profile with a ``link_spec`` parameter, :meth:`Link.to_spec <linkelf.blocks.link.Link.to_spec>`'s
   plain form): the link it holds, built again (:meth:`Link.from_spec <linkelf.blocks.link.Link.from_spec>`).
@@ -74,11 +74,13 @@ def build_link(profile: Profile, *, corner: str | None = None, part: str | None 
         A standard's sheet, a design that names its builder, or a profile holding a ``link_spec``.
     corner : str, optional
         A corner of the design (:func:`build_options`' ``corners``: the 100G PAM4 pluggable's ``"nominal"``, ``"cold"`` and
-        ``"hot"``). Default its first; refused where it has none.
+        ``"hot"``; the 200G silicon-photonics pluggable's ``"nominal"``, ``"low_laser"``, ``"low_efficiency"`` and
+        ``"slow_junction"``; the micro-ring co-packaged NRZ link's ``"nominal"``, ``"lock_red"``, ``"lock_blue"`` and ``"hot_k"``).
+        Default its first; refused where it has none.
     part : str, optional
         What to build (:func:`build_options`' ``parts``): ``"link"``, the default, end to end; ``"transmitter"`` the design's
-        transmitter alone, as its transmitter's test takes it (the 100G PAM4 pluggable's, for
-        :func:`~linkelf.system.tdecq.run_tdecq`).
+        transmitter alone, as its transmitter's test takes it (the pluggables', for :func:`~linkelf.system.tdecq.run_tdecq`; the
+        micro-ring link's, to TP2 for its TDEC).
     **variant
         What else the builder takes for the part, by name (:func:`build_options`' ``variants``). A standard's sheet takes
         ``channels`` (a :class:`~linkelf.system.reference.ChannelFiles`), ``package_case`` and ``ports``; the NRZ reference link
@@ -86,7 +88,12 @@ def build_link(profile: Profile, *, corner: str | None = None, part: str | None 
         the synthetic channel) and ``interpolator`` (``"illustrative"``, or a
         :class:`~linkelf.core.signal.ams.phase_interpolator.PhaseInterpolator`); the optical NRZ reference link ``interpolator``;
         the 100G PAM4 pluggable's link ``tx_jitter``, ``laser_noise`` and ``ctle_index``, its transmitter ``samples_per_ui``
-        (default the profile's TDECQ grid), ``level_table`` and ``tx_jitter``.
+        (default the profile's TDECQ grid), ``level_table`` and ``tx_jitter``; the 200G silicon-photonics pluggable's the same, and
+        its link's ``dispersion`` (``"min"`` or ``"max"``: its TDECQ profile's compliance channel at the lane's wavelength over the
+        fiber's length; None, the fiber's own); the micro-ring co-packaged NRZ link's ``dispersion`` (the plant's extremes over
+        its length), ``neighbours`` (the group's other three lanes), ``neighbour_shot_noise`` (their photocurrent's shot noise in
+        the photodiode), ``bus_rings`` (their modulator rings on the victim's light, on their own data), ``tx_jitter``, ``laser_noise`` and ``thermal`` (the ring's self-heating), its transmitter the last three
+        and ``samples_per_ui`` (default its TDEC grid; the link's rate is its profile's ``M``).
 
     Returns
     -------

@@ -69,8 +69,7 @@ Knobs
      - —
      - ``None``
      - places in ``pairs``
-     - The pairs whose copy is applied; the others keep their main path's loss only. None: every pair. The statistical engine's
-       noiseless pass leaves out the copies it takes as MPI noise.
+     - The pairs whose copy is applied; the others keep their main path's loss only. None: every pair.
    * - ``through_loss``
      - —
      - ``True``
@@ -142,18 +141,12 @@ Engine views
 **Time-domain engine (process view).** A ``"field"`` chunk in and out, of the same carrier and the same components for the
 whole run. The block observes ``"power_w"``, the power at its output. Since the MPI of the incoherent regime varies over about
 one over the linewidth, microseconds, a run of a few hundred thousand symbols sees few independent values: a run gives
-realizations, and the statistics come from many runs or from the statistical engine.
+realizations, and the statistics come from many runs of other seeds.
 
-**Statistical engine.** A link with it is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`). A pair whose round trip is at most
-:data:`~linkelf.engines.statistical.patterns.ECHO_UI` is an echo, part of the signal, and stays in the noiseless pass; a longer one is
-multipath interference: the pass leaves its copy out (``copied``) and each decision gets the beat of its own field with the copy's
-mean field at equally likely values of the pair's angle (:func:`~linkelf.core.noise.optical.mpi.mpi_beat_phasors`: an arcsine far
-from coherence, an offset near it) and the copy's own symbols as a Gaussian, or ``mpi="gaussian"``. An echo's copy carries the laser's
-RIN and phase noise of its own moment on its own field; with two components the block's own code gives the rotated or
-Jones-mapped copy's response in each, and the photodiode's beat of each component with its own noise is summed before the variance.
-The linearized screen takes an echo at the mean field: its copies' intensity and phase responses at the carrier, a
-Jones-mapped copy's per component; a copy rotated by ``polarization_factor`` with no Jones block on the link is
-scaled by it there, as on one component.
+**Statistical engine.** An optical link's curves are not linear (the modulator's, the photodiode's square law), so the statistical
+engine refuses it, its message naming the curved blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`). The beat of a field with its delayed copy at a random angle is what
+:func:`~linkelf.core.noise.optical.mpi.mpi_beat_phasors` gives in distribution (an arcsine far from coherence, an offset near it), for
+reading the time domain's realizations against.
 
 **Linear view.** None: a random phase and a Jones matrix are not a scalar response.
 

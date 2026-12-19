@@ -7,9 +7,9 @@ stages (:mod:`linkelf.blocks.stages`):
   takes the block's sampled form, and a spectrum takes H(f);
 - a **Source** of voltage noise is carried through the Filters after it to the sampler; a Source of jitter goes through the pulse's
   slope;
-- a **TransferCurve** that is linear changes nothing; any other is refused here, since a pulse does not describe the path: such a link is
-  taken by its symbol patterns (:mod:`linkelf.engines.statistical.patterns`; :func:`nonlinear_blocks` names its blocks). So is a Filter
-  that is not linear, a DPD FFE's 2D LUT whose entries are not a linear FFE's.
+- a **TransferCurve** that is linear changes nothing; any other is refused here, since a pulse does not describe the path: such a link
+  runs in the time-domain engine (:func:`nonlinear_blocks` names its blocks). So is a Filter that is not linear, a DPD
+  FFE's 2D LUT whose entries are not a linear FFE's.
 
 The four terms of :func:`noise_spectra` are those of 802.3 Annex 178A at the input of the Rx FFE (receiver, Eq. (178A-19); crosstalk,
 Tx and jitter, Eqs. (178A-20), (178A-21), (178A-24)), for sources a link declares. :func:`noise_autocorrelation` takes them to the UI lags a
@@ -29,6 +29,9 @@ Examples
 
 from __future__ import annotations
 
+import dataclasses
+import math
+import warnings
 from typing import NamedTuple
 
 import numpy as np
@@ -39,16 +42,36 @@ from linkelf.core.operators import filters as F
 from linkelf.core.operators import transforms as R
 from linkelf.core.analysis import slicer_noise as SLN
 from linkelf.core.analysis import jitter_to_voltage as JV
-from linkelf.core.noise.jitter import PeriodicJitter
+from linkelf.core.noise.jitter import PeriodicJitter, fold_to_band, past_band
 from linkelf.core.noise.phase_noise import spectrum_variance
+from linkelf.core.signal.ams.driver_ffe import driver_pulse, step_response, tap_jitter_autocorrelation, tap_jitter_psd
 from linkelf.core.operators.filters import Zpk, zpk_response
 from linkelf.core.operators.distributions import pam_power
+from linkelf.warn import LinkElfWarning
 
 __all__ = ["Step", "Path", "NoiseSpectra", "path_stages", "nonlinear_blocks", "path_pulse", "carried_psd", "sampling_sample",
-           "sampling_instant", "clock_spectra", "clock_tones", "noise_spectra", "noise_autocorrelation"]
+           "sampling_instant", "clock_spectra", "clock_tones", "noise_spectra", "noise_autocorrelation", "PulseSpan",
+           "PulseSpanWarning", "PULSE_TOLERANCE", "PULSE_SPAN_LIMIT_UI", "link_reach"]
 
 #: at least this many UI of pulse, for a link with no FIR to say how long its response is
 _MIN_UI = 64
+#: what a pulse's span may leave out: the UI-spaced samples of the path's response past the span add, in magnitude and
+#: at the worst phase, to at most this fraction of the pulse's peak. The value of a section's cut and of a pattern window's cursors
+PULSE_TOLERANCE = 1e-3
+#: the longest stretch past a path's FIRs that a span found from the link takes, in UI: the time domain's longest section. A
+#: response that runs on past it is said (:class:`PulseSpanWarning`); a corner that slow is a
+#: :class:`~linkelf.blocks.linear.SlowCorner`. The response is followed a quarter further, to see one that ends there end
+PULSE_SPAN_LIMIT_UI = 4096
+#: how far below :data:`PULSE_TOLERANCE` a response is followed: a rational filter's slowest pole to this fraction of it, and on while
+#: what lies past the stretch followed, estimated from its decay there, is more than this fraction of it
+_FOLLOWED = 0.1
+#: how far past the longest span a response is followed, in UI, so that one that ends late (a long delay's) is seen to end
+_FOLLOW_ROOM_UI = PULSE_SPAN_LIMIT_UI // 4
+#: a stretch that holds less than this fraction of :data:`PULSE_TOLERANCE` is rounding, not a tail whose decay says what follows
+_FLOOR = 1e-4
+#: the shortest stretch a decay is read over, in UI: each of the two halves whose sums give it, where the response was followed
+#: that far past its FIRs (the least it is followed there is twice this). A single UI holds one lobe of a ripple, not a decay
+_DECAY_UI = 4
 
 
 class Step(NamedTuple):
@@ -64,6 +87,51 @@ class Path(NamedTuple):
     name: str
     kind: str
     steps: tuple
+
+
+class PulseSpanWarning(LinkElfWarning):
+    """A pulse's span leaves out more of its path's response than :data:`PULSE_TOLERANCE`: a span given that is
+    shorter than the response, or a response that runs on past :data:`PULSE_SPAN_LIMIT_UI`."""
+
+
+class PulseSpan(NamedTuple):
+    """The span a path's pulse was formed over, and what the path's response holds past it.
+
+    Attributes
+    ----------
+    span_ui : float
+        The span, in UI, from the path's first sample (the transmitter's start): the pulse's length without its ``lead``.
+    rule : {"link", "given", "firs"}
+        How it was set: found from the link (the default), given, or the path's FIRs' own length (at least 64 UI), which a
+        sheet's link keeps.
+    followed_ui : float
+        How far the response was followed, in UI from the same start, to measure what the span leaves out: the same stretch
+        whatever the span's rule, so that a span found and the same span given hold the same figures. At most
+        :data:`PULSE_SPAN_LIMIT_UI` and a quarter past the FIRs, or a longer span given.
+    left_sum : float
+        The sum of the magnitudes of the response's UI-spaced samples past the span: as far as it was followed, and past that an
+        estimate from the response's own decay over the last stretch followed (two halves of it, whose sums' ratio continues as a
+        geometric series), whatever the Filter that leaves the tail, a rational one or one applied through its H(f). Infinite
+        where that stretch does not decay, or where the path's delays put the whole response past what was followed: nothing is
+        known of what lies past. From :func:`path_pulse`: at the worst phase, over the pulse's peak. In a walk's result: at the
+        sampling phase (a crosstalk path's worst), through the Rx FFE, over the main cursor.
+    left_rms : float
+        The root of the sum of their squares, over the same.
+    limited : bool
+        The response had not died out where following it stopped (the estimate of what lies past is more than a tenth of the
+        tolerance), or no span within :data:`PULSE_SPAN_LIMIT_UI` past the FIRs leaves the tolerance at most: the span stops at
+        the limit, and the run says so.
+    tail : numpy.ndarray or None
+        From :func:`path_pulse`: the pulse past the span, as far as it was followed, at the pulse's amplitude. None in a result.
+    """
+
+    span_ui: float
+    rule: str
+    followed_ui: float
+    left_sum: float
+    left_rms: float
+    limited: bool
+    tail: np.ndarray | None = None
 
 
 class NoiseSpectra(NamedTuple):
@@ -89,13 +157,14 @@ def _bent(stage) -> bool:
 def _check(block, stage) -> None:
     if _bent(stage):
         what = "transfer curve" if isinstance(stage, TransferCurve) else "2D LUT"
-        raise NotImplementedError(f"{block.name}: its {what} is not linear, so a pulse does not describe the link: it is taken "
-                                  "by its symbol patterns (linkelf.engines.statistical.patterns, which StatisticalEngine.run chooses)")
+        raise NotImplementedError(f"{block.name}: its {what} is not linear, so a pulse does not describe the link: run it in the "
+                                  "time-domain engine (TimeDomainEngine), which runs each block's filter and then its curve")
 
 
 def nonlinear_blocks(link) -> tuple:
-    """The blocks of a link whose curve is not linear, or whose 2D LUT is not, through path and side
-    chains, in signal order. A bypassed block is a through and counts for none.
+    """The blocks of a link whose curve is not linear, or whose 2D LUT is not, on the through path, its
+    side chains and its crosstalk paths' own blocks, in signal order (the through path's, then each crosstalk path's). A bypassed
+    block is a through and counts for none.
 
     Parameters
     ----------
@@ -104,7 +173,8 @@ def nonlinear_blocks(link) -> tuple:
     Returns
     -------
     tuple of str
-        Their names. Empty: the link is taken by its pulse.
+        Their names. Empty: the link is taken by its pulse. Otherwise the statistical engine refuses the link, naming them, and the
+        time-domain engine runs it.
 
     Examples
     --------
@@ -120,8 +190,8 @@ def nonlinear_blocks(link) -> tuple:
     >>> nonlinear_blocks(link.replace("drv", squeezed))
     ('drv',)
     """
-    names = [*(n for chain in link.feeds.values() for n in chain), *link.through]
-    return tuple(n for n in names if not link.blocks[n].bypass and any(_bent(s) for s in link.blocks[n].stages()))
+    names = [*(n for chain in link.feeds.values() for n in chain), *link.through, *(n for a in link.aggressors for n in a.blocks)]
+    return tuple(n for n in dict.fromkeys(names) if not link.blocks[n].bypass and any(_bent(s) for s in link.blocks[n].stages()))
 
 
 def path_stages(link, *, curves: str = "linear") -> tuple:
@@ -132,7 +202,7 @@ def path_stages(link, *, curves: str = "linear") -> tuple:
     link : Link
     curves : {"linear", "any"}, default "linear"
         ``"linear"``: a curve that is not linear is refused, since a pulse does not describe the path. ``"any"``: every curve is
-        listed, for the pattern path (:mod:`linkelf.engines.statistical.patterns`), which runs the blocks themselves.
+        listed, for code that runs the blocks themselves.
 
     Returns
     -------
@@ -243,19 +313,32 @@ def _apply(y, f_b, m, step):
     return np.fft.irfft(np.fft.rfft(y, n) * step.block.linear(f).h, n)[: y.size]
 
 
-def _impulse(tx, steps, m, aggressor=False) -> np.ndarray:
-    """The path's FIRs, at the transmitter's amplitude."""
-    firs = [s.block.taps for s in pulse_filters(steps, aggressor=aggressor) if hasattr(s.block, "taps") and not _is_rational(s.stage)]
+def _waveform_fir(block) -> np.ndarray:
+    """The FIR a block that holds taps runs on the waveform's grid: its ``waveform_taps()`` where it has one (an
+    :class:`~linkelf.blocks.receiver.AnalogFfe`, whose ``taps`` are its delay line's coefficients), else its
+    ``taps``."""
+    wave = getattr(block, "waveform_taps", None)
+    return wave() if callable(wave) else block.taps
+
+
+def _firs(tx, steps, m, aggressor=False) -> np.ndarray:
+    """The path's FIRs convolved, at the transmitter's amplitude: one sample with no FIR."""
+    firs = [_waveform_fir(s.block) for s in pulse_filters(steps, aggressor=aggressor)
+            if hasattr(s.block, "taps") and not _is_rational(s.stage)]
     if tx is not None and tx.edge.taps.size > 1:
         firs.append(tx.edge.taps)
     amplitude = 1.0 if tx is None else tx.amplitude_v
     if not firs:
-        ir = np.zeros(_MIN_UI * m)
-        ir[0] = amplitude
-        return ir
+        return np.array([amplitude], dtype=float)
     ir = firs[0] * amplitude
     for fir in firs[1:]:
         ir = np.convolve(ir, fir)
+    return ir
+
+
+def _impulse(tx, steps, m, aggressor=False) -> np.ndarray:
+    """The path's FIRs, at the transmitter's amplitude, over at least 64 UI."""
+    ir = _firs(tx, steps, m, aggressor)
     return np.r_[ir, np.zeros(max(0, _MIN_UI * m - ir.size))]
 
 
@@ -266,8 +349,300 @@ def _on_pulse(taps, main, m, pulse) -> np.ndarray:
     return np.r_[y, np.zeros(max(0, start + pulse.size - y.size))][start: start + pulse.size]
 
 
-def path_pulse(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse) -> tuple:
+def _applied(steps, aggressor) -> list:
+    """The Filters a pulse takes after its FIRs: the rational ones, and those applied through H(f)."""
+    return [s for s in pulse_filters(steps, aggressor=aggressor) if _is_rational(s.stage) or not hasattr(s.block, "taps")]
+
+
+def _wrapped(tx, m, ffe) -> int:
+    """The samples a Tx FFE, as ``ffe`` applies it, puts at the end of the stretch it is applied over that are not the response's
+    there: 0 for one that filters linearly, as :func:`_on_pulse` does. An FFE applied circularly (a statistical run's
+    verification switch) puts what its taps before the main one bring ahead of the stretch's first sample at its end instead,
+    and a path whose response starts at once (a crosstalk path of a sheet) has a part of its start there: the start, wrapped, not
+    a tail. ``ffe`` is the caller's, so what it wraps is read from it: a unit sample at the start of a stretch of zeros longer
+    than twice the taps, where whatever lies in the later half was wrapped there. The count runs from the earliest such sample
+    to the end, in whole UI."""
+    if tx is None or tx.ffe_taps.size < 2 or main_tap(tx) <= 0:
+        return 0
+    probe = np.zeros((2 * tx.ffe_taps.size + 2) * m)
+    probe[0] = 1.0
+    late = np.flatnonzero(np.asarray(ffe(tx.ffe_taps, main_tap(tx), m, probe))[probe.size // 2:])
+    return 0 if not late.size else -(-(probe.size // 2 - int(late[0])) // m) * m
+
+
+def _formed(base, n, steps, f_baud_hz, m, tx, ffe) -> tuple:
+    """The impulse response and the pulse over ``n`` samples, from the FIRs' own response ``base`` (with its lead): the rational
+    and other filters, then the hold and the Tx FFE. A driver's FFE (:class:`~linkelf.blocks.analog.DriverFfe`)
+    puts its output node's pole on the response, as its transmitter does after its edge, and each tap at its own skew on the pulse
+    (:func:`~linkelf.core.signal.ams.driver_ffe.driver_pulse`), as its transmitter's holds do."""
+    ir = base[:n] if base.size >= n else np.r_[base, np.zeros(n - base.size)]
+    node = getattr(getattr(tx, "tx_ffe", None), "node_sos", None)
+    if node is not None:
+        ir = F.sos_chunk(node, ir).y
+    for s in steps:
+        ir = _apply(ir, f_baud_hz, m, s)
+    pulse = R.boxcar_pulse(ir, m)
+    if tx is not None and getattr(tx, "_per_tap", False):
+        pulse = driver_pulse(pulse, m, tx.ffe_taps, tx.tx_ffe.skews_ui, main=main_tap(tx))
+    elif tx is not None and tx.ffe_taps.size > 1:
+        pulse = ffe(tx.ffe_taps, main_tap(tx), m, pulse)
+    return ir, pulse
+
+
+def _decay_samples(sos, tolerance) -> float:
+    """The samples the slowest pole of some second-order sections takes to fall to ``tolerance``: ln(1 / tolerance) time
+    constants, a pole of radius r decaying as r^n. Infinite for a pole on the unit circle or outside it."""
+    radius = max((float(np.max(np.abs(np.roots(row[3:])))) for row in np.atleast_2d(np.asarray(sos, dtype=float)) if np.any(row[4:])),
+                 default=0.0)
+    if radius <= 0.0:
+        return 0.0
+    return math.inf if radius >= 1.0 else math.log(1.0 / tolerance) / -math.log(radius)
+
+
+def _group_delay(step, f1, f_baud_hz, m) -> float:
+    """A Filter's group delay toward DC in samples, from its phase over one step of ``f1``. A gain has none; a response that
+    leads, 0."""
+    try:
+        h = np.asarray(step.block.linear(np.array([0.0, f1, 2.0 * f1])).h, dtype=complex)
+    except (ValueError, TypeError, IndexError, ZeroDivisionError, FloatingPointError):
+        return 0.0
+    a, b = (h[0], h[1]) if abs(h[0]) > 0 else (h[1], h[2])
+    if not (np.isfinite(a) and np.isfinite(b)) or abs(a) == 0 or abs(b) == 0:
+        return 0.0
+    return max(0.0, -float(np.angle(b * np.conj(a))) / (2.0 * np.pi * f1) * f_baud_hz * m)
+
+
+def _delay_samples(step, f_baud_hz, m) -> float:
+    """The delay of a Filter applied through H(f), in samples: its group delay toward DC, read on three frequencies low enough
+    that a delay of the span's limit turns the phase by less than half a turn. A delay past 4 times the limit turns it further and
+    reads short there: where two reads far lower in frequency (1 / 64 and 1 / 4096 of the step) agree within a quarter on a
+    delay past twice the limit, the delay is theirs."""
+    f1 = f_baud_hz / (8.0 * PULSE_SPAN_LIMIT_UI)
+    fine = _group_delay(step, f1, f_baud_hz, m)
+    low = [_group_delay(step, f1 / k, f_baud_hz, m) for k in (64.0, 4096.0)]
+    if min(low) > 2 * PULSE_SPAN_LIMIT_UI * m and abs(low[0] - low[1]) <= 0.25 * max(low):
+        return max(fine, low[0])
+    return fine
+
+
+def _reach(path, f_baud_hz, m, tolerance) -> tuple:
+    """:func:`link_reach` in samples; the part of it that follows the FIRs whatever the path's other Filters are (one UI of hold
+    and the Tx FFE's taps after its main one); and the part that is the delays of the Filters applied through H(f)."""
+    steps = before_sampler(path)
+    tx = transmitter(steps)
+    own = float(m)
+    if tx is not None and tx.ffe_taps.size > 1:
+        own += (tx.ffe_taps.size - 1 - main_tap(tx)) * m
+    decays = delay = 0.0
+    if getattr(tx, "_per_tap", False):                       # a driver's FFE: a tap's skew
+        own += math.ceil(float(np.max(np.abs(tx.tx_ffe.skews_ui))) * m)
+    node = getattr(getattr(tx, "tx_ffe", None), "node_sos", None)
+    if node is not None:                                     # and its output node's pole, a rational filter of the transmitter's
+        decays += _decay_samples(node, _FOLLOWED * tolerance)
+    for s in _applied(steps, path.kind != "THRU"):
+        if _is_rational(s.stage):
+            sections = _own_sections(s.block)
+            sections = [sections] if sections is not None else [F.zpk_to_sos(z, f_baud_hz * m) for z in _zpks(s.stage)]
+            decays += max(_decay_samples(sos, _FOLLOWED * tolerance) for sos in sections)
+        else:
+            delay += _delay_samples(s, f_baud_hz, m)
+    return own + decays + delay, own, delay
+
+
+def link_reach(path, f_baud_hz, m, *, tolerance: float = PULSE_TOLERANCE) -> float:
+    """How far past its FIRs a path's response reaches before the sampler, in UI, from its blocks: the delay of each
+    Filter applied through H(f) (a :class:`~linkelf.blocks.linear.SampleDelay`, a measured response's), ln(10 / ``tolerance``) times
+    the slowest time constant of each rational Filter (of its sections as the pulse takes them, so a pole of radius r in z counts
+    -1 / ln r samples), the Tx FFE's taps after its main one, and one UI for the hold. :func:`path_pulse` follows the response that
+    far to find the span its pulse needs. Infinite for a rational Filter with a pole that does not decay.
+
+    Examples
+    --------
+    A CTLE's shelf at f_b / 400 has a time constant of 400 / (2 pi) = 63.7 UI, and ln(1e4) of them are 586 UI (580 as the pulse's
+    sections place the pole):
+
+    >>> from linkelf.blocks import Ctle, CtleStage, Link, PamTransmitter, Sampler
+    >>> from linkelf.core.types import TimeBase
+    >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
+    >>> shelf = Ctle("ctle", tb, CtleStage(2.5e9, 5e9, 1e10, -6.0), shelf=CtleStage(1e10 / 400, 1e10 / 400, np.inf, -6.0))
+    >>> link = Link.chain(PamTransmitter("tx", tb, n_levels=2), shelf, Sampler("sampler", tb, phase_samples=4))
+    >>> round(link_reach(path_stages(link)[0], 1e10, 8))
+    580
+    """
+    return _reach(path, f_baud_hz, m, tolerance)[0] / m
+
+
+def _left(tail, m, scale) -> tuple:
+    """The sum of the magnitudes of a tail's UI-spaced samples and the root of the sum of their squares, each at its worst phase,
+    over ``scale``; and the sums from every UI on, for a search of where the tail falls within a tolerance."""
+    if not tail.size or not scale:
+        return 0.0, 0.0, np.zeros(1)
+    rows = -(-tail.size // m)
+    t = np.zeros(rows * m)
+    t[: tail.size] = np.abs(tail)
+    t = t.reshape(rows, m)
+    after = np.cumsum(t[::-1], axis=0)[::-1].max(axis=1) / scale                # from each UI on, the worst phase's sum
+    return float(after[0]), float(np.sqrt((t ** 2).sum(axis=0).max()) / scale), after
+
+
+def _beyond(far, start, m, peak, tolerance) -> tuple:
+    """What a response holds past where it was followed to, estimated from its decay there: the sum of the
+    magnitudes of its UI-spaced samples and the root of the sum of their squares, at the worst phase, over ``peak``, as
+    :func:`_left` gives them. The end of ``far[start:]`` (``start``: where the FIRs, the hold and the Tx FFE have ended, so
+    that what follows is the other Filters' tails) is read in two halves: its last quarter, or its last 2 :data:`_DECAY_UI`
+    where a quarter is shorter than that (all of a stretch no longer), so that no single UI says how the response decays. Sums
+    S1 and then S2 fall by rho = S2 / S1 from one to the next, and what follows adds to S2 rho / (1 - rho), an exponential
+    tail's sum exactly. A last stretch at rounding's level has nothing after it. One that does not fall (rho of 1 or more) says
+    nothing of what follows: infinite where it holds more than a tenth of the tolerance, its own sum once more below that.
+
+    ``far`` is the response alone: what a Tx FFE applied circularly wraps to the end of the stretch it is applied over
+    (:func:`_wrapped`) is cut off before this reads it, or the response's own start is read as a tail that rises."""
+    ui = (far.size - start) // m
+    w = max(ui // 8, min(_DECAY_UI, ui // 2)) * m
+    if w <= 0 or not peak:
+        return 0.0, 0.0
+    s1, r1, _ = _left(far[far.size - 2 * w: far.size - w], m, peak)
+    s2, r2, _ = _left(far[far.size - w:], m, peak)
+    if s2 <= _FLOOR * tolerance:
+        return 0.0, 0.0
+    if s2 >= s1:
+        return (math.inf, math.inf) if s2 > _FOLLOWED * tolerance else (s2, r2)
+    rho = s2 / s1
+    return s2 * rho / (1.0 - rho), r2 * rho / math.sqrt(1.0 - rho * rho)
+
+
+def _spanned(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse, span_ui=None, tolerance=PULSE_TOLERANCE) -> tuple:
+    """:func:`path_pulse` with no warning: ``(impulse response, pulse, transmitter, PulseSpan)``."""
+    steps = before_sampler(path)
+    tx = transmitter(steps)
+    aggressor = path.kind != "THRU"
+    applied = _applied(steps, aggressor)
+    firs = _firs(tx, steps, m, aggressor)
+    base = np.r_[np.zeros(lead), firs] if lead else firs
+    n0 = max(lead + max(firs.size, _MIN_UI * m), 0 if length is None else int(length))        # the FIRs' own span
+    limit = n0 + PULSE_SPAN_LIMIT_UI * m
+    if isinstance(span_ui, str):
+        if span_ui not in ("firs", "link"):
+            raise ValueError(f'span_ui is a number of UI, "link" (the link\'s own, as None), or "firs", not {span_ui!r}')
+        rule, n = span_ui, n0
+    elif span_ui is not None:
+        if not float(span_ui) > 0:
+            raise ValueError(f"span_ui is a number of UI above 0, not {span_ui!r}")
+        rule, n = "given", max(lead + int(math.ceil(float(span_ui) * m - 1e-9)), 0 if length is None else int(length))
+    else:
+        rule, n = "link", n0
+    # the response followed as far as the link's blocks say it reaches, and on while what lies past that, by its decay, is more
+    # than a tenth of the tolerance, to a quarter past the limit: the same stretch whatever the span, so that a span found and
+    # the same span given are measured on the same samples
+    reach, own, delay = _reach(path, f_baud_hz, m, tolerance)
+    cap = limit + _FOLLOW_ROOM_UI * m
+    if applied:
+        reach = max(reach, own + 2 * _DECAY_UI * m)        # room for a decay to be read past the FIRs, the hold and the Tx FFE
+    end = int(min(cap, n0 + reach)) if math.isfinite(reach) else cap
+
+    # what a Tx FFE applied circularly wraps to the end of the stretch it is applied over is the response's start, not its tail:
+    # the stretch is formed that much longer and cut, so that neither the decay nor what a span leaves out is read on it
+    wrap = _wrapped(tx, m, ffe)
+
+    def followed(size):
+        far_ir, far = _formed(base, size + wrap, applied, f_baud_hz, m, tx, ffe)
+        if wrap:
+            far_ir, far = far_ir[:size], far[:size]
+        peak = float(np.max(np.abs(far)))
+        return far_ir, far, peak, (_beyond(far, n0 + int(own), m, peak, tolerance) if applied else (0.0, 0.0))
+
+    while True:
+        far_ir, far, peak, more = followed(end)
+        if more[0] <= _FOLLOWED * tolerance or end >= cap:
+            break
+        end = int(min(cap, 2 * end))
+    if n > end:                                           # a span given past all that: followed to its end
+        end = n
+        far_ir, far, peak, more = followed(end)
+    if lead + delay >= end:                               # the delays alone put the response past what was followed: none of it seen
+        more = (math.inf, math.inf)
+    if rule == "link":                                    # the shortest span, in whole UI from the FIRs' own, within the tolerance
+        ok = np.flatnonzero(_left(far[n0:], m, peak)[2] + more[0] <= tolerance)
+        n = min(n0 + int(ok[0]) * m if ok.size else end, limit, end)
+    tail = far[n:]
+    left_sum, left_rms, _ = _left(tail, m, peak)
+    left_sum, left_rms = left_sum + more[0], float(np.hypot(left_rms, more[1]))
+    if rule == "firs" or (n == n0 and left_sum <= tolerance):
+        ir, pulse = _formed(base, n, applied, f_baud_hz, m, tx, ffe)       # formed over the span itself,, to the bit
+    else:                                                 # cut from the response as followed: nothing past the span wraps into it
+        ir, pulse = far_ir[:n].copy(), far[:n].copy()
+    span = PulseSpan(span_ui=(n - lead) / m, rule=rule, followed_ui=(end - lead) / m, left_sum=left_sum, left_rms=left_rms,
+                     limited=bool(more[0] > _FOLLOWED * tolerance or (rule == "link" and left_sum > tolerance)), tail=tail)
+    return ir, pulse, tx, span
+
+
+def _span_said(name, span, tolerance=PULSE_TOLERANCE, against="the pulse's peak") -> str:
+    """What a span that leaves out too much says; empty for one within the tolerance, and for the FIRs' own span,
+    which a sheet's link keeps as its sheet's run takes it, unless what lies past that span is as large as the pulse's own peak:
+    a delay longer than the span, or a tail that long, of a response applied through its H(f), which folds back into the span
+    it is formed over, so that the pulse formed is not the path's. Where what lies past it could not be measured (the response
+    does not decay where it was followed to, or starts later than that) the text says that, and no figure."""
+    if span.rule == "firs":
+        if span.left_sum < 1.0:
+            return ""
+        folds = ("A response applied through its H(f) folds back into a span it runs past, so the pulse formed is not the path's: "
+                 "span_ui=None forms it over a span that follows the link")
+        if math.isinf(span.left_sum):                     # not a figure: what lies past the span could not be measured
+            return (f"{name}: its pulse is formed over its FIRs' own span, {span.span_ui:g} UI, and what the path's response holds "
+                    f"past that is not known: where it was followed to, {span.followed_ui:g} UI, it does not decay, or it starts "
+                    f"later than that. {folds}")
+        return (f"{name}: its pulse is formed over its FIRs' own span, {span.span_ui:g} UI, and the path's response past that holds "
+                f"{span.left_sum:.3g} of {against} in the sum of its UI-spaced samples, as much as the pulse itself: a delay longer "
+                f"than the span, or a tail that long. {folds}")
+    if span.left_sum <= tolerance:
+        return ""
+    out = (f"{name}: its pulse is formed over {span.span_ui:g} UI and the path's response past that, followed to {span.followed_ui:g} UI, "
+           f"holds {span.left_sum:.3g} of {against} in the sum of its UI-spaced samples (root sum of squares {span.left_rms:.3g}), "
+           f"above {tolerance:g}, so interference is left out")
+    if span.limited:
+        more = ("where it was followed to it does not decay, or it starts later than that, so what lies past is not known"
+                if math.isinf(span.left_sum) else "the figures add an estimate of what lies past where it was followed to, from its decay there")
+        return out + (f" (the response has not died out within the {PULSE_SPAN_LIMIT_UI} UI past its FIRs that a span takes; {more}): "
+                      "a corner that slow is a SlowCorner, whose wander a statistical run takes as noise; the time domain runs the "
+                      "filter itself")
+    return out + (": give a longer span_ui, or None for the span the link's blocks need" if span.rule == "given" else "")
+
+
+class _PathPulse(tuple):
+    """What :func:`path_pulse` returns: the tuple ``(impulse response, pulse, transmitter)``, with the pulse's :class:`PulseSpan`
+    as its attribute ``span``, so that what unpacks the three values is as it was."""
+
+    def __new__(cls, ir, pulse, tx, span):
+        self = super().__new__(cls, (ir, pulse, tx))
+        self.span = span
+        return self
+
+    def __reduce__(self):                                  # pickled, copied and deep-copied with its span
+        return _PathPulse, (self[0], self[1], self[2], self.span)
+
+
+def path_pulse(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse, span_ui=None) -> tuple:
     """A path's pulse before the sampler, by cost: FIRs, then rational and other filters, then the hold and the Tx FFE.
+
+    **The span**. The pulse is formed over a span that follows the link. The path's FIRs convolved, at least 64
+    UI, are its start. The response is then followed as far as the link's blocks say it reaches (:func:`link_reach`: the delays of
+    Filters applied through H(f), ln(10 / tolerance) time constants of each rational Filter's slowest pole, the Tx FFE's taps
+    after its main one), and on while what lies past, estimated from its decay over the last stretch followed, is more than a
+    tenth of the tolerance, at most :data:`PULSE_SPAN_LIMIT_UI` and a quarter past the FIRs. The decay is the response's own, so
+    a slow tail is measured alike whether its Filter is rational or applied through its H(f) (a measured response, an
+    S-parameter section). The span is the shortest, in whole UI from the FIRs' own, past which the UI-spaced samples add, in
+    magnitude at the worst phase and with that estimate, to at most :data:`PULSE_TOLERANCE` of the pulse's peak: a path whose
+    FIRs' span already leaves out no more keeps it and its pulse, to the bit, and a slow tail or a delay lengthens it. A span
+    given is taken as it is, and what it leaves out is measured on the same samples: the link's own span given back as a number
+    is the same pulse with the same figures, and says nothing.
+
+    A span longer than the FIRs' own is cut from the response as followed, so nothing past it folds back into the pulse. The
+    FIRs' own span (``"firs"``, or a path within the tolerance there) is formed over that span itself, as before the decision:
+    a response applied through H(f) that runs past it, a delay longer than the span among them, folds back into it there, and
+    ``"firs"`` says nothing of what it leaves out (its :class:`PulseSpan` holds it) unless that is as large as the pulse's own
+    peak, a delay longer than the span or a tail that long: the pulse formed is then not the path's, and it is said. The decay
+    is read over 4 UI or more at a time, never a single UI, and never on what a Tx FFE applied circularly wraps to the end of
+    the stretch followed, which is the response's start.
 
     Parameters
     ----------
@@ -281,27 +656,56 @@ def path_pulse(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse) -> tup
     lead : int, default 0
         Zeros at the start, so that what an FFE's precursor taps put before the channel's first sample is not cut off.
     ffe : callable, optional
-        ``ffe(taps, main, m, pulse)``: how the Tx FFE is applied.
+        ``ffe(taps, main, m, pulse)``: how the Tx FFE is applied. One that filters circularly puts the response's start, as its
+        taps before the main one bring it ahead of the first sample, at the end of the stretch it is applied over: the response
+        is followed over a stretch that much longer and cut, so that the wrapped start is never read as a tail.
+    span_ui : float, "link" or "firs", optional
+        The pulse's span in UI, from the path's first sample (``lead`` comes on top of it). Default None, or ``"link"``: found from
+        the link, as above. ``"firs"``: the FIRs' own length, at least 64 UI, with nothing followed into the pulse: the span a walk
+        of a sheet's link keeps, since a sheet's run cuts its responses there.
 
     Returns
     -------
     tuple
-        ``(impulse response, pulse, transmitter)``.
+        ``(impulse response, pulse, transmitter)``. The tuple's attribute ``span`` holds the
+        :class:`PulseSpan`: the span used and what the path's response holds past it.
+
+    Warns
+    -----
+    PulseSpanWarning
+        A span given leaves out more than :data:`PULSE_TOLERANCE`; the response has not died out within the limit (its tail
+        still decaying there, whatever the Filter, or not decaying at all); or the path's delays put it past all that was
+        followed. ``"firs"`` says nothing of what it leaves out, which its :class:`PulseSpan` holds, unless that is as large as
+        the pulse's peak (a delay longer than the span folds back into it) or is not known (the response does not decay where it
+        was followed to, or starts later).
+
+    Raises
+    ------
+    ValueError
+        A ``span_ui`` that is not above 0, or a text other than ``"link"`` and ``"firs"``.
+
+    Examples
+    --------
+    A CTLE's shelf at f_b / 400 settles over hundreds of UI. The FIRs' span, 64 UI here, leaves 1.7 % of the peak out, and the
+    link's own span, 243 UI, leaves 0.1 % at most:
+
+    >>> from linkelf.blocks import Ctle, CtleStage, Link, PamTransmitter, Sampler
+    >>> from linkelf.core.types import TimeBase
+    >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
+    >>> shelf = Ctle("ctle", tb, CtleStage(2.5e9, 5e9, 1e10, -6.0), shelf=CtleStage(1e10 / 400, 1e10 / 400, np.inf, -1.0))
+    >>> path = path_stages(Link.chain(PamTransmitter("tx", tb, n_levels=2), shelf, Sampler("sampler", tb, phase_samples=4)))[0]
+    >>> before = path_pulse(path, 1e10, 8, span_ui="firs").span
+    >>> before.span_ui, round(before.left_sum, 3)
+    (64.0, 0.017)
+    >>> own = path_pulse(path, 1e10, 8).span
+    >>> own.rule, own.span_ui, own.left_sum <= PULSE_TOLERANCE
+    ('link', 243.0, True)
     """
-    steps = before_sampler(path)
-    tx = transmitter(steps)
-    aggressor = path.kind != "THRU"
-    ir = _impulse(tx, steps, m, aggressor)
-    ir = np.r_[np.zeros(lead), ir] if lead else ir
-    if length is not None and length > ir.size:
-        ir = np.r_[ir, np.zeros(length - ir.size)]
-    for s in pulse_filters(steps, aggressor=aggressor):
-        if _is_rational(s.stage) or not hasattr(s.block, "taps"):
-            ir = _apply(ir, f_baud_hz, m, s)
-    pulse = R.boxcar_pulse(ir, m)
-    if tx is not None and tx.ffe_taps.size > 1:
-        pulse = ffe(tx.ffe_taps, main_tap(tx), m, pulse)
-    return ir, pulse, tx
+    ir, pulse, tx, span = _spanned(path, f_baud_hz, m, length=length, lead=lead, ffe=ffe, span_ui=span_ui)
+    said = _span_said(path.name, span)
+    if said:
+        warnings.warn(said, PulseSpanWarning, stacklevel=2)
+    return _PathPulse(ir, pulse, tx, span)
 
 
 def sampling_sample(sampler, tx, lead) -> int:
@@ -320,10 +724,10 @@ def sampling_instant(sampler, tx, lead) -> tuple[int, float]:
     >>> from linkelf.blocks import PamTransmitter, Sampler
     >>> from linkelf.core.types import TimeBase
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
-    >>> sampling_instant(Sampler("s", tb, phase_samples=12.25), PamTransmitter("tx", tb), 0)
-    (12, 0.25)
+    >>> sampling_instant(Sampler("s", tb, phase_samples=12.25), PamTransmitter("tx", tb), 0)      # less the hold's delay, 4 samples
+    (8, 0.25)
     >>> sampling_instant(Sampler("s", tb, phase_samples=12.75), PamTransmitter("tx", tb), 0)
-    (13, -0.25)
+    (9, -0.25)
     """
     phase = float(sampler.phase_samples)
     return sampling_sample(sampler, tx, lead), phase - round(phase)
@@ -473,7 +877,9 @@ def _clock_blocks(path) -> list:
 
 def clock_spectra(path) -> tuple:
     """The timing sources a path's clocks list in ``jitter_sources`` (a phase-noise profile's, say), the transmitter's and the
-    sampler's, in path order.
+    sampler's, in path order. A table that runs past half the symbol rate is given folded into 0 to f_b / 2
+    (:func:`~linkelf.core.noise.jitter.fold_to_band`, the band rule), as the time domain's generators fold it, so
+    the jitter per UI keeps the whole table's variance; every other source is given as it is.
 
     Examples
     --------
@@ -485,11 +891,43 @@ def clock_spectra(path) -> tuple:
     >>> [s.source_id for s in clock_spectra(path_stages(link)[0])]
     ['pll']
     """
-    return tuple(src for block in _clock_blocks(path) for src in getattr(block, "jitter_sources", ()))
+    return tuple(_in_band(src, block) for block in _clock_blocks(path) for src in getattr(block, "jitter_sources", ()))
+
+
+def _in_band(source, block):
+    """A clock's timing source with its table folded into 0 to f_b / 2 where it runs past it (the band rule)."""
+    spectrum = getattr(source, "spectrum", None)
+    tb = getattr(block, "timebase", None)
+    if spectrum is None or tb is None or not past_band(np.asarray(spectrum.f_hz)[-1], 0.5 / tb.ui_s):
+        return source
+    f, s = fold_to_band(spectrum.f_hz, spectrum.psd, 0.5 / tb.ui_s)
+    return dataclasses.replace(source, spectrum=dataclasses.replace(spectrum, f_hz=f, psd=s))
+
+
+def _clock_tone_list(path) -> list:
+    """Every tone of a path's clocks as ``(amplitude_ui, f_hz, phase_rad or None, at_the_sampler)``, in path order."""
+    return [(float(t[0]), float(t[1]), float(t[2]) if len(t) > 2 else None, step.stage.name == "sample")
+            for step in path.steps if hasattr(step.block, "jitter_rj_ui") and isinstance(step.stage, (Source, Decision))
+            and step.stage.name in ("tx jitter", "sample")
+            for lv in getattr(step.block, "jitter_extra", ()) if isinstance(lv, PeriodicJitter) for t in lv.tones]
+
+
+def _phased_frequencies(tones) -> tuple:
+    """The frequencies at which both clocks hold a tone, split by whether every tone there gives its phase."""
+    both = {f for _, f, _, s in tones if s} & {f for _, f, _, s in tones if not s}
+    phased = {f for f in both if all(ph is not None for _, g, ph, _ in tones if g == f)}
+    return phased, both - phased
 
 
 def clock_tones(path) -> tuple:
     """The tones ``(amplitude_ui, f_hz)`` of the periodic jitter levels a path's clocks hold in ``jitter_extra``, in path order.
+
+    The eye sees the sampler's timing less the transmitter's (each clock's tone drawn on its own UIs, the sampler's UI k the one that
+    reads symbol k, as a time-domain run draws them). So where the transmitter and the sampler both hold a tone at one frequency and
+    every tone there gives its phase, they are one tone of the relative timing, sum A_s e^(j phi_s) - sum A_tx e^(j phi_tx), given once
+    at that frequency's first place: a tone common to both clocks in phase cancels. Where a phase is not
+    given, each tone is given as it is, and a walk takes them at the sum of their peaks, the bound
+    (:func:`~linkelf.engines.statistical.walk.clock_jitter` says so).
 
     Examples
     --------
@@ -499,9 +937,24 @@ def clock_tones(path) -> tuple:
     >>> tx = PamTransmitter("tx", tb, n_levels=2, jitter_extra=(PeriodicJitter(((0.01, 1e6), (0.02, 3e6, 0.5))),))
     >>> clock_tones(path_stages(Link.chain(tx, Sampler("smp", tb, phase_samples=4)))[0])
     ((0.01, 1000000.0), (0.02, 3000000.0))
+
+    The same tone on both clocks, in phase, cancels; a quarter turn apart it is sqrt(2) of either:
+
+    >>> smp = Sampler("smp", tb, phase_samples=4, jitter_extra=(PeriodicJitter(((0.02, 3e6, 0.5 + np.pi / 2),)),))
+    >>> [(round(a, 6), f) for a, f in clock_tones(path_stages(Link.chain(tx, smp))[0])]
+    [(0.01, 1000000.0), (0.028284, 3000000.0)]
     """
-    return tuple((float(t[0]), float(t[1])) for block in _clock_blocks(path) for lv in getattr(block, "jitter_extra", ())
-                 if isinstance(lv, PeriodicJitter) for t in lv.tones)
+    tones = _clock_tone_list(path)
+    phased, _ = _phased_frequencies(tones)
+    out, done = [], set()
+    for a, f, _, _ in tones:
+        if f not in phased:
+            out.append((a, f))
+        elif f not in done:
+            z = sum((1 if s else -1) * b * np.exp(1j * ph) for b, g, ph, s in tones if g == f)
+            out.append((float(abs(z)), f))
+            done.add(f)
+    return tuple(out)
 
 
 def receiver_spectrum(path, num_ui, m, f_b) -> np.ndarray:
@@ -522,7 +975,43 @@ def tx_spectrum(tx, tx_pulse, phase, num_ui, m, f_b, *, rms_v=None) -> np.ndarra
     return SLN.response_psd(samples, rms ** 2, f_b)
 
 
-def noise_spectra(link, *, num_ui: int = 2 ** 12) -> NoiseSpectra:
+def tap_jitter_autocorrelation_v2(tx, tx_pulse, phase, m) -> np.ndarray | None:
+    """A driver's FFE's own tap jitter at the decisions (:class:`~linkelf.blocks.analog.DriverFfe`): the
+    autocorrelation over UI lags of the voltage it puts there, V^2, each tap's
+    (:func:`~linkelf.core.signal.ams.driver_ffe.tap_jitter_autocorrelation`, its moves as the transmitter's hold makes them, from the
+    transmitter's pulse with no Tx FFE, ``tx_pulse``, at the tap's skew) times its weight squared, the taps' added (independent).
+    None with none."""
+    if tx is None or not getattr(tx, "_tap_jitter_v2", 0.0):
+        return None
+    f = tx.tx_ffe
+    mode = getattr(tx, "jitter_mode", "edge")
+    one = np.asarray(tx_pulse, dtype=float) / tx.amplitude_v
+    unit = step_response(one, m) if mode == "edge" else one
+    levels = np.asarray(tx.mapper.levels_v, dtype=float)
+    total = np.zeros(1)
+    for c, sig, d in zip(tx.ffe_taps, f.jitters_ui, f.skews_ui):
+        if c and sig:
+            r = float(c) ** 2 * tap_jitter_autocorrelation(unit, phase, m, float(d) * m, float(sig) * m, mode=mode,
+                                                           level_var=float(np.var(levels)), level_mean=float(np.mean(levels)))
+            total = np.r_[total, np.zeros(max(0, r.size - total.size))]
+            total[: r.size] += r
+    return total
+
+
+def tap_jitter_rms_v(tx, tx_pulse, phase, m) -> float:
+    """The RMS voltage a driver's FFE's own tap jitter puts at a decision (:func:`tap_jitter_autocorrelation_v2`); 0 with none."""
+    r = tap_jitter_autocorrelation_v2(tx, tx_pulse, phase, m)
+    return 0.0 if r is None else float(np.sqrt(max(float(r[0]), 0.0)))
+
+
+def tap_jitter_spectrum(tx, tx_pulse, phase, num_ui, m, f_b) -> np.ndarray | float:
+    """A driver's FFE's own tap jitter at the UI rate, as :func:`tx_spectrum` gives the transmitter's noise
+    (:func:`tap_jitter_autocorrelation_v2` as a density, :func:`~linkelf.core.signal.ams.driver_ffe.tap_jitter_psd`); 0 with none."""
+    r = tap_jitter_autocorrelation_v2(tx, tx_pulse, phase, m)
+    return 0 if r is None else tap_jitter_psd(r, num_ui, f_b)
+
+
+def noise_spectra(link, *, num_ui: int = 2 ** 12, span_ui="firs") -> NoiseSpectra:
     """The noise of a link at its sampler, from the sources its blocks declare, before an Rx FFE.
 
     Parameters
@@ -530,10 +1019,20 @@ def noise_spectra(link, *, num_ui: int = 2 ** 12) -> NoiseSpectra:
     link : Link
     num_ui : int, default 4096
         UIs of the spectra.
+    span_ui : float, "firs" or "link", default "firs"
+        The span of the pulses the transmitter's noise, the jitter and the crosstalk are read through, as :func:`path_pulse` takes it.
+        Default: each path's FIRs' own length, at least 64 UI, so that the spectra a taps'
+        solve reads do not move (they take the pulse's slope and its samples' squares, where a slow tail counts little). ``"link"``
+        (or None): the span each path's blocks need; a number: that many UI.
 
     Returns
     -------
     NoiseSpectra
+
+    Warns
+    -----
+    PulseSpanWarning
+        As :func:`path_pulse`, per path, for a span given or the link's own.
 
     Raises
     ------
@@ -568,8 +1067,8 @@ def noise_spectra(link, *, num_ui: int = 2 ** 12) -> NoiseSpectra:
     if tx is None:
         return NoiseSpectra(receiver, none, none, none, f_b)
     lead = lead_of(tx, rx_ffe(after_sampler(paths[0])), m)
-    walked = [path_pulse(p, f_b, m, lead=lead) for p in paths]
-    ir, pulse, _ = walked[0]
+    walked = [path_pulse(p, f_b, m, lead=lead, span_ui=span_ui) for p in paths]
+    ir, pulse = walked[0][:2]
     cursor = sampling_sample(sampler, tx, lead)
     if not 0 <= cursor < pulse.size:
         raise ValueError(f"the sampling instant is sample {cursor}, outside a pulse of {pulse.size}")
@@ -583,10 +1082,12 @@ def noise_spectra(link, *, num_ui: int = 2 ** 12) -> NoiseSpectra:
     crosstalk = none
     for w in walked[1:]:
         crosstalk = crosstalk + SLN.xtalk_psd(w[1], m, num_ui, power, f_b).psd_v2_per_hz
-    return NoiseSpectra(receiver, tx_spectrum(tx, R.boxcar_pulse(ir, m), cursor % m, num_ui, m, f_b), crosstalk, jitter, f_b)
+    tx_pulse = R.boxcar_pulse(ir, m)
+    transmitted = tx_spectrum(tx, tx_pulse, cursor % m, num_ui, m, f_b) + tap_jitter_spectrum(tx, tx_pulse, cursor % m, num_ui, m, f_b)
+    return NoiseSpectra(receiver, transmitted, crosstalk, jitter, f_b)
 
 
-def noise_autocorrelation(link, *, n_lags: int, num_ui: int = 2 ** 12) -> np.ndarray:
+def noise_autocorrelation(link, *, n_lags: int, num_ui: int = 2 ** 12, span_ui="firs") -> np.ndarray:
     """The noise autocorrelation at a link's sampler, in V^2 at UI lags 0, 1, ...: what an open-loop solve of its taps needs.
 
     Parameters
@@ -596,6 +1097,8 @@ def noise_autocorrelation(link, *, n_lags: int, num_ui: int = 2 ** 12) -> np.nda
         At least the Rx FFE's length.
     num_ui : int, default 4096
         UIs of the spectra, as for :func:`noise_spectra`.
+    span_ui : float, "firs" or "link", default "firs"
+        The pulses' span, as for :func:`noise_spectra`.
 
     Returns
     -------
@@ -613,5 +1116,5 @@ def noise_autocorrelation(link, *, n_lags: int, num_ui: int = 2 ** 12) -> np.nda
     >>> round(float(r[0] / (1e-14 * 4e10)), 3), abs(float(r[1] / r[0])) < 1e-6
     (1.0, True)
     """
-    s = noise_spectra(link, num_ui=num_ui)
+    s = noise_spectra(link, num_ui=num_ui, span_ui=span_ui)
     return E.psd_to_autocorr(s.total, s.f_baud_hz)[: int(n_lags)]

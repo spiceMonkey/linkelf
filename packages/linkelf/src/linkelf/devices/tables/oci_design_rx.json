@@ -1,0 +1,46 @@
+{
+ "format": 1,
+ "name": "oci_design_rx",
+ "description": "The micro-ring co-packaged NRZ design's own working device figures (its receiver die's, read by its TIA), kept as a table so the design reads them as it reads any table: they are its working figures, not a process's data, and not an example table's survey of published devices (see example_finfet and example_planar). Classes: 'core' the receiver die's device (no supply or rating: the design chooses its die's supply by its row die_vdd_v, unchecked, as its rows left it). Conventions: SI units; per-width figures per metre of the channel's width; omega_T's condition gives f_T = omega_T / 2 pi.",
+ "classes": {
+  "core": {
+   "omega_T": {
+    "value": 1884955592153.876,
+    "unit": "rad/s",
+    "condition": "the receiver die's devices; f_T = omega_T / 2 pi is 300 GHz",
+    "source": "project: the design's working figure (a stated assumption): the receiver die's devices' transit frequency omega_T / 2 pi (a plain number), a stated placeholder until the device survey lands: the CTLE's ctle_f_t_hz, and below the 320 GHz that Patel, Sharif-Bakhtiar and Chan Carusone, a 112 Gb/s 4-PAM linear TIA with co-packaged photodiodes, IEEE JSSC 2022 implies (its inverter's f_T under ten times its 32 GHz)"
+   },
+   "rho_dd": {
+    "value": 0.5,
+    "unit": "",
+    "condition": "C_dd / C_gg at V*",
+    "source": "project: the design's working figure (a stated assumption): C_dd / C_gg, the devices' drain-to-gate capacitance ratio (the thesis's gamma, a PhD thesis, UC Berkeley, UCB/EECS-2016-178 (2016), ch. 4, Eq. 4.3; C_dd the drain's whole capacitance, C_gd within it, as its Table 4.1 lists it), a stated placeholder"
+   },
+   "rho_gd": {
+    "value": 0.3,
+    "unit": "",
+    "condition": "C_gd / C_gg at V*",
+    "source": "project: the design's working figure (a stated assumption): C_gd / C_gg, the gate's capacitance to the drain (the Miller part), a stated placeholder"
+   },
+   "gamma_n": {
+    "value": 1.0,
+    "unit": "",
+    "condition": "the channel's noise coefficient",
+    "source": "project: the design's working figure (a stated assumption): the channel noise coefficient (the thesis's alpha; Patel, Sharif-Bakhtiar and Chan Carusone, a 112 Gb/s 4-PAM linear TIA with co-packaged photodiodes, IEEE JSSC 2022's gamma, about 1 for short-channel devices); the CTLE's ctle_gamma (2/3) is kept apart"
+   },
+   "a_v0": {
+    "value": 20.0,
+    "unit": "V/V",
+    "condition": "g_m r_o at V*",
+    "source": "project: the design's working figure (a stated assumption): the devices' intrinsic gain g_m r_o, an inverter's DC gain in the loop (tia_a0_max's)"
+   }
+  }
+ },
+ "provenance": {
+  "process": "",
+  "pdk_version": "",
+  "corner": "typical: the design's working figures, not a corner of any process",
+  "temperature_k": 300.0,
+  "date": "2026-12-15"
+ }
+}

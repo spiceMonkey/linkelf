@@ -3,8 +3,10 @@
 One engine: it follows the standard where the text specifies the computation, and LinkElf's documented choices
 (``linkelf.core``) where the text leaves a step open. The entry is :func:`~linkelf.system.run.run_system`, which runs a configured
 link here; :meth:`StatisticalEngine.run` takes a :class:`~linkelf.system.config.ConfiguredLink`, which it walks at the settings its
-blocks hold (:mod:`~linkelf.engines.statistical.walk`, :mod:`~linkelf.engines.statistical.patterns`), or a :class:`SheetSetup`, a
-config sheet's ranges as :func:`~linkelf.system.lower.lower` or :func:`sheet_setup` gives them, which it runs with an optimizer.
+blocks hold (:mod:`~linkelf.engines.statistical.walk`), or a :class:`SheetSetup`, a config sheet's ranges as
+:func:`~linkelf.system.lower.lower` or :func:`sheet_setup` gives them, which it runs with an optimizer. It judges linear links: a link
+whose curves are not all linear (an optical link's photodiode, a driver's compression) is refused with a message that names the
+time-domain engine, which runs it.
 Modules, in flow order:
 
 - :mod:`~linkelf.engines.statistical.setup`: the profile boundary (:class:`~linkelf.core.parameters.Parameters`, as a sheet fills them);
@@ -21,8 +23,6 @@ Modules, in flow order:
 - :mod:`~linkelf.engines.statistical.report`: the chosen setting applied, the slicer margin, MLSE and the report;
 - :mod:`~linkelf.engines.statistical.flow`: per package case, channels to the slicer margin;
 - :mod:`~linkelf.engines.statistical.walk`: a configured link at the settings its blocks hold, by its pulse;
-- :mod:`~linkelf.engines.statistical.patterns`: a link whose curves are not all linear, by its symbol patterns, and the
-  labelled linearized screen;
 - :mod:`~linkelf.engines.statistical.records`: what a package case produced (``keep_records``);
 - :mod:`~linkelf.engines.statistical.engine`: :class:`StatisticalEngine`.
 """

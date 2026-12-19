@@ -1,0 +1,281 @@
+{
+ "format": 1,
+ "name": "example_planar",
+ "description": "An example device table of a planar bulk-CMOS class with a high-k metal gate, an older and cheaper process a transmitter or receiver die might also use. Figures are realistic where public sources were found and stated guesses otherwise (each figure's source says which); they are examples of assumed and published figures, not any process's data. Real use extracts a table per process, from that process's own models in its own test benches (a figure's source then starts extracted:). Classes: 'core' the thin-oxide logic device (0.9 V), 'thick' the 1.8 V-class I/O device. Conventions: SI units; 'value' is the n-channel device's unless the condition says n and p are averaged, 'value_p' the p-channel device's where it differs; per-width figures are per metre of drawn width; every small-signal figure is read at the class's v_star; omega_T's condition gives f_T = omega_T / 2 pi. Each source cites by a key the references give in full.",
+ "classes": {
+  "core": {
+   "omega_T": {
+    "value": 1256637061435.9172,
+    "value_p": 691150383789.7545,
+    "unit": "rad/s",
+    "condition": "n-channel, small-signal at V* 0.2 V and L 30 nm, C_gg with source and drain at AC ground, the device's own contacts included; value_p the p-channel device's; f_T = omega_T / 2 pi is 200 GHz (n) and 110 GHz (p)",
+    "source": "public: [Hoentschel 2019] Table 4.3 (citing [Ong 2017]) (the last planar bulk generation's peak f_T: n 310 GHz, p 185 GHz) times 0.65: [Cathelin 2017a] reads 305 GHz at 8.4 S/A and 230 at 15 S/A on a planar device of the same gate stack, and this class's 100 to 110 mV/dec swing ([Loke 2012]) puts 10 S/A in moderate inversion; [Singh 2018]'s planar comparison (peak f_T n 308, p 185 GHz; f_T (g_m/I_D) 2000 and 1150 GHz/V, read as peaks) bounds f_T at 10 S/A at 200 and 115 GHz: n 200 at the bound, p lowered from 120 to 110"
+   },
+   "rho_dd": {
+    "value": 1.1,
+    "unit": "",
+    "condition": "C_dd / C_gg at V* 0.2 V and L 30 nm, the drain at mid-swing: C_gd (0.40) and the drain's junction (0.70)",
+    "source": "public: derived from per-um capacitances, C_dd/C_gg 1.33 ([Yao 2006]), 1.38 and 1.42 ([Voinigescu 2006] Table 1 and p. 9, two later generations), at zero junction bias in multi-finger RF layouts; the junction part times 0.75 at mid-swing reverse bias gives 1.1; the CTLE's hard-wired 1 is close"
+   },
+   "rho_gd": {
+    "value": 0.4,
+    "unit": "",
+    "condition": "C_gd / C_gg at V* 0.2 V and L 30 nm, the drain at mid-swing",
+    "source": "public: 0.33 ([Yao 2006]), 0.375 and 0.42 ([Voinigescu 2006] Table 1 and p. 9), rising with each generation; 0.40 at the moderate inversion of V* 0.2 V, where C_gs is a smaller share"
+   },
+   "rho_ss": {
+    "value": 1.3,
+    "unit": "",
+    "condition": "C_ss / C_gg at V* 0.2 V and L 30 nm, the source at its operating voltage",
+    "source": "public: derived: C_gs (0.60) and a source junction as the drain's (0.70); [Yao 2006]'s figures give 1.67 at zero junction bias"
+   },
+   "gamma_n": {
+    "value": 1.0,
+    "unit": "",
+    "condition": "white drain-current noise in saturation at V* 0.2 V, L 30 nm",
+    "source": "public: [Chicco 2017] eq. (1) and Table I (0.97 at this generation in strong inversion); [Razavi 2023] (a TIA worked at 0.95 V in the slow corner, gamma = 1); 1 central across the published figures; the CTLE's ctle_gamma (2/3) changed to 1"
+   },
+   "f_flicker": {
+    "value": 300000000.0,
+    "unit": "Hz",
+    "condition": "the 1/f corner at V* 0.2 V and L 30 nm; f_c = K_vg (g_m/W) / (4 k T gamma_n L)",
+    "source": "public: from the formula with K_vg = 1.71e-10 V^2 um^2/Hz at 1 Hz, [Singh 2018]'s measured 171 fV^2 um^2/Hz at 1 kHz on its planar comparison's n device (106 on its p); 310 MHz at L 30 nm, rounded; a minimum-length device's figure, which a longer analog length lowers about as 1/L^2; was 10 MHz, a guess"
+   },
+   "a_v0": {
+    "value": 8.0,
+    "unit": "V/V",
+    "condition": "g_m r_o at V* 0.2 V, L 30 nm (the minimum), V_DS near V_DD / 2; range 6 to 13",
+    "source": "public: a central value of 6 to 7 at L_min ([Cathelin 2017a], fig.), about 8 ([Beckers 2018] (300 K data)), 9.8 to 11 (Fahim, ISLPED 2014 slides, another bias), under 13 ([Singh 2018]: the FinFET's 40 is more than three times this class's); 1 / DIBL with DIBL 150 to 160 mV/V ([Loke 2012]) gives 6.5; was 7"
+   },
+   "v_star": {
+    "value": 0.2,
+    "unit": "V",
+    "condition": "2 I_D / g_m, the class's reading bias (g_m/I_D = 10 S/A)",
+    "source": "public: [UCB/EECS-2016-178] ch. 3 and 4 (about 200 mV); the same reading bias as the FinFET class, so the two compare"
+   },
+   "eta_b": {
+    "value": 0.05,
+    "unit": "",
+    "condition": "g_mb / g_m at V* 0.2 V, L 30 nm, the source near the body",
+    "source": "public: [Cathelin 2017b] (search snippet: the bulk body factor about 25 mV/V) and [Cathelin 2017a] (\"~10's mV\" of V_T tuning in any bulk) give 0.025 over the bias range; 0.05 at a source near the body, where the body effect is largest; the long-channel formula with 3e18 cm^-3 gives 0.19, which halo doping at L_min does not reach"
+   },
+   "v_th": {
+    "value": 0.35,
+    "unit": "V",
+    "condition": "threshold magnitude at L 30 nm, V_SB = 0, a standard-threshold device, n and p alike",
+    "source": "guess: with a 100 to 110 mV/dec swing and DIBL 150 mV/V ([Loke 2012]), an off-current near 100 nA/um puts the saturation threshold near 0.30 V and the linear one near 0.45 V"
+   },
+   "a_vt": {
+    "value": 2.5e-09,
+    "unit": "V m",
+    "condition": "sigma(V_TH) = A_VT / sqrt(W L) for one device at L_min",
+    "source": "public: about 2.5 mV um at L_min ([Cathelin 2017a], fig., the planar bulk device)"
+   },
+   "g_m_per_w": {
+    "value": 900.0,
+    "value_p": 550.0,
+    "unit": "S/m",
+    "condition": "n-channel at V* 0.2 V and L 30 nm (I_D/W 90 uA/um); value_p the p-channel",
+    "source": "public: about 100 uA/um at 10 S/A interpolated from [Cathelin 2017a]'s 125 uA/um at 8.4 S/A and 50 at 15 S/A, a little less for this class's poorer swing; 0.61 to 1.3 mS/um at 10 S/A through EKV ([Beckers 2018] (300 K data) and [Chicco 2017] eq. (1) and Table I)"
+   },
+   "r_on_w": {
+    "value": 0.0005,
+    "unit": "ohm m",
+    "condition": "in triode near V_DS = 0, the gate at 0.9 V, L 30 nm, n (0.4 kohm um) and p (0.6) averaged; the switching average is about 1.0 kohm um",
+    "source": "public: derived: [ICSICT 2010] (abstract: I_eff 540 and 360 uA/um at 0.85 V and 100 nA/um off) gives V_DD / (2 I_eff) of 0.79 and 1.18 kohm um, the triode about half; L / (mu C_inv V_ov) = 85 ohm um and 0.3 kohm um of source and drain for the n device"
+   },
+   "r_sw_w": {
+    "value": 0.001,
+    "unit": "ohm m",
+    "condition": "the mean of V/I while the switch pulls its node from the rail to mid-swing in an inverter-discharge testbench at 0.9 V, its gate at 0.9 V, L 30 nm, n (0.79 kohm um) and p (1.18) averaged; (3/4) V_DD / I_DSAT to first order; 2.0 times the triode r_on_w",
+    "source": "public: derived from [ICSICT 2010]'s effective currents, 540 (n) and 360 (p) uA/um at 0.85 V, by the effective-current form V_DD / (2 I_eff): 0.79 and 1.18 kohm um, averaged 1.0; the source gives no I_DSAT for the (3/4) V_DD / I_DSAT form, and I_eff lies below I_DSAT, so this is the slower side"
+   },
+   "c_d_per_w": {
+    "value": 8e-10,
+    "unit": "F/m",
+    "condition": "the drain's junction and overlap at mid-swing, L 30 nm",
+    "source": "public: 0.6 to 0.9 fF/um ([OPDK-B] (an open PDK's process specification), as the project's transmit row cited); rho_dd C_gg(V*) = 0.79"
+   },
+   "c_g_per_w": {
+    "value": 1.1e-09,
+    "unit": "F/m",
+    "condition": "a logic gate's input at 0.9 V, L 30 nm",
+    "source": "guess: derived: an inversion thickness of 1.35 nm (typical of a high-k metal gate, not sourced) is 25.6 fF/um^2, 0.77 fF/um over 30 nm, and 0.3 fF/um of overlap and fringe"
+   },
+   "v_dd": {
+    "value": 0.9,
+    "unit": "V",
+    "condition": "the class's nominal core supply",
+    "source": "public: [Beckers 2018] (300 K data) (measured at 0.9 V); project: die_vdd_v (0.9) matches this class"
+   },
+   "v_max": {
+    "value": 1.0,
+    "unit": "V",
+    "condition": "|V_GS|, |V_DS| for the rated lifetime of a thin-oxide device",
+    "source": "guess: the nominal and 10 %, rounded; [Loke 2012] shows this generation run at 1.0 V and [Razavi 2023] (a TIA worked at 0.95 V in the slow corner, gamma = 1) at 0.95 V; the CTLE's hard-coded supply_v 1.0 sits at it"
+   },
+   "q_ind": {
+    "value": 10.0,
+    "unit": "",
+    "condition": "a compact peaking inductor (0.2 to 0.6 nH, a few turns in the top metals) read at 30 GHz; an inductor as drawn, not a device: the same figure in every class of the table",
+    "source": "guess: [Cathelin 2017a]'s 0.5 nH at Q 18 at 10 GHz on eight metals, lowered for a compact broadband coil at 30 GHz; [Voinigescu 2006] Table 1 and p. 9: 10 to 20 at 50 to 100 GHz"
+   },
+   "l_ch": {
+    "value": 3e-08,
+    "unit": "m",
+    "condition": "the thin-oxide device's drawn gate length",
+    "source": "public: L 28 to 30 nm in [Beckers 2018] (300 K data) and [Cathelin 2017a]"
+   }
+  },
+  "thick": {
+   "omega_T": {
+    "value": 263893782901.54263,
+    "value_p": 157079632679.48965,
+    "unit": "rad/s",
+    "condition": "n-channel 1.8 V I/O device, small-signal at V* 0.3 V and L 150 nm; value_p the p-channel device's; f_T = omega_T / 2 pi is 42 GHz (n) and 25 GHz (p)",
+    "source": "guess: derived as g_m/W / (2 pi C_gg(V*)) with C_gg(V*) = 1.44 fF/um (an inversion thickness of 3.3 nm, a 2.8 nm oxide and the gate's depletion, over 150 nm, and the overlaps); as the FinFET I/O device"
+   },
+   "rho_dd": {
+    "value": 0.6,
+    "unit": "",
+    "condition": "C_dd / C_gg at V* 0.3 V, L 150 nm, the drain at mid-swing (0.9 V)",
+    "source": "public: derived: the junction 0.8 fF/um^2 over a 0.5 um drain and the overlap 0.45 fF/um ([OPDK-B] (an open PDK's process specification), the project's transmit row) at 0.9 V reverse bias, 0.9 fF/um over C_gg 1.5"
+   },
+   "rho_gd": {
+    "value": 0.25,
+    "unit": "",
+    "condition": "C_gd / C_gg at V* 0.3 V, L 150 nm",
+    "source": "public: derived: the overlap 0.36 to 0.45 fF/um ([OPDK-B] (an open PDK's process specification)) over C_gg 1.5 fF/um"
+   },
+   "rho_ss": {
+    "value": 1.1,
+    "unit": "",
+    "condition": "C_ss / C_gg at V* 0.3 V, L 150 nm",
+    "source": "guess: (1 - rho_gd) and the drain's junction share"
+   },
+   "gamma_n": {
+    "value": 0.85,
+    "unit": "",
+    "condition": "white drain-current noise in saturation at V* 0.3 V, L 150 nm",
+    "source": "guess: the EKV 2n/3 with n near 1.3 ([Chicco 2017] eq. (1) and Table I)"
+   },
+   "f_flicker": {
+    "value": 4000000.0,
+    "unit": "Hz",
+    "condition": "the 1/f corner at V* 0.3 V and L 150 nm",
+    "source": "guess: as the FinFET I/O device"
+   },
+   "a_v0": {
+    "value": 15.0,
+    "unit": "V/V",
+    "condition": "g_m r_o at V* 0.3 V, L 150 nm (the I/O device's minimum), V_DS near 0.9 V, at GHz",
+    "source": "guess: the middle of 10 to 20, the range taken for these devices at their bias; (2 / V*) V_A with an Early voltage near 2.3 V at 150 nm; no open figure for an I/O device found; was 20"
+   },
+   "v_star": {
+    "value": 0.3,
+    "unit": "V",
+    "condition": "2 I_D / g_m, the class's reading bias",
+    "source": "guess: as the FinFET I/O device"
+   },
+   "eta_b": {
+    "value": 0.25,
+    "unit": "",
+    "condition": "g_mb / g_m at V* 0.3 V, L 150 nm, V_SB = 0",
+    "source": "guess: the long-channel gamma_body / (2 sqrt(2 phi_F)) with N_A 1e18 cm^-3 and C_ox 10 fF/um^2 gives 0.30; 0.25 for some charge sharing at 150 nm"
+   },
+   "v_th": {
+    "value": 0.74,
+    "unit": "V",
+    "condition": "threshold magnitude, n (0.70) and p (0.78) averaged, at L 150 nm",
+    "source": "project: dev_thick_v_th ([OPDK-A] (an open PDK's 1.8 V FET page)), averaged; likely high for this class's I/O device (0.45 to 0.55 V, no open figure found)"
+   },
+   "a_vt": {
+    "value": 4.5e-09,
+    "unit": "V m",
+    "condition": "sigma(V_TH) = A_VT / sqrt(W L)",
+    "source": "guess: [Pelgrom 1998] Figs. 3 and 5: about 1 mV um per nm of oxide and some doping term, at a 2.8 to 3 nm oxide ([Wu 2002]: 28 A for 1.5 to 1.8 V I/O); was 5 mV um in project row dev_thick_a_vt_v_m (a core device's long-channel reading)"
+   },
+   "g_m_per_w": {
+    "value": 380.0,
+    "value_p": 240.0,
+    "unit": "S/m",
+    "condition": "n-channel at V* 0.3 V and L 150 nm (I_D/W 57 uA/um); value_p the p-channel",
+    "source": "guess: derived as the FinFET I/O device's (mu_n 300 cm^2/Vs, C_ox near 10 fF/um^2)"
+   },
+   "r_on_w": {
+    "value": 0.001,
+    "unit": "ohm m",
+    "condition": "in triode near V_DS = 0, the gate at 1.8 V, L 150 nm, n (0.7 kohm um) and p (1.3) averaged; the switching average is about 2.7 kohm um",
+    "source": "guess: derived as the FinFET I/O device's; project row dev_thick_r_on_w_ohm_m's 2.7 kohm um ([OPDK-A] (an open PDK's 1.8 V FET page)) is the switching average 3/4 V_DD / I_DSAT"
+   },
+   "r_sw_w": {
+    "value": 0.0027,
+    "unit": "ohm m",
+    "condition": "the mean of V/I while the switch pulls its node from the rail to mid-swing in an inverter-discharge testbench at 1.8 V, its gate at 1.8 V, L 150 nm; the n device's (no open p figure, so one figure for both; the p device's is higher, as its triode figure is); (3/4) V_DD / I_DSAT to first order; 2.7 times the triode r_on_w",
+    "source": "public: derived by the first-order form at this class's 1.8 V, (3/4) 1.8 V / 501 uA/um with [OPDK-A]'s I_DSAT of its 1.8 V n device: 2.69 kohm um, as the FinFET table's I/O device; project: dev_thick_r_on_w_ohm_m's 2.7 kohm um, kept"
+   },
+   "c_d_per_w": {
+    "value": 8.5e-10,
+    "unit": "F/m",
+    "condition": "the drain's junction and overlap at mid-swing, L 150 nm",
+    "source": "project: dev_thick_c_d_f_per_m (0.85 fF/um, [OPDK-B] (an open PDK's process specification)), kept"
+   },
+   "c_g_per_w": {
+    "value": 2e-09,
+    "unit": "F/m",
+    "condition": "a gate's input at 1.8 V, L 150 nm",
+    "source": "project: dev_thick_c_g_f_per_m (2.0 fF/um, [OPDK-B] (an open PDK's process specification): a 4 nm oxide's 8.6 fF/um^2 and two overlaps), kept; a 2.8 nm oxide ([Wu 2002]) over 150 nm gives 1.85 to 2.2"
+   },
+   "v_dd": {
+    "value": 1.8,
+    "unit": "V",
+    "condition": "the I/O device's supply",
+    "source": "project: dev_thick_v_dd (1.8), kept"
+   },
+   "v_max": {
+    "value": 1.98,
+    "unit": "V",
+    "condition": "|V_GS|, |V_DS| for the rated lifetime",
+    "source": "guess: the supply and 10 %; project row dev_thick_v_max's 1.95 V ([OPDK-A] (an open PDK's 1.8 V FET page)'s model range) within 2 %"
+   },
+   "q_ind": {
+    "value": 10.0,
+    "unit": "",
+    "condition": "a compact peaking inductor (0.2 to 0.6 nH, a few turns in the top metals) read at 30 GHz; an inductor as drawn, not a device: the same figure in every class of the table",
+    "source": "guess: as the core class (the same inductor)"
+   },
+   "l_ch": {
+    "value": 1.5e-07,
+    "unit": "m",
+    "condition": "the 1.8 V device's drawn gate length",
+    "source": "project: dev_thick_l_ch_m (0.15 um, [OPDK-A] (an open PDK's 1.8 V FET page)), kept"
+   }
+  }
+ },
+ "references": {
+  "Beckers 2018": "A. Beckers et al., arXiv:1806.01142, 2018 (its 300 K data)",
+  "Cathelin 2017a": "A. Cathelin, educational session, IEEE Custom Integrated Circuits Conf. (CICC), 2017, slides 8 to 10",
+  "Cathelin 2017b": "A. Cathelin, IEEE Solid-State Circuits Magazine, vol. 9, no. 4, 2017 (read through a search snippet)",
+  "Chicco 2017": "F. Chicco, A. Capoccia, A. Pezzotta, C. Enz, Int. Conf. on Noise and Fluctuations (ICNF), 2017",
+  "Hoentschel 2019": "J. Hoentschel, L. Pirro, R. Carter, M. Horstmann et al., ISTE OpenScience, 2019, Table 4.3",
+  "ICSICT 2010": "a paper on bulk devices with a gate-first high-k metal gate, IEEE Int. Conf. on Solid-State and Integrated Circuit Technology (ICSICT), 2010 (its abstract)",
+  "Loke 2012": "A. L. S. Loke et al., IEEE Solid-State Circuits Society Distinguished Lecture, Santa Clara Valley chapter, 2012",
+  "Ong 2017": "S. N. Ong et al., IEEE Radio Frequency Integrated Circuits Symp. (RFIC), 2017, as [Hoentschel 2019] cites it",
+  "OPDK-A": "an open process design kit's device details for its 1.8 V FET",
+  "OPDK-B": "an open SiGe BiCMOS process design kit's process specification",
+  "Pelgrom 1998": "M. J. M. Pelgrom, H. P. Tuinhout, M. Vertregt, IEEE Int. Electron Devices Meeting (IEDM), 1998, pp. 915-918",
+  "Razavi 2023": "B. Razavi, IEEE Solid-State Circuits Magazine, Winter 2023",
+  "Singh 2018": "J. Singh, J. Ciavatti, K. Sundaram et al., IEEE Trans. on Electron Devices, vol. 65, no. 1, pp. 31-37, 2018",
+  "UCB/EECS-2016-178": "a PhD thesis, University of California, Berkeley, technical report UCB/EECS-2016-178, 2016",
+  "Voinigescu 2006": "S. P. Voinigescu et al., a chapter of Si-based Semiconductor Components for RFIC, 2006",
+  "Wu 2002": "C. C. Wu et al., IEEE Int. Electron Devices Meeting (IEDM), 2002",
+  "Yao 2006": "T. Yao, M. Gordon, K. Yau, M.-T. Yang, S. P. Voinigescu, IEEE Radio Frequency Integrated Circuits Symp. (RFIC), 2006"
+ },
+ "provenance": {
+  "process": "",
+  "pdk_version": "",
+  "corner": "typical: the published devices' figures and stated guesses, not a corner of any process",
+  "temperature_k": 300.0,
+  "date": "2026-12-15"
+ }
+}

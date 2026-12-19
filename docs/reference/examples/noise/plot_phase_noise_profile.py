@@ -5,7 +5,7 @@ A clock's phase-noise profile: its jitter, and what a CDR leaves of it
 A clock's phase noise enters as a profile (:class:`linkelf.core.noise.phase_noise.PhaseNoiseProfile`): single-sideband L(f) in
 dBc/Hz at anchor points, here a table shaped like a reference clock's from 1 kHz to 100 MHz, on the half-rate clock of a
 53.125 GBd link (f_0 = 26.5625 GHz). Between the points the profile is a straight line in dB against log frequency. Beyond them
-it is flat, a noise floor, by default; MathWorks' rule for a phase-noise mask (``beyond="mathworks"``) instead rises at 30 dB
+it is flat, a noise floor, by default; the flicker-FM rule for a phase-noise mask (``beyond="flicker_fm"``) instead rises at 30 dB
 per decade below the first point, which the first panel draws dashed.
 
 The RMS jitter comes from the closed form segment by segment (:meth:`~linkelf.core.noise.phase_noise.PhaseNoiseProfile.rms`):
@@ -29,7 +29,7 @@ f_b = 53.125e9
 f0 = f_b / 2
 points = [(1e3, -75.0), (1e4, -90.0), (1e5, -100.0), (1e6, -110.0), (1e7, -130.0), (1e8, -145.0)]
 profile = PhaseNoiseProfile.from_points(points, f0, source="a reference-clock-like table")
-mathworks = PhaseNoiseProfile.from_points(points, f0, beyond="mathworks")
+flicker = PhaseNoiseProfile.from_points(points, f0, beyond="flicker_fm")
 
 ui_fs = 1e15 / f_b                                       # fs per UI
 dc = profile.rms(12e3, 20e6, "UI", f_b)
@@ -37,7 +37,7 @@ whole = profile.rms(0.0, f_b / 2, "UI", f_b)
 print(f"RMS jitter, 12 kHz to 20 MHz: {dc:.5f} UI = {dc * ui_fs:.1f} fs")
 print(f"RMS jitter, 0 to f_baud / 2:  {whole:.5f} UI = {whole * ui_fs:.1f} fs, "
       f"{profile.share_beyond(0.0, f_b / 2):.0%} of its variance from beyond the points")
-print(f"MathWorks' rule, 12 kHz to 20 MHz: {mathworks.rms(12e3, 20e6, 'UI', f_b):.5f} UI (the same: the band is inside the points)")
+print(f"Flicker-FM rule, 12 kHz to 20 MHz: {flicker.rms(12e3, 20e6, 'UI', f_b):.5f} UI (the same: the band is inside the points)")
 
 # the profile as a link reads it, and through CDRs of three bandwidths (second order, damping 0.707, updated every 16 UI)
 src = profile.timing_source("refclk", f_b)
@@ -58,7 +58,7 @@ fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.5, 7.5), sharex=True)
 f = np.geomspace(10.0, f_b / 2, 1200)
 ax1.semilogx(f, profile.l_dbc_hz(f), color="#2a78d6", linewidth=2, label='beyond="flat" (default): a floor')
 low = f < points[0][0]
-ax1.semilogx(f[low], mathworks.l_dbc_hz(f[low]), "--", color="#eb6834", linewidth=2, label='beyond="mathworks": 1/f³ below')
+ax1.semilogx(f[low], flicker.l_dbc_hz(f[low]), "--", color="#eb6834", linewidth=2, label='beyond="flicker_fm": 1/f³ below')
 ax1.semilogx(*zip(*points), "o", color="#2a78d6", markersize=7, markeredgecolor="white", label="anchor points")
 ax1.axvspan(12e3, 20e6, color="#52514e", alpha=0.08, linewidth=0)
 ax1.text(np.sqrt(12e3 * 20e6), -48, "12 kHz to 20 MHz", ha="center", color="#52514e", fontsize=9)

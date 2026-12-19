@@ -18,6 +18,7 @@ linkelf.engines.adapters
    ADAPT_MODES
    ADAPT_ERRORS
    GAIN_MODES
+   SOLVE_ON
    settle_adaptation
    limit_warning
 
@@ -46,5 +47,6 @@ Methods
    DpdAdaptation.bind
    EqualizerAdaptation.bind
    EqualizerAdaptation.fixed_taps
+   EqualizerAdaptation.solve_pulse
    EqualizerAdaptation.limit_violations
    GainControl.fixed_gain_db

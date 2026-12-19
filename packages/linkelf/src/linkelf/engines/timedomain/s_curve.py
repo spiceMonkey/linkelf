@@ -4,7 +4,7 @@
 phase at each offset instead of letting the CDR move it: the through path runs once up to the sampler, and
 the part from the sampler to the observed decision block runs once per offset on that same waveform, with
 the same random streams at every offset. The mean detector output against the offset is the S-curve, for
-either detector of :class:`~linkelf.blocks.receiver.ClockRecovery`.
+either detector of :class:`~linkelf.blocks.clock.base.ClockRecovery`.
 
 Offsets are the CDR's phase: in UI, from the sampler's ``phase_samples``, positive later. A positive output
 means the clock is early, so the loop's stable point is a falling zero crossing and the gain is minus the
@@ -41,7 +41,6 @@ import numpy as np
 
 from linkelf.core.noise import jitter as NS
 from linkelf.core.operators.distributions import pam_levels
-from linkelf.core.signal.dsp.cdr import bb_phase_detector, mm_phase_detector
 from linkelf.core.analysis.measure import symbol_delay
 from linkelf.core.signal.dsp.detection import dfe_chunk
 from linkelf.core.types import Chunk, SettingUpdate
@@ -49,6 +48,7 @@ from linkelf.engines.adapters import GainControl
 from linkelf.blocks.linear import SampleDelay
 from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.receiver import DecisionFeedback, MlseDetector
+from linkelf.engines._jitter_account import jitter_already_tracked
 from linkelf.engines.timedomain.engine import TimeDomainEngine, _bound_clock, _clock_loop, _known_feedback
 
 __all__ = ["SCurve", "measure_s_curve", "s_curve_readout"]
@@ -127,7 +127,7 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
     Parameters
     ----------
     conf : ConfiguredLink
-        The closed-loop link: a :class:`~linkelf.blocks.receiver.ClockRecovery` routed to a
+        The closed-loop link: a :class:`~linkelf.blocks.clock.base.ClockRecovery` routed to a
         ``Sampler(timing_input=True)``, wired as the engine's closed-loop mode requires. Its detector,
         levels, transitions and observed block are the ones measured; ``kp``, ``ki`` and ``pd_gain`` play
         no part, so a placeholder gain will do. A gain control must not be Live: Off and Fixed are settled
@@ -166,7 +166,7 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
     Examples
     --------
     >>> from linkelf.core.types import Stimulus, TimeBase
-    >>> from linkelf.blocks import ClockRecovery, ConvolutionFIR, PamTransmitter, Sampler
+    >>> from linkelf.blocks import ConvolutionFIR, DigitalCdr, PamTransmitter, Sampler
     >>> from linkelf.profiles.design import design_profile
     >>> from linkelf.system import configure
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=16)
@@ -177,7 +177,7 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
     >>> peak = int(np.argmax(pulse))
     >>> link = Link.chain(tx, ch, Sampler("sampler", tb, phase_samples=peak, timing_input=True, max_offset_ui=0.6),
     ...                   DecisionFeedback("dfe", pulse[peak] * pam_levels(2), tb))
-    >>> link.blocks["cdr"] = ClockRecovery("cdr", tb, kp=0.05, n_levels=2)
+    >>> link.blocks["cdr"] = DigitalCdr("cdr", tb, kp=0.05, n_levels=2)
     >>> link = link.add_route("cdr", "sampler", "timing", 1)
     >>> c = measure_s_curve(configure(link, design_profile("nrz", values={"n_levels": 2})), Stimulus("random"), 6000,
     ...                     offsets_ui=np.linspace(-0.3, 0.3, 13), seed=1)
@@ -222,9 +222,10 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
     blocks = {n: (SampleDelay(n, 0, tb) if n == route.target else el) for n, el in link.blocks.items()
                 if n != route.source}
     prefix = Link(blocks, tuple(through[: at + 1]), list(link.aggressors), [r for r in link.routes if r is not route],
-                  adapters=dict(link.adapters), feeds=dict(link.feeds))
-    run = (engine or TimeDomainEngine()).run(dataclasses.replace(conf, link=prefix), stimulus, int(n_symbols), seed=seed,
-                                             record=(route.target,))
+                  adapters=dict(link.adapters), feeds=dict(link.feeds), feed_symbols=dict(link.feed_symbols))
+    with jitter_already_tracked():       # the prefix leaves the clock recovery out, which the link has
+        run = (engine or TimeDomainEngine()).run(dataclasses.replace(conf, link=prefix), stimulus, int(n_symbols), seed=seed,
+                                                 record=(route.target,))
     start, values = run.values["outputs"][route.target]
     wave = Chunk(values, start, tb, "waveform", "V")
     tx = run.values["symbols"].astype(np.int64)
@@ -270,12 +271,12 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
         # a sequence detector's decisions reach the loop depth UI after their samples, which its decision_delay_ui holds (from the
         # wiring)
         first, a = x.start + max(delay, 0) + (int(dec.depth) if mlse else 0), levels[symbols]
-        if cdr.detector == "mm":
-            z = mm_phase_detector(y, a)
+        pd = cdr.phase_detector                                   # the detector alone, through the contract
+        if not pd.edge_samples:
+            z = pd.output(y, a)
         else:                                                     # decision k: the edge of UI k - decision_delay_ui
             e_first, e = edges[0] + cdr.decision_delay_ui, edges[1]
             lo, hi = max(first, e_first), min(first + a.size, e_first + e.size)
-            z = bb_phase_detector(e[lo - e_first: hi - e_first], a[lo - first: hi - first],
-                                  transitions=cdr.transitions)
+            z = pd.output(np.zeros(hi - lo), a[lo - first: hi - first], e[lo - e_first: hi - e_first])
         mean[i] = np.nanmean(z[int(skip_ui):])
-    return SCurve(offsets, mean, *s_curve_readout(offsets, mean, fit_ui), cdr.detector, decisions)
+    return SCurve(offsets, mean, *s_curve_readout(offsets, mean, fit_ui), cdr.phase_detector.name, decisions)

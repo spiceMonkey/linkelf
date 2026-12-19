@@ -135,12 +135,10 @@ engine gives it as a :class:`~linkelf.core.types.SettingUpdate` named ``"carrier
 samples. A carrier of another start or length is refused. Its filters keep their state, so the result does not depend on the
 chunk size. Its :class:`~linkelf.blocks.stages.TransferCurve` holds the curve and runs.
 
-**Statistical engine.** Its curve is not linear, so a link with it is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the
-block runs in a noiseless pass of the time-domain engine, its optical output filter as a block of its own after it, so that the pass
-records the field the curve gives. The carrier's laser noise is given to each pattern to first order on that field, through the
-optical output filter and the blocks after it, as the time domain filters it. A modulator on its falling slope,
-the default bias V_pi / 2 among them, inverts the levels, and the receiver corrects the polarity: the ``levels_v``
-the pattern path gives are those its slicer sees, rising with the symbol, and its warnings say that it corrected them.
+**Statistical engine.** Its curve is not linear, so the statistical engine refuses a link with it, its message naming the curved
+blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`). A modulator on its falling slope, the
+default bias V_pi / 2 among them, inverts the levels, and the time domain's receiver corrects the polarity, its
+warnings saying so.
 
 **Which slope.** The power transmission of a balanced modulator is :math:`\cos^2(\pi (V + V_{bias}) / (2 V_\pi))`, its peak at
 0 V and its null at V_pi. At the default bias, V_pi / 2, a drive that rises dims the light, and the link inverts: the received levels
@@ -148,10 +146,9 @@ fall as the symbol rises. Every engine's receiver corrects that polarity, as a r
 P802.3dj D3.3 178B.7.7, a draft): it reads the polarity at its decision device's input and, where it is against the device's levels,
 reads the signal negated from its first digital stage on, and the run's warnings say so (see :doc:`DecisionFeedback
 <decision_feedback>`). A slicer, a DFE, an MLSE detector and an equalizer's adaptation take levels that rise with the symbol, as the
-device sees them after the correction: the levels the pattern path reports for this link. Levels on the link's own axis, falling,
-are refused with a message that says why and what to give. The field at V_pi / 2 under a drive v is the field at -V_pi / 2, the
-quadrature on the rising slope, under -v: on the pattern path and the screen the two links give one figure to rounding, and in the
-time domain this link decides the symbols s as the other decides the symbols L - 1 - s, mirrored. Biased at -V_pi / 2, or with the
+device sees them after the correction. Levels on the link's own axis, falling, are refused with a message that says why and what
+to give. The field at V_pi / 2 under a drive v is the field at -V_pi / 2, the quadrature on the rising slope, under -v: in the time
+domain this link decides the symbols s as the other decides the symbols L - 1 - s, mirrored. Biased at -V_pi / 2, or with the
 drive inverted (a negative ``amplitude_v`` on the transmitter), the link does not invert and nothing is corrected; the user guide's
 optical link is biased so (:doc:`/guide/optical_link`).
 
@@ -165,7 +162,8 @@ No loop drives it; a bias control loop is later. It cannot be bypassed: it turns
 Relation to the standard
 ------------------------
 
-The 802.3 PMDs specify the transmitter at the fiber (OMA, extinction ratio, TDECQ), not the modulator.
+The 802.3 PMDs specify the transmitter at the fiber (OMA, extinction ratio, TDECQ), not the modulator; those observables are
+computed from the waveform (:doc:`../guide/optical_link`).
 
 Validation
 ----------
@@ -174,8 +172,7 @@ Validation
   stage filled and running, the TE-only modulator, the refusals of a missing or misaligned carrier.
 - Tests: a driver's network into the modulator's port: the section is the single
   section of its blocks, the travelling-wave electrode's response the voltage along it averaged as the light sees it, the voltage form
-  an ideal driver into a lumped electrode; the block runs its electrode's FIR whatever the chunks; one electrical form at a time; the
-  pattern path and the time domain agree on a network-driven link.
+  an ideal driver into a lumped electrode; the block runs its electrode's FIR whatever the chunks; one electrical form at a time.
 - Tests: through the engine, its detected small-signal response through 10 km at 1271 nm has
   its notch where :func:`~linkelf.core.signal.optical.fiber.dispersion_notch_frequencies_hz` puts it, push-pull and single drive, and a link
   with no carrier is refused by the check and the run.

@@ -1,8 +1,8 @@
 """Runs as jobs: a queue that knows each run's memory, a worker process for each job, and records that outlive the call and a
 restart of the server.
 
-A run of an engine takes from a second to tens of minutes, and a full-model statistical run of the 100G PAM4 pluggable 9 GB, so
-``run`` never runs in the call: it writes a job and returns its id and its estimate at once, and a worker process runs it.
+A run of an engine takes from a second to tens of minutes, and a long time-domain count several GB, so ``run`` never runs in the
+call: it writes a job and returns its id and its estimate at once, and a worker process runs it.
 
 **The record.** Each job is a folder of the workspace, ``jobs/<job>/``, its record ``job.json``: the analysis and the engine, the link's
 handle and the digest of its record, the arguments, the memory class and the estimate with its basis, the state (``queued``,
@@ -17,14 +17,14 @@ memory budget given when the server starts (``--memory-gb``; default :func:`defa
 job may start before a heavy job queued earlier only while that heavy job waits for another heavy job, never while it waits for memory
 the light jobs hold, so a heavy job is never starved. A job whose class alone exceeds the budget is refused when it is asked for.
 
-**The memory classes** (:data:`MEMORY_GB`) are the most memory a job of the class is taken to hold: a heavy job 9.5 GB (the pluggable's
-full-model statistical run held 8.3 GB called directly and 9.0 GB as a job, its result written and drawn, on the machine this
-version was built on; its run with the transmitter's jitter and no
-laser noise 5.3 GB), a light job 3 GB (the pluggable's run with neither held 2.9 GB, the optical NRZ reference link's statistical run
-with its sensitivity search 2.1 GB, the electrical NRZ reference link's runs under 0.4 GB). Each analysis says which class a run of it is (:mod:`~linkelf.mcp_server.analyses`).
-The queue holds each job to its class: every :data:`MEMORY_CHECK_S` it reads the resident memory of each running job's process group
-(:func:`group_memory_gb`), and stops a job that holds more than its class, failing it with what it held, so that a run that does not
-fit its class cannot take the machine's memory from the others.
+**The memory classes** (:data:`MEMORY_GB`) are the most memory a job of the class is taken to hold: a heavy job 9.5 GB (a time-domain
+count of more than :data:`~linkelf.mcp_server.analyses.TD_HEAVY_SYMBOLS` symbols, whose memory grows with its length; the
+micro-ring link's counts, sensitivity and jitter transfer, and its transmitter's TDEC above 64 samples per
+UI), a light job 3 GB (the other optical designs' time-domain runs with their searches, the electrical NRZ reference link's runs, one
+walk of a sheet's link). Each analysis says which class a run of it is, with the memory measured
+(:mod:`~linkelf.mcp_server.analyses`). The queue holds each job to its class: every :data:`MEMORY_CHECK_S` it reads the resident
+memory of each running job's process group (:func:`group_memory_gb`), and stops a job that holds more than its class, failing it with
+what it held, so that a run that does not fit its class cannot take the machine's memory from the others.
 
 **The worker** is a process of its own, started by the "spawn" method on every platform, so a run never blocks the server. On a POSIX
 system it leads a process group of its own, which the processes it starts (an engine's pool, Python's resource tracker) join, so
@@ -279,7 +279,7 @@ def default_processes() -> int:
 
 def _write_json(path: Path, value) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=True, allow_nan=False, indent=1), encoding="ascii")
+    tmp.write_text(json.dumps(value, ensure_ascii=True, allow_nan=False, indent=1), encoding="ascii", newline="\n")
     os.replace(tmp, path)
 
 
@@ -423,7 +423,7 @@ def _worker_main(folder: str, analysis: Analysis, root: str, allowed: tuple, wor
         with contextlib.suppress(OSError):
             os.setsid()
     job = Path(folder)
-    log = open(job / "worker.log", "a", encoding="utf-8", buffering=1)          # noqa: SIM115  kept open for the process's life
+    log = open(job / "worker.log", "a", encoding="utf-8", newline="\n", buffering=1)  # noqa: SIM115  kept open for the process's life
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, OSError, ValueError):
             stream.flush()
@@ -756,7 +756,7 @@ class JobQueue:
             return
         line = {"key": est["key"], "units": est.get("units", 1.0), "seconds": rec["seconds"], "peak_memory_gb": rec.get("peak_memory_gb"),
                 "at": rec.get("ended_at")}
-        with open(self.workspace.root / "timings.jsonl", "a", encoding="ascii") as f:
+        with open(self.workspace.root / "timings.jsonl", "a", encoding="ascii", newline="\n") as f:
             f.write(json.dumps(line, allow_nan=False) + "\n")
 
     def measured(self, key: str, last: int = 5) -> list[tuple[float, float]]:
@@ -787,7 +787,7 @@ class JobQueue:
             if _size(self.folder) <= cap:
                 break
             shutil.rmtree(self.folder / r["job"], ignore_errors=True)
-            with open(self.folder / "removed.jsonl", "a", encoding="ascii") as f:
+            with open(self.folder / "removed.jsonl", "a", encoding="ascii", newline="\n") as f:
                 f.write(json.dumps({"job": r["job"], "at": _iso(time.time()),
                                     "why": f"the results' size cap of {self.settings.results_gb:g} GB removes the oldest first"}) + "\n")
 

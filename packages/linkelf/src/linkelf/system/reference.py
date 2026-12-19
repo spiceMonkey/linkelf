@@ -213,13 +213,23 @@ def _board(side: str, name: str, par: Parameters, length_mm, ports: int) -> Boar
 
 
 def _edge(par: Parameters) -> GaussianEdge | None:
-    """H_t of Eq. (93A-46): with a delay of 3 T_r when the sheet asks for that filter, as it is without one for an ideal driver."""
+    """H_t of Eq. (93A-46) on the die port whenever the sheet gives T_r above 0 (IEEE Std 802.3-2022 93A.1.4, Equation (93A-19): H_t
+    in every signal path, T_r 0 unless the clause defines it, as the statistical engine's clean mode):
+    with a delay of 3 T_r when the sheet asks for that filter (``T_r_filter_type`` 1), and with an ideal driver
+    (``IDEAL_TX_TERM``) as before, whatever T_r. A sheet with either flag gives the edge it gave before to the bit; the link's
+    transmitter holds none.
+
+    ``ht_with_sheet_flags_only`` is a verification switch (``chan-ht-sheet-flags-only``): on, H_t only with
+    ``T_r_filter_type`` 1 or ``IDEAL_TX_TERM``."""
     t_r = par.tx.t_r_ns
     if par.tx.t_r_filter_type == 1:
         if par.tx.t_r_meas_point == 1:
             raise NotImplementedError("a Bessel transmitter edge (T_r_meas_point 1)")
         return GaussianEdge(t_r, 2.0, 3 * t_r)
-    return GaussianEdge(t_r) if truth(par.package.ideal_tx) else None
+    q = par.run._quirks
+    flags_only = q is not None and q.ht_with_sheet_flags_only
+    gives_t_r = t_r is not None and float(np.max(fvec(t_r))) > 0
+    return GaussianEdge(t_r) if truth(par.package.ideal_tx) or (gives_t_r and not flags_only) else None
 
 
 def _rx_filter(par: Parameters) -> RxFilter | None:
@@ -428,6 +438,8 @@ def _row_of(par: Parameters, package_case: int) -> int:
 
 def neutral_phase(samples_per_ui: int) -> float:
     """The sampler's phase on a reference link before anything chose one: mid-UI of the first symbol, which no pulse has its cursor at.
+    The reference link's sampler holds it after its transmitter's hold delay (``delay_samples``, half a UI with the sheet's jitter on
+    the transmitter), as every builder places a sampler.
 
     Examples
     --------
@@ -468,8 +480,12 @@ def reference_link(profile: Profile, channels: ChannelFiles, *, package_case: in
 
     Notes
     -----
-    The transmitters hold A_v, A_fe and A_ne, as the mapping table says, and the channel's paths are unit-amplitude. The rest of the
-    Tx is ``jitter_point="symbol"``, the standard's model, which changes nothing until a run has jitter.
+    The transmitters hold A_v, A_fe and A_ne, as the mapping table says, and the channel's paths are unit-amplitude. The through
+    path's transmitter holds the sheet's jitter, sigma_RJ and A_DD (Table 93A-1), as the standard's per-symbol term:
+    ``jitter_mode="pulse"`` at ``jitter_point="symbol"``, each symbol's whole pulse, Tx FFE included, moved by its own offset, which is
+    what Equation (93A-28)'s slope term takes. A time-domain run of the link and a walk of it alone take it from the block; a run
+    given the sheet's parameters takes it through the annex's term instead, never both. The crosstalk paths' transmitters hold none,
+    as the annex models jitter on the through path only.
 
     Their levels are equally spaced whatever the sheet's R_LM: R_LM is the factor 802.3 93A.1.6 c) puts on A_s, which
     the sheet's run takes from the sheet (:func:`~linkelf.system.lower.lower`, as a walk given the sheet's parameters does), not a
@@ -529,10 +545,11 @@ def _reference_blocks(par: Parameters, row: int = 0, *, ctle_parts: bool = False
     if truth(par.ffe.use):
         cursor = int(par.ffe.cmx)
         rxffe = SymbolFFE("rxffe", np.eye(cursor + int(par.ffe.cpx) + 1)[cursor], timebase, cursor=cursor)
-    return {"transmitter": PamTransmitter("tx", timebase, n_levels=n_levels, amplitude_v=path_amplitudes(par, row)["thru"],
-                                          jitter_point="symbol"),
-            "CTLE": _ctle_parts(par) if ctle_parts else _ctle(par, timebase),
-            "sampler": Sampler("sampler", timebase, phase_samples=neutral_phase(m)), "Rx FFE": rxffe,
+    jitter = dict(jitter_rj_ui=float(par.noise.sigma_rj_ui or 0.0), jitter_dd_ui=float(par.noise.a_dd_ui or 0.0))
+    tx = PamTransmitter("tx", timebase, n_levels=n_levels, amplitude_v=path_amplitudes(par, row)["thru"], jitter_mode="pulse",
+                        jitter_point="symbol", **jitter)
+    return {"transmitter": tx, "CTLE": _ctle_parts(par) if ctle_parts else _ctle(par, timebase),
+            "sampler": Sampler("sampler", timebase, phase_samples=neutral_phase(m) + tx.delay_samples), "Rx FFE": rxffe,
             "DFE": DecisionFeedback("dfe", pam_levels(n_levels), timebase, taps=())}
 
 
@@ -642,8 +659,9 @@ def to_time_domain_settings(best: ChosenSettings, link: Link) -> dict:
     instant's fraction between grid samples where the search resolved one (``best.fraction``): a phase between grid
     samples, which a walk reads as the search does and a time-domain sampler interpolates. A DFE slices at the levels the cursor gives.
     An aggressor runs from its own symbols, so a delay puts it at the phase the search read it at from the instant's grid sample, with
-    the cursor's delay when its path has no Tx FFE and the hold's delay when its transmitter has no jitter; in a time-domain run the one
-    sampler takes it the fraction later too.
+    the cursor's delay when its path has no Tx FFE, and the through transmitter's hold delay less the aggressor's own (each
+    transmitter holds its own, with its jitter or without); in a time-domain run the one sampler takes it the
+    fraction later too.
 
     Parameters
     ----------
@@ -684,7 +702,9 @@ def to_time_domain_settings(best: ChosenSettings, link: Link) -> dict:
         if path.kind == "fext":
             out[f"{path.blocks[0]}.ffe_taps"] = best.tx_ffe
         delay = next(n for n in path.blocks if isinstance(link.blocks[n], SampleDelay))
-        out[f"{delay}.n"] = (best.sample - phase) % m + (best.tx_cursor * m if path.kind != "fext" else 0) + tx.delay_samples
+        # the victim's hold delays its instant and the aggressor's own hold its pulse (every transmitter holds one)
+        own = int(getattr(link.blocks[path.blocks[0]], "delay_samples", 0))
+        out[f"{delay}.n"] = (best.sample - phase + tx.delay_samples - own) % m + (best.tx_cursor * m if path.kind != "fext" else 0)
     return out
 
 

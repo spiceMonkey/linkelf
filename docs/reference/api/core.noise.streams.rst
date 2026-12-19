@@ -9,6 +9,9 @@ linkelf.core.noise.streams
 .. autosummary::
    :toctree: generated
 
+   StreamRampWarning
+   ramp_left
+   shaped_streams
    GaussianStream
    gaussian_noise_new
    MultirateStream
@@ -40,3 +43,4 @@ linkelf.core.noise.streams
    noise_stream_new
    noise_stream_read
    noise_stream_read_ui
+   slicer_offset_draw

@@ -179,6 +179,11 @@ class PackagedChannel(NetworkSection, Channel):
         The section's truncation, as in :class:`~linkelf.core.signal.analog.network.ResponseRules`.
     ports : {2, 4}, optional
         As :class:`~linkelf.blocks.network.NetworkSection`, from the blocks given.
+    wrapped_precursor : {"keep", "fold"}, default "keep"
+        As :class:`~linkelf.blocks.network.NetworkSection`'s, with the other default: a sheet's channel
+        follows the truncation the annex's method states, its record as the inverse transform gives it, cut at the threshold,
+        so a sheet's figures stay to the bit; a section of a design's or a hand-built link folds a precursor that wraps.
+        ``"fold"`` asks for that here.
 
     Attributes
     ----------
@@ -223,6 +228,7 @@ class PackagedChannel(NetworkSection, Channel):
     f_baud_hz: float | None = field(default=None, kw_only=True)
     truncation_threshold: float = field(default=ResponseRules().truncation_threshold, kw_only=True)
     truncation_length_ui: float | None = field(default=None, kw_only=True)
+    wrapped_precursor: str = field(default="keep", kw_only=True)      # a sheet's channel keeps its record
     KNOBS = (Knob("package_case", "index"), Knob("truncation_threshold", "value"), Knob("truncation_length_ui", "value", "UI"))
 
     def __post_init__(self):

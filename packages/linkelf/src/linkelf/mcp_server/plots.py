@@ -6,7 +6,7 @@ folder; ``plot`` gives the kept image. The kinds (:data:`KINDS`):
 - ``eye``: the statistical eye's contour at the target (:func:`~linkelf.viz.eye.eye_contour`), where the run gives one (the NRZ
   reference link's walk);
 - ``bathtub``: the vertical bathtub of the distribution at the slicer against the target (:func:`~linkelf.viz.curves.bathtub`), where
-  the run gives that distribution (a walk, the pattern path);
+  the run gives that distribution (a walk);
 - ``pulse``: the equalized pulse of each path (:func:`~linkelf.viz.curves.pulse_response`), where a walk gives them;
 - ``budget``: the noise terms at the slicer (:func:`~linkelf.viz.budget.noise_budget`), where the run gives a budget;
 - ``taps``: each equalizer's taps at the run's settings (:func:`~linkelf.viz.taps.tap_weights`);

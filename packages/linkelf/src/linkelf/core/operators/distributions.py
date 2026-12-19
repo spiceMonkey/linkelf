@@ -63,6 +63,86 @@ def pdf_delta(bin_v):
     return BinnedPdf(0, np.ones(1), bin_v)
 
 
+
+#: the relative error :func:`_tail_exact_convolve` allows a bin, against the largest bin at or beyond it on its side of the peak
+_TAIL_TOLERANCE = 1e-10
+#: the bins at each end of a convolution summed directly
+_DIRECT_END = 1024
+
+
+def _tail_exact_convolve(a, b) -> np.ndarray:
+    """The linear convolution of two non-negative sequences by FFT, accurate far down its tails.
+
+    One FFT's rounding error is about 1e-16 of the largest bin wherever a bin is, so the tails of a PDF below that are lost. Multiplied
+    first by a common exponential, exp(theta i), the two sequences' convolution is the wanted one times exp(theta k), whose largest bin
+    lies where theta puts it: its FFT is accurate there, and dividing the exponential out gives the tail (the method of exponential
+    shifts; Wilson and Keich, "Accurate pairwise convolutions of non-negative vectors via FFT", Computational Statistics and Data
+    Analysis 101, 2016). The peak is read with no tilt and each side by as many tilts as it needs, until every bin's error is below
+    :data:`_TAIL_TOLERANCE` of the largest bin at or beyond it; the last :data:`_DIRECT_END` bins at each end, and any bin no tilt
+    reaches, are summed directly."""
+    import scipy.fft
+
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    n_out = a.size + b.size - 1
+    n = scipy.fft.next_fast_len(n_out, real=True)
+    i, j = np.arange(a.size, dtype=float), np.arange(b.size, dtype=float)
+    k = np.arange(n_out, dtype=float)
+    with np.errstate(divide="ignore"):
+        la, lb = np.log(a), np.log(b)
+
+    def tilted(theta):
+        """The convolution read at one tilt, its error bound per bin, and where the tilted one's mean lies."""
+        ea, eb = la + theta * i, lb + theta * j
+        ma, mb = ea.max(), eb.max()
+        ta, tb = np.exp(ea - ma), np.exp(eb - mb)
+        y = scipy.fft.irfft(scipy.fft.rfft(ta, n) * scipy.fft.rfft(tb, n), n)[:n_out]
+        scale = np.exp(np.minimum(ma + mb - theta * k, 700.0))
+        error = 4e-16 * np.sqrt(np.sum(ta * ta) * np.sum(tb * tb)) * np.log2(n)
+        return np.maximum(y, 0.0) * scale, error * scale
+
+    def mean(theta):
+        ea, eb = la + theta * i, lb + theta * j
+        ta, tb = np.exp(ea - ea.max()), np.exp(eb - eb.max())
+        return float(ta @ i / ta.sum() + tb @ j / tb.sum())
+
+    out, bound = tilted(0.0)
+    peak = int(np.argmax(out))
+    direct = np.zeros(n_out, dtype=bool)
+    for side in (1, -1):
+        # the bins from the peak to this end, in order away from the peak
+        at = np.arange(peak, n_out) if side > 0 else np.arange(peak, -1, -1)
+        edge = at.size - min(_DIRECT_END, at.size)                      # beyond it the direct sums
+        beyond = np.maximum.accumulate(out[at][::-1])[::-1]
+        good = bound[at] <= _TAIL_TOLERANCE * beyond
+        reached = int(np.argmin(good)) if not good.all() else at.size   # the first bin not yet accurate
+        step = max(reached, 16)
+        while reached < edge:
+            target, lo, hi = float(at[min(reached + step // 2, at.size - 1)]), 0.0, 1e-6
+            while side * (mean(side * hi) - target) < 0 and hi < 50.0:
+                lo, hi = hi, 2 * hi
+            for _ in range(24):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if side * (mean(side * mid) - target) < 0 else (lo, mid)
+            y, e = tilted(side * hi)
+            y, e = y[at], e[at]
+            beyond = np.maximum.accumulate(y[::-1])[::-1]
+            good = e <= _TAIL_TOLERANCE * beyond
+            good[:reached] = True
+            stop = int(np.argmin(good)) if not good.all() else at.size
+            if stop <= reached:                                         # this tilt lies past the first bin: one nearer it, or the sum
+                if step <= 2:
+                    break
+                step //= 4
+                continue
+            out[at[reached:stop]] = y[reached:stop]
+            step, reached = max(stop - reached, 16), stop
+        direct[at[min(reached, edge):]] = True
+    for m in np.flatnonzero(direct):
+        lo, hi = max(0, m - b.size + 1), min(a.size, m + 1)
+        out[m] = float(a[lo:hi] @ b[m - hi + 1: m - lo + 1][::-1])
+    return out
+
+
 def pdf_convolve(a, b, *, snap_to_grid=False):
     """PDF of the sum of two independent variables on the same grid (93A-39 step).
 
@@ -506,9 +586,17 @@ def pdf_std_v(x_v, y):
     --------
     >>> float(pdf_std_v([-1.0, 1.0], [0.5, 0.5]))
     1.0
+
+    Notes
+    -----
+    Both sums are numpy's pairwise sums of the elementwise products, whose order is fixed by the array's length alone, so the
+    result is the same to the bit wherever the arrays lie in memory. A BLAS dot product may take a different
+    vector path by the arrays' alignment and so differ in the last bit from one run to the next.
     """
-    mean_v = np.dot(x_v, y)
-    return np.sqrt(np.dot((np.asarray(x_v) - mean_v) ** 2, y))
+    x = np.ascontiguousarray(x_v, dtype=float)
+    p = np.ascontiguousarray(y, dtype=float)
+    mean_v = np.add.reduce(x * p)
+    return np.sqrt(np.add.reduce((x - mean_v) ** 2 * p))
 
 
 def pdf_rms_v(x_v, y, *, sequential_sum=False):

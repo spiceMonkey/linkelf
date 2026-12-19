@@ -111,14 +111,13 @@ that would observe the decoder is refused (it reads the slicer's own decisions);
 does not decode, or the other way round, warns.
 
 **Statistical engine, on a link.** Enabled, each is taken as off, with one warning that names them (:func:`~linkelf.engines.statistical.walk.precoding_stages`, :func:`~linkelf.engines.statistical.walk.precoding_warning`), on the pulse
-path and on the pattern path alike. Precoded symbols that are independent and equally likely are so again, so the slicer margin, A_ni and the
+path and on a sheet alike. Precoded symbols that are independent and equally likely are so again, so the slicer margin, A_ni and the
 error ratio at the detector are those of the link with precoding off, to the bit; the margin judges the detector before any decoding (the
 target detector error ratio of 178A.1.9.2 is the probability of the initial error of a burst). The decoded error ratio is not given:
-it depends on the bursts of a DFE's error propagation, which neither path models, and the record below shows it from 0.55 to 2.03
+it depends on the bursts of a DFE's error propagation, which the walk does not model, and the record below shows it from 0.55 to 2.03
 times the unprecoded one. So a run's error ratios on a precoded link are named as the detector's (``detector_ser``,
-``detector_ber``, and ``detector_ser_error`` and ``detector_level_ser`` on the pattern path), and the ``Ber`` objective, which reads
-``ber``, is refused with a message that names the time-domain engine. The pattern path's noiseless pass runs with the precoder off
-(each decision is labelled by the symbol sent), and it passes over the decoder. The precoder on its own in front of a transmitter is
+``detector_ber``), and the ``Ber`` objective, which reads ``ber``, is refused with a message that names the time-domain engine. The
+precoder on its own in front of a transmitter is
 refused like any block ahead of it, enabled or not: the transmit DSP is read from the transmitter, so give it as the transmitter's
 ``precoder``.
 
@@ -166,8 +165,8 @@ Validation
   lane, the engine's decisions to the decoder in both modes, the warnings and refusals.
 - what a DFE's error propagation
   makes of precoding.
-- the statistical engine's pulse path, pattern path, linearized screen and sheet path of a
-  precoded link equal those of the link with precoding off, to the bit, with one warning; the detector's error ratio against the
+- the statistical engine's pulse path and sheet path of a precoded link equal those of the
+  link with precoding off, to the bit, with one warning; the detector's error ratio against the
   time domain's slicer error ratio with the decoder on; the ``Ber`` objective's refusals.
 
 Not modelled

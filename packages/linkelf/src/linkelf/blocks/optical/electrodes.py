@@ -19,7 +19,8 @@ Two kinds, with the physics in :mod:`linkelf.core.signal.optical.electrodes`:
   ``.s1p`` of the port, for an electro-absorption modulator, a micro-ring or a short Mach-Zehnder;
 - :class:`TravellingWaveElectrode`: a terminated line (Z_0, a loss growing as the square root of frequency, n_m, length, the
   termination) beside the light of group index n_o, for a Mach-Zehnder; its response is the closed form of the walk-off, or a
-  measured EO S21.
+  measured EO S21. A silicon modulator's line is loaded by its junction along it (``junction_c_f_per_m``, ``junction_r_ohm_m``),
+  and the curve then takes the junction's voltage.
 
 **Impedances are per leg**, as at :class:`~linkelf.blocks.network.TxPort` and :class:`~linkelf.blocks.network.RxPort`, and the
 reference is ``z0_ohm``: the section's differential view doubles every impedance and its reference alike, so its voltage ratios
@@ -51,7 +52,8 @@ from linkelf.core.signal.analog.network import (ResponseRules, impedance_of_refl
                                                 rc_impedance)
 from linkelf.core.signal.analog.sparams import LF_REPAIR_POINTS, S2p
 from linkelf.core.signal.optical.electrodes import (eo_response_per_port_voltage, junction_impedance, junction_response,
-                                                    line_input_impedance, line_s2p, microwave_propagation_per_m, response_fir,
+                                                    line_input_impedance, line_s2p, loaded_line, loaded_line_eo_response,
+                                                    loaded_line_index, microwave_propagation_per_m, response_fir,
                                                     travelling_wave_delay_s, travelling_wave_eo_response, walk_off_bandwidth_hz)
 from linkelf.core.signal.optical.field import SPEED_OF_LIGHT_M_S
 from linkelf.core.types import Response, TimeBase
@@ -59,8 +61,9 @@ from linkelf.io.touchstone import limit_frequency_range, read_touchstone
 
 __all__ = ["LumpedElectrode", "TravellingWaveElectrode"]
 
-#: the fraction of the peak below which an electrode's FIR drops its leading ringing and its tail (with a skin loss, the slow tail it
-#: drops is part of the DC response: 0.2 % for a 3 mm silicon electrode of 0.8 dB/cm/sqrt(GHz))
+#: the fraction of the peak below which an electrode's FIR drops its leading ringing and its tail (with a skin loss and no conductor DC
+#: resistance, the slow tail it drops is part of the DC response: 0.2 % for a 3 mm silicon electrode of 0.8 dB/cm/sqrt(GHz); a DC
+#: resistance, ``conductor_r_dc_ohm_per_m``, ends that tail at the conductor's corner and the FIR keeps its DC)
 FIR_THRESHOLD = 1e-6
 #: the largest frequency step of the grid an electrode's closed-form response is sampled on for its FIR: a window of 100 ns
 FIR_STEP_HZ = 10e6
@@ -339,7 +342,10 @@ class TravellingWaveElectrode(_Electrode):
         The line's loss at 1 GHz, dB/cm, growing as sqrt(f) with its skin phase
         (:func:`~linkelf.core.signal.optical.electrodes.microwave_propagation_per_m`).
     termination_ohm : float, optional
-        R_T per leg, finite and above 0; None: ``z_line_ohm``, matched.
+        R_T per leg, finite and above 0; None: matched to the line, ``z_line_ohm``, or for a line loaded by a junction its loaded
+        impedance with no loss, Z_0 n_m / n_l = Z_0 / sqrt(1 + c_j / C') (n_l the loaded index at DC, ``loaded_index``): the real
+        value the loaded line's complex Z_c lies near above its skin and junction corners (44.4 ohm per leg on a 77.75 ohm line
+        of index 2.239 loaded by 198 pF/m, whose abs(Z_c) is 44.8 to 45.4 ohm from 26 to 80 GHz).
     termination_c_f : float, default 0
         A capacitance across the termination, per leg.
     z0_ohm : float, default 50
@@ -347,14 +353,27 @@ class TravellingWaveElectrode(_Electrode):
     eo_s21 : Response, optional
         A measured EO S21 of the modulator alone, in place of the closed form, as at :class:`LumpedElectrode` (relative to its first
         frequency, from a matched source in ``z0_ohm``, divided by 1 + Gamma of this port's model).
+    junction_c_f_per_m : float, default 0, keyword only
+        c_j, a junction's capacitance per metre along the line, per leg, at the modulator's bias: the line is then loaded by it
+        (see the notes). For a series push-pull pair, one arm's junction, from its line to the pair's floating centre (the odd
+        mode's ground). 0: no junction, the line as above.
+    junction_r_ohm_m : float, default 0, keyword only
+        r_j, that junction's series resistance times length, ohm m (a segment dz has r_j / dz): the undepleted silicon and its
+        contacts. With ``junction_c_f_per_m`` only.
+    conductor_r_dc_ohm_per_m : float, default 0, keyword only
+        R_dc', the line's conductor DC resistance per metre, per leg (a signal strip's sheet resistance over its width; per metre, so
+        that it follows the length as the line's other values do): the series skin term becomes a flat conductor's internal
+        impedance, R_dc' at DC and the skin term above its corner (see the notes). 0: the skin term alone, which
+        falls to 0 at DC.
 
     Raises
     ------
     ValueError
         What it cannot be: a length, Z_0 or reference not finite and above 0, an index not above 0, a loss negative or not finite, a
-        termination that is not finite and above 0 (an open or a shorted line, see the notes), a negative termination capacitance;
-        and an ``eo_s21`` that :class:`LumpedElectrode` refuses, among them one too short to run (fewer than 2 points, or 11 with no
-        point at DC).
+        termination that is not finite and above 0 (an open or a shorted line, see the notes), a negative termination capacitance,
+        a junction's capacitance or resistance negative or not finite, a resistance with no capacitance, a conductor's DC resistance
+        negative or not finite; and an ``eo_s21`` that :class:`LumpedElectrode` refuses, among them one too short to run (fewer than
+        2 points, or 11 with no point at DC).
 
     Notes
     -----
@@ -364,10 +383,43 @@ class TravellingWaveElectrode(_Electrode):
     The response runs as an FIR (:func:`~linkelf.core.signal.optical.electrodes.response_fir`), from the closed form on a grid of at most
     10 MHz to the Nyquist frequency, tapered over the band's top quarter (exact below it) and started as many samples early as its
     leading ringing needs, which delays the run by them (the filter's ``delay_samples``). Its tail below
-    1e-6 of the peak is dropped, and with a skin loss that tail is part of the DC response (see ``FIR_THRESHOLD``).
+    1e-6 of the peak is dropped, and with a skin loss that tail is part of the DC response (see ``FIR_THRESHOLD``) unless the conductor's
+    DC resistance ends it.
 
-    Not modelled: the change of Z_0 with the skin loss, a loss that grows with f (dielectric) beside the skin loss, the electrode's
-    capacitive loading per segment (a loaded line is this with its n_m and Z_0), the termination's noise, and slow-wave dispersion.
+    **The conductor's DC resistance** (``conductor_r_dc_ohm_per_m`` above 0). The skin term R_s(f) (1 + j) falls to 0
+    at DC, below the strip's own resistance. Given R_dc', the line's series term is the internal impedance of a flat conductor,
+    R_dc' u coth(u) with u = (1 + j) sqrt(f / f_c) and f_c = 1 GHz (R_dc' / R_1)^2, R_1 the skin term's resistance at 1 GHz
+    (:func:`~linkelf.core.signal.optical.electrodes.conductor_internal_impedance`): R_dc' at DC and the skin term above f_c, so a loss
+    fitted without it keeps its value. The line is then the telegrapher's, sqrt(z' y') and sqrt(z' / y'), loaded by a junction or
+    not. At DC the port reads R_T + R_dc' L and the curve takes (R_T + R_dc / 2) / (R_T + R_dc) of the port's voltage (the line's
+    voltage falls linearly along the strip), so from a source equal to the termination the junctions' DC voltage, and every static
+    level, is the one with no resistance. The tail it ends is the skin term's slow approach to DC: on the silicon electrode below
+    with 2 ohm per leg the FIR keeps its DC to 1e-6 in some 600 taps, where it dropped 0.13 % of it in some 12,000.
+
+    **A junction-loaded line** (``junction_c_f_per_m`` above 0; :func:`~linkelf.core.signal.optical.electrodes.loaded_line`). A
+    silicon depletion modulator's electrode carries its PN junction along it, so each length dz of the line has, beside the
+    unloaded line's L' and C' (from ``z_line_ohm`` and ``microwave_index``, which are then the unloaded line's), a shunt branch of
+    the junction's c_j dz in series with r_j / dz; and the skin loss is a series resistance R_s(f) (1 + j) beside j w L', R_s =
+    2 alpha Z_0, that gives the unloaded line its loss (D. Patel et al., "Design, analysis, and transmission system performance of
+    a 41 GHz silicon photonic modulator", Opt. Express 23(11), 2015). The line's gamma = sqrt(z' y') and Z_c = sqrt(z' / y') are
+    complex: its index and impedance at DC are n_m sqrt(1 + c_j / C') and Z_0 / sqrt(1 + c_j / C'); the junction's r_j c_j adds a
+    loss that grows towards f^2 below its corner; and the skin loss rises with the loading (by Z_0 / |Z_c|, 1.75 times on a
+    silicon line loaded to 0.57 of its impedance, against 1.16 times were half of it held in a shunt conductance). The termination's
+    reflection is taken against Z_c, the port's impedance is the loaded line's input impedance, and the curve takes the voltage on
+    the junction, the line's voltage through the junction's own divider 1 / (1 + j w r_j c_j), averaged along the walk-off as above
+    (:func:`~linkelf.core.signal.optical.electrodes.loaded_line_eo_response`). The light's walk-off and the response's timing are
+    read at the loaded index at DC, which is not a causal timing: above 1 / (2 pi r_j c_j) the line's index falls back toward the
+    unloaded one, so the response begins before its t = 0 (about a third of the step on the silicon electrode below, its FIR
+    starting 11 to 14 ps early; a strictly causal delay would be the unloaded line's (n_o - n_m) L / c, 16.2 ps there). c_j is the
+    junction's at the bias: a capacitance that follows the swing is not modelled. Built
+    instead from this block with no junction and a loaded line's n_m and Z_0, the electrode would leave out the junction's r_j c_j
+    and the loaded skin loss, most of its loss: a 2.75 mm, 90 ohm silicon electrode would read -0.17 dB at 53 GHz where its loaded
+    line reads about -3.4 dB.
+
+    Not modelled: the change of Z_0 with the skin loss on a line with no junction and no DC resistance (the telegrapher's form holds
+    it), a loss that grows with f (dielectric) beside the skin loss, the termination's noise, slow-wave dispersion beyond the
+    junction's loading, a junction's capacitance that follows the swing, and the conductor's current crowding at the strip's edges
+    (the slab is one-dimensional).
 
     Examples
     --------
@@ -387,6 +439,9 @@ class TravellingWaveElectrode(_Electrode):
     z0_ohm: float = 50.0
     eo_s21: Response | None = None
     measured_f_hz: None = field(default=None, init=False)
+    junction_c_f_per_m: float = field(default=0.0, kw_only=True)
+    junction_r_ohm_m: float = field(default=0.0, kw_only=True)
+    conductor_r_dc_ohm_per_m: float = field(default=0.0, kw_only=True)
 
     def __post_init__(self):
         if not (0 < self.length_m < np.inf and 0 < self.z_line_ohm < np.inf and self.z0_ohm > 0):
@@ -400,32 +455,84 @@ class TravellingWaveElectrode(_Electrode):
                              "(see the notes)")
         if not 0 <= self.termination_c_f < np.inf:
             raise ValueError(f"{self.name}: termination_c_f must be finite and not negative")
+        if not (0 <= self.junction_c_f_per_m < np.inf and 0 <= self.junction_r_ohm_m < np.inf):
+            raise ValueError(f"{self.name}: junction_c_f_per_m and junction_r_ohm_m must be finite and not negative")
+        if self.junction_r_ohm_m > 0 and self.junction_c_f_per_m == 0:
+            raise ValueError(f"{self.name}: a junction's resistance junction_r_ohm_m needs its capacitance junction_c_f_per_m")
+        if not 0 <= self.conductor_r_dc_ohm_per_m < np.inf:
+            raise ValueError(f"{self.name}: conductor_r_dc_ohm_per_m must be finite and not negative")
         if self.eo_s21 is not None:
             _check_eo_s21(self.name, self.eo_s21)
 
     @property
+    def loaded(self) -> bool:
+        """Whether a junction loads the line (``junction_c_f_per_m`` above 0)."""
+        return self.junction_c_f_per_m > 0
+
+    @property
+    def _telegrapher(self) -> bool:
+        """Whether the line is the telegrapher's sqrt(z' y'), sqrt(z' / y'): a junction loads it or its conductor has a DC
+        resistance (the first-order form, Z_0 real, holds neither)."""
+        return self.loaded or self.conductor_r_dc_ohm_per_m > 0
+
+    @property
+    def _r_dc(self) -> float:
+        """The conductor's DC resistance per leg over the line, R_dc' L."""
+        return float(self.conductor_r_dc_ohm_per_m) * float(self.length_m)
+
+    @property
+    def loaded_index(self) -> float:
+        """The line's microwave index at DC: ``microwave_index``, or the loaded line's n_m sqrt(1 + c_j / C')
+        (:func:`~linkelf.core.signal.optical.electrodes.loaded_line_index`)."""
+        if not self.loaded:
+            return float(self.microwave_index)
+        return loaded_line_index(self.z_line_ohm, self.microwave_index, self.junction_c_f_per_m)
+
+    def _loaded(self, f_hz):
+        return loaded_line(f_hz, self.z_line_ohm, self.microwave_index, loss_db_per_cm_sqrt_ghz=self.loss_db_per_cm_sqrt_ghz,
+                           junction_r_ohm_m=self.junction_r_ohm_m, junction_c_f_per_m=self.junction_c_f_per_m,
+                           conductor_r_dc_ohm_per_m=self.conductor_r_dc_ohm_per_m)
+
+    def line_impedance(self, f_hz) -> np.ndarray:
+        """The line's characteristic impedance per leg: ``z_line_ohm``, or the telegrapher's complex Z_c for a loaded line or one
+        with a conductor DC resistance (at DC its lossless value, which nothing there reads)."""
+        if not self._telegrapher:
+            return np.full(np.shape(f_hz), complex(self.z_line_ohm))
+        return self._loaded(f_hz).z_c_ohm
+
+    @property
     def r_termination(self) -> float:
-        """R_T per leg: ``termination_ohm``, or the line's impedance."""
-        return self.z_line_ohm if self.termination_ohm is None else float(self.termination_ohm)
+        """R_T per leg: ``termination_ohm``, or the line's impedance: ``z_line_ohm``, or a loaded line's with no loss,
+        Z_0 n_m / n_l at the loaded index at DC (the unloaded ``z_line_ohm`` would leave a loaded line mismatched)."""
+        if self.termination_ohm is not None:
+            return float(self.termination_ohm)
+        if not self.loaded:
+            return self.z_line_ohm
+        return float(self.z_line_ohm * self.microwave_index / self.loaded_index)
 
     @property
     def walk_off_bandwidth_hz(self) -> float:
-        """The 3 dB point of the matched, lossless electrode (:func:`~linkelf.core.signal.optical.electrodes.walk_off_bandwidth_hz`)."""
-        return walk_off_bandwidth_hz(self.length_m, self.microwave_index, self.optical_group_index)
+        """The 3 dB point of the matched, lossless electrode (:func:`~linkelf.core.signal.optical.electrodes.walk_off_bandwidth_hz`),
+        at the loaded index at DC for a loaded line."""
+        return walk_off_bandwidth_hz(self.length_m, self.loaded_index, self.optical_group_index)
 
     @property
     def round_trip_hz(self) -> float:
-        """c / (2 n_m L): the period in frequency of the standing wave a mismatched termination leaves."""
-        return float(SPEED_OF_LIGHT_M_S / (2 * self.microwave_index * self.length_m))
+        """c / (2 n_m L): the period in frequency of the standing wave a mismatched termination leaves (the loaded index at DC for a
+        loaded line)."""
+        return float(SPEED_OF_LIGHT_M_S / (2 * self.loaded_index * self.length_m))
 
     @property
     def delay_s(self) -> float:
         """How much later than the light's entry the response is timed
-        (:func:`~linkelf.core.signal.optical.electrodes.travelling_wave_delay_s`)."""
-        return travelling_wave_delay_s(self.length_m, self.microwave_index, self.optical_group_index)
+        (:func:`~linkelf.core.signal.optical.electrodes.travelling_wave_delay_s`, at the loaded index at DC for a loaded line, whose
+        response then begins before that time: the higher frequencies run at a lower index)."""
+        return travelling_wave_delay_s(self.length_m, self.loaded_index, self.optical_group_index)
 
     def propagation(self, f_hz) -> np.ndarray:
-        """gamma(f) in 1/m."""
+        """gamma(f) in 1/m: the line's, or the telegrapher's for a loaded line or one with a conductor DC resistance."""
+        if self._telegrapher:
+            return self._loaded(f_hz).gamma_per_m
         return microwave_propagation_per_m(f_hz, self.microwave_index, self.loss_db_per_cm_sqrt_ghz)
 
     def termination_impedance(self, f_hz) -> np.ndarray:
@@ -433,23 +540,48 @@ class TravellingWaveElectrode(_Electrode):
         return rc_impedance(f_hz, self.r_termination, self.termination_c_f)
 
     def termination_reflection(self, f_hz) -> np.ndarray:
-        """Gamma_T against the line's impedance."""
+        """Gamma_T against the line's impedance (the telegrapher's complex Z_c for a loaded line or one with a conductor DC
+        resistance)."""
         z = self.termination_impedance(f_hz)
+        if self._telegrapher:
+            z_c = self.line_impedance(f_hz)
+            return (z - z_c) / (z + z_c)
         return (z - self.z_line_ohm) / (z + self.z_line_ohm)
 
     def leg_impedance(self, f_hz) -> np.ndarray:
-        """The line's input impedance per leg, in ohm."""
+        """The line's input impedance per leg, in ohm: with a conductor DC resistance R_T + R_dc' L at DC (the notes)."""
         f_hz = np.asarray(f_hz, dtype=float)
+        if self._telegrapher:
+            line = self._loaded(f_hz)
+            z_t = self.termination_impedance(f_hz)
+            z = line_input_impedance(line.gamma_per_m, self.length_m, line.z_c_ohm, z_t)
+            return np.where(f_hz == 0, z_t + self._r_dc, z) if self._r_dc else z
         return line_input_impedance(self.propagation(f_hz), self.length_m, self.z_line_ohm, self.termination_impedance(f_hz))
 
     def line_two_port(self, f_hz) -> S2p:
-        """The line alone as a two-port in the section's reference, as a block of a section would hold it."""
+        """The line alone as a two-port in the section's reference, as a block of a section would hold it: with a conductor DC
+        resistance, at DC the series resistance R_dc' L."""
+        f_hz = np.asarray(f_hz, dtype=float)
+        if self._telegrapher:
+            line = self._loaded(f_hz)
+            s = line_s2p(line.gamma_per_m, self.length_m, line.z_c_ohm, self.z0_ohm)
+            if not self._r_dc or not np.any(f_hz == 0):
+                return s
+            dc, r = f_hz == 0, self._r_dc
+            s11, s21 = np.where(dc, r / (r + 2 * self.z0_ohm), s.s11), np.where(dc, 2 * self.z0_ohm / (r + 2 * self.z0_ohm), s.s21)
+            return S2p(s11, s21, s21.copy(), s11.copy())
         return line_s2p(self.propagation(f_hz), self.length_m, self.z_line_ohm, self.z0_ohm)
 
     def response(self, f_hz) -> np.ndarray:
-        """The curve's voltage per port voltage: the closed form, or the measured EO S21."""
+        """The curve's voltage per port voltage: the closed form (for a loaded line the junction's voltage), or the measured EO
+        S21."""
         if self.eo_s21 is not None:
             return self._measured_response(f_hz)
+        if self._telegrapher:
+            return loaded_line_eo_response(f_hz, self.length_m, self.z_line_ohm, self.microwave_index, self.optical_group_index,
+                                           self.termination_impedance(f_hz), loss_db_per_cm_sqrt_ghz=self.loss_db_per_cm_sqrt_ghz,
+                                           junction_r_ohm_m=self.junction_r_ohm_m, junction_c_f_per_m=self.junction_c_f_per_m,
+                                           conductor_r_dc_ohm_per_m=self.conductor_r_dc_ohm_per_m)
         return travelling_wave_eo_response(f_hz, self.length_m, self.microwave_index, self.optical_group_index,
                                            loss_db_per_cm_sqrt_ghz=self.loss_db_per_cm_sqrt_ghz,
                                            reflection_termination=self.termination_reflection(f_hz))

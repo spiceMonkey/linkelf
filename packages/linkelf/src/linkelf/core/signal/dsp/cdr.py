@@ -54,7 +54,8 @@ from scipy import optimize
 from linkelf.core.operators.distributions import pam_levels, pam_power
 
 __all__ = ["mm_phase_detector", "bb_phase_detector", "mm_pd_gain", "mm_s_curve", "mm_lock_point", "bb_pd_gain",
-           "bb_transition_density", "Cdr", "CdrChunk", "cdr_new", "cdr_timing", "cdr_loop", "cdr_chunk",
+           "bb_transition_density", "vote_mean", "vote_gain", "vote_variance", "Cdr", "CdrChunk", "cdr_new", "cdr_timing",
+           "cdr_loop", "cdr_chunk",
            "MlseObserver", "MlseObserved", "mlse_observer_new", "mlse_observer_chunk",
            "jitter_transfer", "jitter_transfer_bandwidth", "loop_gains"]
 
@@ -155,6 +156,74 @@ def bb_transition_density(n_levels, transitions="symmetric"):
     else:
         raise ValueError(f"transitions must be one of {_TRANSITIONS}")
     return hits / lv.size**2
+
+
+def _vote_sums(n, density, mean_output):
+    """The distribution of the sum S of ``n`` independent sign-detector outputs, each 0 with probability 1 - p (no transition it
+    uses), +1 with probability (p + m) / 2 and -1 with (p - m) / 2, m the output's mean: shape ``m.shape + (2 n + 1,)``, S = -n to n."""
+    n, p = int(n), float(density)
+    if n < 1 or not 0 < p <= 1:
+        raise ValueError("a vote over at least one output, at a transition density in (0, 1]")
+    m = np.clip(np.asarray(mean_output, dtype=float), -p, p)
+    up, down = ((p + m) / 2)[..., None], ((p - m) / 2)[..., None]
+    dist = np.zeros(m.shape + (2 * n + 1,))
+    dist[..., n] = 1.0
+    for _ in range(n):
+        new = (1.0 - p) * dist
+        new[..., 1:] += up * dist[..., :-1]
+        new[..., :-1] += down * dist[..., 1:]
+        dist = new
+    return dist
+
+
+def vote_mean(n, density, mean_output):
+    """The mean of a majority vote over ``n`` sign-detector outputs (the sign of their sum, a tie voting 0), each
+    output of mean ``mean_output`` (in [-p, p]) at a transition density p: E[sign(S)], its large-signal law. The outputs are taken
+    independent, as at a sampling phase that holds over the update; it saturates at +-(1 - (1 - p)^n), the vote being 0 only where
+    no UI of the update has a transition.
+
+    Examples
+    --------
+    >>> round(float(vote_mean(4, 0.5, 0.5)), 6), 1 - 0.5 ** 4          # every output with a transition is +1
+    (0.9375, 0.9375)
+    >>> float(vote_mean(4, 0.5, 0.0))
+    0.0
+    """
+    dist = _vote_sums(n, density, mean_output)
+    n = int(n)
+    return dist[..., n + 1:].sum(axis=-1) - dist[..., :n].sum(axis=-1)
+
+
+def vote_gain(n, density) -> float:
+    """The small-signal gain of a majority vote over ``n`` sign-detector outputs against their mean's: the slope of
+    :func:`vote_mean` at 0. Each output's mean m moves E[sign(S)] through each of the n outputs by (sign(S' + 1) - sign(S' - 1)) / 2,
+    S' the sum of the other n - 1, so the slope is n (P(S' = 0) + P(|S'| = 1) / 2) at no bias: exact, and n times
+    :func:`~linkelf.blocks.clock.digital.vote_gain_factor`, which enumerates the same outcomes another way.
+
+    Examples
+    --------
+    >>> from fractions import Fraction
+    >>> Fraction(vote_gain(4, 0.5)).limit_denominator(1000)                 # 35/64 of the sum's over 4 outputs, so 35/16 of the mean's
+    Fraction(35, 16)
+    """
+    n = int(n)
+    if n == 1:
+        return 1.0
+    rest = _vote_sums(n - 1, density, 0.0)
+    return float(n * (rest[n - 1] + (rest[n - 2] + rest[n]) / 2))
+
+
+def vote_variance(n, density) -> float:
+    """The variance of a majority vote over ``n`` sign-detector outputs at no bias: P(S != 0), the vote being +-1
+    unless the outputs' sum is 0 (its mean then 0). The mean of the n outputs has p / n.
+
+    Examples
+    --------
+    >>> vote_variance(4, 0.5)                          # P(S = 0) = 1/16 + (6/16) (2/4) + (1/16) (6/16) = 35/128
+    0.7265625
+    """
+    n = int(n)
+    return float(1.0 - _vote_sums(n, density, 0.0)[n])
 
 
 def mm_pd_gain(pulse, cursor, samples_per_ui, n_levels):
@@ -309,9 +378,8 @@ def bb_pd_gain(sigma_ui, n_levels, transitions="symmetric"):
     / (2 sigma), half of p_t sqrt(2 / pi) / sigma while sigma is small against 1/4 UI. The transition from y back to x
     crosses at -t_c with the same probability, so E[z | 0] = 0: the lock point stays at the symmetric point.
 
-    Up to 2026-11-10 the ``"zero-crossing"`` gain counted every used transition at the symmetric point, p_t sqrt(2 / pi) /
-    sigma, about twice too high for PAM4 even with no interference. The ``"symmetric"`` gain and
-    every NRZ gain are unchanged.
+    Counting every used transition at the symmetric point, p_t sqrt(2 / pi) /
+    sigma, would read about twice too high for PAM4 even with no interference.
 
     The crossing jitter includes the data-dependent spread of the crossings, so an assumed sigma can be far off (about 3 times
     too high a gain on the CDR validation's channel), and a real pulse's edges are not straight: with a pulse, compute the
@@ -369,7 +437,10 @@ class Cdr(NamedTuple):
     index on; ``timing_next``: the next UI :func:`cdr_timing` hands out; ``next_update``: the absolute
     UI index of the next update; ``pd_values`` hold the detector outputs of UIs ``pd_start`` on (NaN
     where there is none); ``prev``: the last slicer input (MM) and normalized level; ``edges`` (from
-    ``edges_start``): edge samples not used yet (BB)."""
+    ``edges_start``): edge samples not used yet (BB). The digital details, off by default: ``vote`` (each update's
+    error is the majority vote of its detector outputs), ``freq_lsb_ui`` and ``freq_max_ui`` (the integral register's resolution and
+    saturation, UI per update), ``phase_lsb_ui`` (the phase register's resolution, UI) and ``edge_offset_v`` (the edge comparator's
+    threshold, V)."""
 
     detector: str
     kp: float
@@ -394,6 +465,11 @@ class Cdr(NamedTuple):
     schedule: tuple
     timing_next: int
     interpolator: object = None
+    vote: bool = False
+    freq_lsb_ui: float = 0.0
+    freq_max_ui: float = float("inf")
+    phase_lsb_ui: float = 0.0
+    edge_offset_v: float = 0.0
 
 
 class CdrChunk(NamedTuple):
@@ -416,7 +492,8 @@ def _apply(state, phase):
 
 
 def cdr_new(detector="mm", *, kp, ki=0.0, update_ui=16, latency_ui=0, pd_gain=1.0, n_levels=2,
-            phase0_ui=0.0, pi_steps_per_ui=None, transitions="symmetric", decision_delay_ui=0, freeze_ui=None, interpolator=None):
+            phase0_ui=0.0, pi_steps_per_ui=None, transitions="symmetric", decision_delay_ui=0, freeze_ui=None, interpolator=None,
+            pi_step_ui=None, vote=False, freq_lsb_ui=None, freq_max_ui=None, phase_lsb_ui=None, edge_offset_v=0.0):
     """A CDR at its initial phase, before any update.
 
     Parameters
@@ -463,6 +540,24 @@ def cdr_new(detector="mm", *, kp, ki=0.0, update_ui=16, latency_ui=0, pd_gain=1.
         the rounding, the applied phase being the phase of the code the loop's phase rounds to, its table indexed modulo the
         turn (the loop's phase is unbounded under a frequency offset). It holds its own resolution, so ``pi_steps_per_ui`` is
         not given with it. An ideal one rounds exactly as ``pi_steps_per_ui`` does.
+    pi_step_ui : float, optional
+        The interpolator's step in UI, in place of ``pi_steps_per_ui`` (a resolution stated as bits, ``ui_per_turn / 2^N``, keeps its
+        own rounding). Not with ``pi_steps_per_ui`` or an interpolator.
+    vote : bool, default False
+        Decimation by majority vote: each update's error is the sign of the sum of its detector outputs' signs, a tie
+        voting 0, over ``pd_gain``, in place of their mean over ``pd_gain``. Its small-signal gain against the sum's is a function of
+        the transition density (35/64 over 4 outputs of random NRZ, Stojanovic's thesis Eq. 2.11), so ``pd_gain`` is then the vote's
+        gain.
+    freq_lsb_ui : float, optional
+        The integral register's resolution, UI per update: each update's increment ``ki e`` is truncated toward
+        zero to a whole number of it (the bits below dropped), so an increment below one LSB is lost. None: full precision.
+    freq_max_ui : float, optional
+        The integral register's saturation, UI per update: the integral is held within +-this. None: unbounded.
+    phase_lsb_ui : float, optional
+        The phase register's resolution, UI (its fraction bits below the interpolator's code): the phase is rounded to it after each
+        update, and the interpolator applies the code it rounds to. None: full precision.
+    edge_offset_v : float, default 0
+        Bang-bang only: the edge comparator's threshold, V; it reads sign(edge - ``edge_offset_v``).
 
     Returns
     -------
@@ -472,8 +567,9 @@ def cdr_new(detector="mm", *, kp, ki=0.0, update_ui=16, latency_ui=0, pd_gain=1.
     ------
     ValueError
         An unknown detector or transitions, an update interval below 1, a negative latency or decision delay, a ``pd_gain``
-        that is not positive, a ``pi_steps_per_ui`` that is negative or not finite, or an interpolator with
-        ``pi_steps_per_ui`` as well.
+        that is not positive, a ``pi_steps_per_ui`` that is negative or not finite, an interpolator with
+        ``pi_steps_per_ui`` or ``pi_step_ui`` as well, both of those, a register's resolution or saturation that is not positive and
+        finite, or an edge offset on a Mueller-Muller detector.
     TypeError
         An interpolator that is not a :class:`~linkelf.core.signal.ams.phase_interpolator.PhaseInterpolator`.
 
@@ -499,16 +595,30 @@ def cdr_new(detector="mm", *, kp, ki=0.0, update_ui=16, latency_ui=0, pd_gain=1.
 
         if not isinstance(interpolator, PhaseInterpolator):
             raise TypeError(f"interpolator is a PhaseInterpolator, not {type(interpolator).__name__}")
-        if pi_steps_per_ui:
+        if pi_steps_per_ui or pi_step_ui:
             raise ValueError("give the resolution once: an interpolator holds its own, so pi_steps_per_ui is not given with it")
-    step = 1.0 / pi_steps_per_ui if pi_steps_per_ui else 0.0
+    if pi_step_ui is not None:
+        if pi_steps_per_ui:
+            raise ValueError("give the interpolator's resolution once: pi_steps_per_ui or pi_step_ui")
+        if not (np.isfinite(pi_step_ui) and pi_step_ui > 0):
+            raise ValueError(f"pi_step_ui is positive and finite, not {pi_step_ui!r}")
+    regs = {"freq_lsb_ui": freq_lsb_ui, "freq_max_ui": freq_max_ui, "phase_lsb_ui": phase_lsb_ui}
+    for k, v in regs.items():
+        if v is not None and not (np.isfinite(v) and v > 0):
+            raise ValueError(f"{k} is positive and finite (None: full precision, unbounded), not {v!r}")
+    if edge_offset_v and detector != "bb":
+        raise ValueError("an edge comparator's offset is a bang-bang detector's; a Mueller-Muller detector reads no edge")
+    step = 1.0 / pi_steps_per_ui if pi_steps_per_ui else (float(pi_step_ui) if pi_step_ui is not None else 0.0)
     if interpolator is not None:
         step = interpolator.step_ui
-    first = interpolator.applied_phase(float(phase0_ui)) if interpolator is not None else _quantize(phase0_ui, step)
+    p0 = float(phase0_ui) if phase_lsb_ui is None else _quantize(float(phase0_ui), float(phase_lsb_ui))
+    first = interpolator.applied_phase(p0) if interpolator is not None else _quantize(p0, step)
     return Cdr(detector, float(kp), float(ki), int(update_ui), int(latency_ui), float(pd_gain), int(n_levels),
                transitions, int(decision_delay_ui), step, None if freeze_ui is None else int(freeze_ui),
-               float(phase0_ui), 0.0, int(update_ui), np.zeros(0), 0, 0,
-               (np.nan, np.nan), np.zeros(0), 0, ((0, float(first)),), 0, interpolator)
+               p0, 0.0, int(update_ui), np.zeros(0), 0, 0,
+               (np.nan, np.nan), np.zeros(0), 0, ((0, float(first)),), 0, interpolator, bool(vote),
+               0.0 if freq_lsb_ui is None else float(freq_lsb_ui), float("inf") if freq_max_ui is None else float(freq_max_ui),
+               0.0 if phase_lsb_ui is None else float(phase_lsb_ui), float(edge_offset_v))
 
 
 def cdr_timing(state, max_ui=None):
@@ -538,6 +648,20 @@ def cdr_timing(state, max_ui=None):
     phases = values[idx] if n else np.zeros(0)
     keep = max(int(np.searchsorted(starts, first + n - 1 if n else first, side="right")) - 1, 0)
     return first, phases, state._replace(schedule=state.schedule[keep:], timing_next=first + n)
+
+
+def _register_update(state, phase, integ, e):
+    """One update through the registers' word lengths: the integral's increment truncated toward zero to the
+    frequency register's LSB and the register clipped to its range, then the phase register rounded to its LSB. The arithmetic of
+    the plain update in the same order, so a register that drops nothing gives its bits."""
+    inc = state.ki * e
+    if state.freq_lsb_ui:                                  # the bits below the LSB dropped: truncated toward zero
+        inc = float(np.trunc(inc / state.freq_lsb_ui)) * state.freq_lsb_ui
+    integ = float(np.clip(integ + inc, -state.freq_max_ui, state.freq_max_ui))
+    phase = (phase + state.kp * e) + integ
+    if state.phase_lsb_ui:
+        phase = _quantize(phase, state.phase_lsb_ui)
+    return phase, integ
 
 
 def cdr_loop(state, pd_values, first_ui):
@@ -584,12 +708,18 @@ def cdr_loop(state, pd_values, first_ui):
     U = state.update_ui
     sched = list(state.schedule)
     rows = []
+    registers = bool(state.freq_lsb_ui or state.phase_lsb_ui or np.isfinite(state.freq_max_ui))
     while start + buf.size >= nxt:
         a, b = nxt - U - start, nxt - start
         seg = buf[max(a, 0): b]
         good = seg[~np.isnan(seg)]
-        e = float(np.mean(good)) / state.pd_gain if good.size else 0.0
-        if state.freeze_ui is None or nxt < state.freeze_ui:
+        if state.vote:                                     # the majority of the outputs' signs, a tie voting 0
+            e = float(np.sign(np.sum(np.sign(good)))) / state.pd_gain if good.size else 0.0
+        else:
+            e = float(np.mean(good)) / state.pd_gain if good.size else 0.0
+        if registers and (state.freeze_ui is None or nxt < state.freeze_ui):    # the registers' word lengths
+            phase, integ = _register_update(state, phase, integ, e)
+        elif state.freeze_ui is None or nxt < state.freeze_ui:
             integ = integ + state.ki * e
             phase = phase + state.kp * e + integ
         sched.append((nxt + state.latency_ui, _apply(state, phase)))
@@ -666,6 +796,8 @@ def cdr_chunk(state, y, symbols, first_ui, edges=None, edges_first_ui=None):
         if y.size and (i0 < 0 or i0 + y.size > st.edges.size):
             raise ValueError(f"edge samples for sampler UIs {lo} .. {lo + y.size - 1} are not all available")
         e = st.edges[i0: i0 + y.size] if y.size else np.zeros(0)
+        if st.edge_offset_v:                                            # the edge comparator's threshold moved
+            e = e - st.edge_offset_v
         z = bb_phase_detector(e, a, st.prev[1], st.transitions)
         if undecided.any():                                             # the sign detector reads no level as no transition
             z = np.where(undecided, np.nan, z)

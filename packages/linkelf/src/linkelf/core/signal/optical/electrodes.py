@@ -57,6 +57,59 @@ modeling of broadband LiNbO3 traveling wave optical intensity modulators", J. Li
 term is 1, so H(0) = 1: V_pi is the voltage held along the whole electrode. H is timed from the light's entry, later by
 (n_o - n_m) L / c when the microwave is the faster (:func:`travelling_wave_delay_s`), so that it is causal with the least delay.
 
+**A junction-loaded line** (:func:`loaded_line`, :func:`loaded_line_eo_response`). A silicon depletion modulator's
+electrode carries its PN junction along it, a shunt branch of c_j dz in series with r_j / dz on each length dz, beside the unloaded
+line's L' = Z_0 n_m / c and C' = n_m / (Z_0 c); its skin loss is a series resistance R_s(f) (1 + j), R_s = 2 alpha(f) Z_0, the one
+that gives the unloaded line its loss alpha(f) (D. Patel et al., "Design, analysis, and transmission system performance of a 41 GHz
+silicon photonic modulator", Opt. Express 23(11), 2015). So
+
+    z' = R_s(f) (1 + j) + j w L',    y' = j w C' + j w c_j / (1 + j w r_j c_j),    gamma = sqrt(z' y'),    Z_c = sqrt(z' / y'),
+
+both complex. The junction slows the line to n_m sqrt(1 + c_j / C') at DC (:func:`loaded_line_index`) and lowers its impedance by
+the same factor; its r_j c_j adds a loss that grows as f^2 below its corner; and the skin loss, all of it in the series branch, rises
+with the loading by Z_0 / Z_c at first order (to first order delta gamma = delta z' / (2 Z_c)). Held instead as above, with Z_0 real
+and gamma = (1 + j) alpha + j beta, half of the skin loss would sit in a shunt conductance, which the loading lowers, and the loaded
+skin loss would rise by (k + 1/k) / 2 in place of k = Z_0 / Z_c (1.16 against 1.75 on a silicon line loaded to 0.57 of its
+impedance).
+
+**The conductor's DC resistance** (:func:`conductor_internal_impedance`). The skin term R_s(f) (1 + j) falls to 0 at
+DC, where a real conductor keeps its resistance R_dc' per metre, so a line may be given R_dc' and its series term is then the
+internal impedance of a flat conductor of finite thickness with its current on both faces (a one-dimensional slab),
+
+    z_int(f) = R_dc' u coth(u),    u = (1 + j) sqrt(f / f_c),    f_c = 1 GHz (R_dc' / R_1)^2,
+
+R_1 = 2 alpha_0 Z_0 the skin resistance per metre at 1 GHz. It is R_dc' at DC and R_1 sqrt(f / 1 GHz) (1 + j), the skin term
+above, well above f_c (u coth u tends to u), so the skin loss keeps its meaning and a line fitted without R_dc' needs no refit
+above f_c. f_c is where the two limits cross, R_1 sqrt(f_c / 1 GHz) = R_dc'. For a slab of resistivity rho, thickness t and width w,
+R_dc' = rho / (w t) and its two faces' skin resistance R_1 = R_s(1 GHz) / (2 w), so u = (1 + j) (t / 2) / delta with delta the skin
+depth, and f_c = 4 rho / (pi mu_0 t^2) is where the skin depth is the slab's half-thickness: that holds only when R_1 is the slab's
+own two-face skin resistance. Given R_dc' and R_1 (and rho) the slab is fixed, t = 2 delta(1 GHz) R_1 / R_dc' and
+w = rho / (R_dc' t); it is the model's one-dimensional conductor and need not be the drawn strip, whose edges crowd its current.
+The slab's impedance, a physical conductor's, is causal (the plane conductor of finite thickness, a classical result of the skin
+effect: S. Ramo, J. R. Whinnery and T. Van Duzer, *Fields and Waves in Communication Electronics*, Wiley). Adding R_dc' to the
+skin term instead (R_dc' + R_s(f) (1 + j), as a SPICE line element takes it) counts the resistance twice at high frequency. With
+R_dc' the line is the telegrapher's sqrt(z' y') and sqrt(z' / y') whether or not a junction loads it (the first-order form of the
+unloaded line above, Z_0 real, does not hold where R_dc' exceeds w L'). At DC the junction carries no current: the line is
+R_dc = R_dc' L in series with the termination, so the port reads Z_T + R_dc and the voltage along the line falls linearly from the
+port's to Z_T's share, the light seeing on average (Z_T + R_dc / 2) / (Z_T + R_dc) of the port's voltage; from a source R_S equal
+to R_T the junctions' voltage at DC is V_oc / 2 for any R_dc, so no static level moves. Below a few GHz the line is electrically
+short and its travelling-wave loss does not build up: matched, the wave's own amplitude loses R_dc / (2 Z_c) over the line, and
+the light, averaging the voltage along its path, about half that, R_dc / (4 Z_c). Its value comes from the metal: the sheet
+resistance over the strip's width. Default 0, the skin term alone.
+The closed form of the electro-optic response above holds for any gamma, so the loaded line's is the same average with the loaded
+gamma and the termination's reflection against the complex Z_c, times the junction's own divider 1 / (1 + j w r_j c_j): the curve
+takes the voltage across the junction's depletion region, the line's voltage less what drops on r_j. A short segment's response is
+the lumped junction's pole (:func:`junction_response` with R_s = r_j / L and C_j = c_j L).
+
+The loaded line's response is timed at one index, the loaded one at DC, n_l: later than the light's entry by (n_o - n_l) L / c when
+n_l is the lower. That is not the least delay that makes it causal, as the unloaded line's timing is: the junction's branch opens
+above 1 / (2 pi r_j c_j) and the line's index falls back from n_l toward the unloaded n_m, so the faster, higher frequencies run
+ahead of that time and the response has a precursor. On a 2.75 mm line of 77.75 ohm and index 2.239 loaded by 198 pF/m with
+2.79 mohm m under light of index 4.0 (n_l = 3.917, the index 3.90 at 53 GHz and 3.54 at 200 GHz) the timing is 0.76 ps, about a
+third of the step comes before it and the FIR starts 11 to 14 ps early to hold it (:func:`response_fir`'s leading samples, which
+delay the run); a delay causal at every frequency would be the unloaded line's (n_o - n_m) L / c, 16.2 ps there. The precursor is
+part of the response and is kept: the timing moves no magnitude, only where t = 0 is put.
+
 **A measured EO response** (:func:`eo_response_per_port_voltage`). A lightwave component analyser drives the port from a
 matched source and reads the optical response per incident wave a, while the port's voltage is a (1 + Gamma) in its reference.
 The electrode's response per port voltage is then the measured EO S21 divided by 1 + Gamma, each relative to its first, lowest
@@ -82,7 +135,8 @@ from linkelf.core.signal.optical.field import SPEED_OF_LIGHT_M_S
 
 __all__ = ["SINC_3DB_ARGUMENT", "junction_impedance", "junction_response", "microwave_propagation_per_m", "line_input_impedance",
            "line_s2p", "line_voltage", "travelling_wave_delay_s", "travelling_wave_eo_response", "walk_off_bandwidth_hz",
-           "eo_response_per_port_voltage", "ResponseFir", "response_fir"]
+           "eo_response_per_port_voltage", "ResponseFir", "response_fir", "LoadedLine", "loaded_line_index", "loaded_line",
+           "loaded_line_eo_response", "conductor_internal_impedance"]
 
 #: x where sin(x) / x = 1 / sqrt(2): the 3 dB point of the velocity-mismatch response
 SINC_3DB_ARGUMENT = 1.3915573782515098
@@ -271,7 +325,7 @@ def line_voltage(z_m, gamma_per_m, length_m, reflection_termination):
 
     Examples
     --------
-    >>> line_voltage([0.0, 1.0], np.array([1j * np.pi / 2]), 1.0, 0.0).round(12).tolist()   # matched: the wave's phase
+    >>> (line_voltage([0.0, 1.0], np.array([1j * np.pi / 2]), 1.0, 0.0).round(12) + 0.0).tolist()   # matched: the wave's phase
     [(1+0j), -1j]
     """
     z = np.asarray(z_m, dtype=float)
@@ -338,11 +392,196 @@ def travelling_wave_eo_response(f_hz, length_m, microwave_index, optical_group_i
     """
     f = np.asarray(f_hz, dtype=float)
     gamma = microwave_propagation_per_m(f, microwave_index, loss_db_per_cm_sqrt_ghz)
+    h = _walk_off_average(f, gamma, length_m, optical_group_index, np.asarray(reflection_termination))
+    tau = travelling_wave_delay_s(length_m, microwave_index, optical_group_index)
+    return h * np.exp(-2j * np.pi * f * tau) if tau else h
+
+
+def _walk_off_average(f, gamma, length_m, optical_group_index, gamma_t):
+    """[F(u_minus) + Gamma_T exp(-u_minus) F(u_plus)] / [1 + Gamma_T exp(-2 gamma L)], untimed (module notes): any gamma."""
     beta_o = 2 * np.pi * f * optical_group_index / SPEED_OF_LIGHT_M_S
     u_minus, u_plus = (gamma - 1j * beta_o) * length_m, (gamma + 1j * beta_o) * length_m
-    gamma_t = np.asarray(reflection_termination)
-    h = (_mean_exp(u_minus) + gamma_t * np.exp(-u_minus) * _mean_exp(u_plus)) / (1 + gamma_t * np.exp(-2 * gamma * length_m))
-    tau = travelling_wave_delay_s(length_m, microwave_index, optical_group_index)
+    return (_mean_exp(u_minus) + gamma_t * np.exp(-u_minus) * _mean_exp(u_plus)) / (1 + gamma_t * np.exp(-2 * gamma * length_m))
+
+
+class LoadedLine(NamedTuple):
+    """What :func:`loaded_line` gives, per leg."""
+
+    gamma_per_m: np.ndarray         #: the propagation constant, 1/m
+    z_c_ohm: np.ndarray             #: the characteristic impedance, complex, ohm
+
+
+def loaded_line_index(z_line_ohm, microwave_index, junction_c_f_per_m) -> float:
+    """A junction-loaded line's microwave index at DC: n_m sqrt(1 + c_j / C'), with C' = n_m / (Z_0 c) the unloaded line's
+    capacitance per metre (module notes).
+
+    Examples
+    --------
+    >>> round(loaded_line_index(77.75, 2.239, 198e-12), 4)                    # a silicon series push-pull electrode, per leg
+    3.9175
+    """
+    c_u = float(microwave_index) / (float(z_line_ohm) * SPEED_OF_LIGHT_M_S)
+    return float(microwave_index * np.sqrt(1.0 + float(junction_c_f_per_m) / c_u))
+
+
+def conductor_internal_impedance(f_hz, r_dc_ohm_per_m=0.0, r_skin_ohm_per_m=0.0) -> np.ndarray:
+    """A line's conductor as a series impedance per metre: a flat slab's internal impedance, R_dc' u coth(u) (module notes).
+
+    u = (1 + j) sqrt(f / f_c) with f_c = 1 GHz (R_dc' / R_1)^2: R_dc' at DC, R_1 sqrt(f / 1 GHz) (1 + j) above f_c. With R_dc' = 0
+    the skin term alone; with R_1 = 0 the DC resistance alone, at every frequency.
+
+    Parameters
+    ----------
+    f_hz : array_like
+        Frequencies in Hz; a negative frequency gives the conjugate.
+    r_dc_ohm_per_m : float, default 0
+        R_dc', the conductor's DC resistance per metre (the sheet resistance over the strip's width), finite and not negative.
+    r_skin_ohm_per_m : float, default 0
+        R_1, the skin resistance per metre at 1 GHz (2 alpha_0 Z_0 for a line of loss alpha_0 at 1 GHz, in Np/m), not negative.
+
+    Returns
+    -------
+    numpy.ndarray
+        Complex ohm per metre, of ``f_hz``'s shape.
+
+    Raises
+    ------
+    ValueError
+        A resistance negative or not finite.
+
+    Examples
+    --------
+    >>> z = conductor_internal_impedance([0.0, 1e6, 1e12], 727.0, 261.0)      # DC, then far below and far above f_c (7.8 GHz)
+    >>> round(float(z.real[0]), 9), round(float(z.real[1]), 3), round(float(z.real[2] / (261.0 * np.sqrt(1e3))), 3)
+    (727.0, 727.0, 1.0)
+    """
+    r_dc, r_1 = float(r_dc_ohm_per_m), float(r_skin_ohm_per_m)
+    if not (0 <= r_dc < np.inf and 0 <= r_1 < np.inf):
+        raise ValueError("a conductor's resistances must be finite and not negative")
+    f = np.asarray(f_hz, dtype=float)
+    af = np.abs(f)
+    if r_dc == 0:
+        z = r_1 * np.sqrt(af / 1e9) * (1 + 1j)
+    elif r_1 == 0:
+        z = np.full(f.shape, complex(r_dc))
+    else:
+        u = (1 + 1j) * np.sqrt(af / (1e9 * (r_dc / r_1) ** 2))
+        small = np.abs(u) < 1e-4
+        safe = np.where(small, 1.0, u)
+        # u coth u = u (1 + exp(-2u)) / (1 - exp(-2u)), stable for Re u >= 0; its series 1 + u^2 / 3 near 0
+        z = r_dc * np.where(small, 1 + u * u / 3, safe * (1 + np.exp(-2 * safe)) / -np.expm1(-2 * safe))
+    return np.where(f < 0, np.conj(z), z)
+
+
+def loaded_line(f_hz, z_line_ohm, microwave_index, *, loss_db_per_cm_sqrt_ghz=0.0, junction_r_ohm_m=0.0,
+                junction_c_f_per_m=0.0, conductor_r_dc_ohm_per_m=0.0) -> LoadedLine:
+    """A line loaded by a junction along it: gamma = sqrt(z' y') and Z_c = sqrt(z' / y') (module notes).
+
+    z' = R_s(f) (1 + j) + j w L', y' = j w C' + j w c_j / (1 + j w r_j c_j), with L' = Z_0 n_m / c and C' = n_m / (Z_0 c) the
+    unloaded line's and R_s(f) = 2 alpha(f) Z_0 the series skin resistance that gives the unloaded line its loss alpha(f); with a
+    conductor DC resistance R_dc' the series term is the slab's :func:`conductor_internal_impedance` in place of R_s(f) (1 + j).
+
+    Parameters
+    ----------
+    f_hz : array_like
+        Frequencies in Hz; a negative frequency gives the conjugate.
+    z_line_ohm : float
+        Z_0, the unloaded line's impedance per leg.
+    microwave_index : float
+        n_m, the unloaded line's index.
+    loss_db_per_cm_sqrt_ghz : float, default 0
+        alpha_0, the unloaded line's skin loss at 1 GHz (:func:`microwave_propagation_per_m`).
+    junction_r_ohm_m : float, default 0
+        r_j, the junction's series resistance times length, ohm m (a segment dz has r_j / dz), per leg.
+    junction_c_f_per_m : float, default 0
+        c_j, the junction's capacitance per metre, per leg.
+    conductor_r_dc_ohm_per_m : float, default 0
+        R_dc', the conductor's DC resistance per metre, per leg (:func:`conductor_internal_impedance`); 0: the skin term alone.
+
+    Returns
+    -------
+    LoadedLine
+        At DC gamma is 0 and Z_c the lossless sqrt(L' / (C' + c_j)), which nothing there reads (the DC limits of the port's
+        impedance and of the response are taken by their own functions).
+
+    Examples
+    --------
+    >>> ln = loaded_line([53e9], 77.75, 2.239, loss_db_per_cm_sqrt_ghz=0.146, junction_r_ohm_m=2.79e-3, junction_c_f_per_m=198e-12)
+    >>> round(float(2 * abs(ln.z_c_ohm[0])), 2), round(float(ln.gamma_per_m.imag[0] * SPEED_OF_LIGHT_M_S / (2 * np.pi * 53e9)), 3)
+    (89.98, 3.899)
+    """
+    f = np.asarray(f_hz, dtype=float)
+    af = np.abs(f)
+    w = 2 * np.pi * af
+    l_u = float(z_line_ohm) * float(microwave_index) / SPEED_OF_LIGHT_M_S
+    c_u = float(microwave_index) / (float(z_line_ohm) * SPEED_OF_LIGHT_M_S)
+    if conductor_r_dc_ohm_per_m:
+        r_1 = 2 * loss_db_per_cm_sqrt_ghz * 100.0 * _NP_PER_DB * float(z_line_ohm)
+        z = conductor_internal_impedance(af, conductor_r_dc_ohm_per_m, r_1) + 1j * w * l_u
+    else:
+        alpha = loss_db_per_cm_sqrt_ghz * 100.0 * _NP_PER_DB * np.sqrt(af / 1e9)
+        z = 2 * alpha * float(z_line_ohm) * (1 + 1j) + 1j * w * l_u
+    y = 1j * w * c_u + 1j * w * junction_c_f_per_m / (1 + 1j * w * junction_r_ohm_m * junction_c_f_per_m)
+    dc = af == 0
+    gamma = np.where(dc, 0.0, np.sqrt(z * y))
+    z_c = np.where(dc, np.sqrt(l_u / (c_u + junction_c_f_per_m)), np.sqrt(z / np.where(dc, 1.0, y)))
+    neg = f < 0
+    return LoadedLine(np.where(neg, np.conj(gamma), gamma), np.where(neg, np.conj(z_c), z_c))
+
+
+def loaded_line_eo_response(f_hz, length_m, z_line_ohm, microwave_index, optical_group_index, z_termination_ohm, *,
+                            loss_db_per_cm_sqrt_ghz=0.0, junction_r_ohm_m=0.0, junction_c_f_per_m=0.0, conductor_r_dc_ohm_per_m=0.0):
+    """The junction's voltage the light sees along a junction-loaded electrode, averaged, per the voltage at its input (module
+    notes): the closed form of :func:`travelling_wave_eo_response` on the loaded line's complex gamma, the termination's
+    reflection against its complex Z_c, times the junction's own divider 1 / (1 + j w r_j c_j), timed from the light's entry later by
+    (n_o - n_l) L / c when the loaded line's DC index n_l (:func:`loaded_line_index`) is the lower. That timing is the DC index's
+    alone and is not causal: the line's index falls from n_l toward the unloaded n_m above 1 / (2 pi r_j c_j), so the response
+    begins before t = 0 (about a third of its step on the example's line, which leads by some 11 ps; a strictly causal delay would
+    be the unloaded line's (n_o - n_m) L / c, 16.2 ps there; module notes).
+
+    Parameters
+    ----------
+    f_hz : array_like
+    length_m : float
+    z_line_ohm, microwave_index : float
+        The unloaded line's Z_0 per leg and n_m.
+    optical_group_index : float
+        n_o.
+    z_termination_ohm : complex or array_like
+        Z_T per leg, per frequency for a termination with a capacitance.
+    loss_db_per_cm_sqrt_ghz, junction_r_ohm_m, junction_c_f_per_m, conductor_r_dc_ohm_per_m : float
+        As :func:`loaded_line`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Complex: 1 at DC, or with a conductor DC resistance R_dc = R_dc' L its DC limit (Z_T + R_dc / 2) / (Z_T + R_dc), the line's
+        voltage falling linearly along R_dc to Z_T's share (module notes).
+
+    Examples
+    --------
+    >>> h = loaded_line_eo_response([0.0, 53e9], 2.75e-3, 77.75, 2.239, 4.0, 45.0, loss_db_per_cm_sqrt_ghz=0.146,
+    ...                             junction_r_ohm_m=2.79e-3, junction_c_f_per_m=198e-12)
+    >>> np.round(20 * np.log10(np.abs(h)), 2).tolist()
+    [0.0, -3.42]
+    >>> h = loaded_line_eo_response([0.0], 2.75e-3, 77.75, 2.239, 4.0, 45.0, conductor_r_dc_ohm_per_m=2.0 / 2.75e-3,
+    ...                             junction_r_ohm_m=2.79e-3, junction_c_f_per_m=198e-12)
+    >>> round(float(h.real[0]), 12) == round(46.0 / 47.0, 12)                   # 2 ohm per leg: (45 + 1) / (45 + 2)
+    True
+    """
+    f = np.asarray(f_hz, dtype=float)
+    line = loaded_line(f, z_line_ohm, microwave_index, loss_db_per_cm_sqrt_ghz=loss_db_per_cm_sqrt_ghz,
+                       junction_r_ohm_m=junction_r_ohm_m, junction_c_f_per_m=junction_c_f_per_m,
+                       conductor_r_dc_ohm_per_m=conductor_r_dc_ohm_per_m)
+    z_t = np.asarray(z_termination_ohm, dtype=complex)
+    gamma_t = (z_t - line.z_c_ohm) / (z_t + line.z_c_ohm)
+    h = _walk_off_average(f, line.gamma_per_m, length_m, optical_group_index, gamma_t)
+    if conductor_r_dc_ohm_per_m and np.any(f == 0):
+        r_dc = float(conductor_r_dc_ohm_per_m) * float(length_m)
+        z_dc = np.broadcast_to(z_t, f.shape)
+        h = np.where(f == 0, (z_dc + 0.5 * r_dc) / (z_dc + r_dc), h)
+    h = h / (1 + 2j * np.pi * f * junction_r_ohm_m * junction_c_f_per_m)
+    tau = travelling_wave_delay_s(length_m, loaded_line_index(z_line_ohm, microwave_index, junction_c_f_per_m), optical_group_index)
     return h * np.exp(-2j * np.pi * f * tau) if tau else h
 
 

@@ -36,7 +36,7 @@ from linkelf.core.signal.analog.sparams import (LF_REPAIR_POINTS, S2p, cascade_m
 
 __all__ = ["MAG_RULES", "PHASE_RULES", "ResponseRules", "cascade_network", "cascade_mixed_network", "section_grid", "interp_measured", "rc_impedance",
            "series_rlc_impedance", "parallel_rlc_admittance", "impedance_of_reflection", "impedance_of_mixed_reflection", "move_response", "impulse_of_response",
-           "response_too_short"]
+           "response_too_short", "s2p_to_abcd", "cascade_abcd", "Norton", "norton_at_port"]
 
 
 #: A named magnitude policy as rules: (log_domain, dc_rule, hf_rule).
@@ -489,7 +489,7 @@ def response_too_short(f_hz, rules=ResponseRules()) -> str:
     return ""
 
 
-def impulse_of_response(h, f_hz, dt_s, rules=ResponseRules(), *, samples_per_ui=None):
+def impulse_of_response(h, f_hz, dt_s, rules=ResponseRules(), *, samples_per_ui=None, wrapped_precursor="keep"):
     """Impulse response of a cascaded response, sampled at ``dt_s``.
 
     H(f) is moved to the FFT grid up to 1 / (2 ``dt_s``), transformed, optionally made causal, and truncated.
@@ -506,6 +506,9 @@ def impulse_of_response(h, f_hz, dt_s, rules=ResponseRules(), *, samples_per_ui=
     rules : ResponseRules
     samples_per_ui : int, optional
         What turns ``rules.truncation_length_ui`` into samples; it needs this, and nothing else does.
+    wrapped_precursor : {"keep", "fold"}, default "keep"
+        As :func:`~linkelf.core.operators.transforms.impulse_from_response` takes it: ``"fold"`` makes a response whose precursor
+        ringing wraps to the record's end one-sided before the cut, what a network section asks for.
 
     Raises
     ------
@@ -515,7 +518,8 @@ def impulse_of_response(h, f_hz, dt_s, rules=ResponseRules(), *, samples_per_ui=
     Returns
     -------
     linkelf.core.operators.transforms.ImpulseResponse
-        ``ir``, ``causality_correction_db``, ``truncation_db``, ``threshold_samples``, ``dropped_energy``.
+        ``ir``, ``causality_correction_db``, ``truncation_db``, ``threshold_samples``, ``dropped_energy``, ``wrapped_samples``,
+        ``wrapped_abs_sum``, ``dropped_tail``.
 
     Examples
     --------
@@ -539,4 +543,103 @@ def impulse_of_response(h, f_hz, dt_s, rules=ResponseRules(), *, samples_per_ui=
     n = int(np.floor(f_nyquist / (f_hz[2] - f_hz[1]) + 0.5))
     hh = move_response(h, f_hz, np.linspace(0.0, f_nyquist, n + 1), rules)
     return impulse_from_response(hh, rules.truncation_threshold, rules.enforce_causality, rules.pulse_tol,
-                                 rules.rel_tol, rules.diff_tol, shifted_gate=rules.shifted_gate, max_samples=limit)
+                                 rules.rel_tol, rules.diff_tol, shifted_gate=rules.shifted_gate, max_samples=limit,
+                                 wrapped_precursor=wrapped_precursor)
+
+
+# ---------------------------------------------------------------------------------------------------------------------- Norton reduction
+
+
+def s2p_to_abcd(s: S2p, z_ref_ohm: float) -> tuple:
+    """A two-port's S-parameters in one real reference to its ABCD (chain) parameters, ``(A, B, C, D)`` (D. M. Pozar, Microwave
+    Engineering, Table 4.2): A = ((1 + S11)(1 - S22) + S12 S21) / (2 S21), B = Z ((1 + S11)(1 + S22) - S12 S21) / (2 S21),
+    C = ((1 - S11)(1 - S22) - S12 S21) / (2 S21 Z), D = ((1 - S11)(1 + S22) + S12 S21) / (2 S21). A two-port with S21 = 0 (an open in
+    series, a short across) has none: its rows are ``inf`` or ``nan``.
+
+    Examples
+    --------
+    A shunt admittance Y: A = D = 1, B = 0, C = Y.
+
+    >>> from linkelf.core.signal.analog.sparams import shunt_admittance_s2p
+    >>> m = s2p_to_abcd(shunt_admittance_s2p(np.array([0.02 + 0.01j]), 50.0), 50.0)
+    >>> bool(np.allclose([x[0] for x in m], [1.0, 0.0, 0.02 + 0.01j, 1.0], rtol=0, atol=1e-13))
+    True
+    """
+    z = float(z_ref_ohm)
+    s11, s12, s21, s22 = (np.asarray(x, dtype=complex) for x in s)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        den = 2.0 * s21
+        return (((1 + s11) * (1 - s22) + s12 * s21) / den, z * ((1 + s11) * (1 + s22) - s12 * s21) / den,
+                ((1 - s11) * (1 - s22) - s12 * s21) / (den * z), ((1 - s11) * (1 + s22) + s12 * s21) / den)
+
+
+def cascade_abcd(matrices) -> tuple:
+    """The chain product of two-ports' ABCD matrices, each ``(A, B, C, D)``, in signal order (port 2 of each to port 1 of the next).
+
+    Examples
+    --------
+    >>> one = (np.ones(1), np.array([5.0]), np.zeros(1), np.ones(1))
+    >>> [complex(x[0]) for x in cascade_abcd([one, one])]
+    [(1+0j), (10+0j), 0j, (1+0j)]
+    """
+    out = None
+    for m in matrices:
+        if out is None:
+            out = tuple(np.asarray(x, dtype=complex) for x in m)
+            continue
+        a1, b1, c1, d1 = out
+        a2, b2, c2, d2 = m
+        out = (a1 * a2 + b1 * c2, a1 * b2 + b1 * d2, c1 * a2 + d1 * c2, c1 * b2 + d1 * d2)
+    if out is None:
+        raise ValueError("a cascade needs one two-port or more")
+    return out
+
+
+class Norton(NamedTuple):
+    """A source and a network reduced to their Norton equivalent at the network's far port (:func:`norton_at_port`), per frequency.
+
+    Attributes
+    ----------
+    y_s : numpy.ndarray
+        Y_s(f), the admittance seen looking back into the far port with the source's current off, S.
+    h : numpy.ndarray
+        H(f), the short-circuit current at the far port per unit of the source's current, A/A.
+    """
+
+    y_s: np.ndarray
+    h: np.ndarray
+
+
+def norton_at_port(abcd, y_source) -> Norton:
+    """A current source with its own admittance, through a two-port, as a Norton equivalent at the two-port's far port:
+    exact at each frequency, from the two-port's chain matrix, not from a sum of its capacitances.
+
+    With the source's current I and admittance Y at port 1 and the chain matrix [[A, B], [C, D]] (V1 = A V2 + B I2, I1 = C V2 + D I2,
+    I2 leaving port 2): with port 2 shorted, I = (Y B + D) I2, so H = 1 / (Y B + D); with the current off, the current into port 2 per
+    volt there is Y_s = (Y A + C) / (Y B + D).
+
+    Parameters
+    ----------
+    abcd : tuple of array_like
+        ``(A, B, C, D)`` of the network, port 1 at the source.
+    y_source : array_like
+        The source's own admittance on the same grid, S (0: an ideal current source).
+
+    Returns
+    -------
+    Norton
+
+    Examples
+    --------
+    A photodiode's 15 fF through a 50 pH coil to the pin: Y_s = j w C / (1 - w^2 L C), H = 1 / (1 - w^2 L C).
+
+    >>> f = np.array([20e9])
+    >>> s = 2j * np.pi * f
+    >>> n = norton_at_port((np.ones(1), s * 50e-12, np.zeros(1), np.ones(1)), s * 15e-15)
+    >>> bool(np.allclose(n.y_s, s * 15e-15 / (1 + s * s * 50e-12 * 15e-15))), bool(np.allclose(n.h, 1 / (1 + s * s * 50e-12 * 15e-15)))
+    (True, True)
+    """
+    a, b, c, d = (np.asarray(x, dtype=complex) for x in abcd)
+    y = np.asarray(y_source, dtype=complex)
+    den = y * b + d
+    return Norton((y * a + c) / den, 1.0 / den)

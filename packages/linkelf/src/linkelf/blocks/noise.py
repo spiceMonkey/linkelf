@@ -17,7 +17,10 @@ two sets of declarations, not two engine modes.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -29,8 +32,34 @@ from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase, same
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.stages import Source
+from linkelf.blocks.analog import (_SKIP_FRAMES, Ctle, CtleNoiseDoubleCountWarning, Tia, TiaNoiseDoubleCountWarning, TxDriver,
+                                  TxFrontEndDoubleCountWarning)
+from linkelf.warn import LinkElfWarning
 
-__all__ = ["NoiseAdder", "PlacedNoise", "place_noise", "SineInterferer"]
+__all__ = ["NoiseAdder", "PlacedNoise", "place_noise", "SineInterferer", "BlockNoiseNotTakenWarning"]
+
+
+class BlockNoiseNotTakenWarning(LinkElfWarning):
+    """A block holds noise sources in its ``noise`` that the engine running its link does not take, so that noise is not in the
+    result: raised once per block per run, naming the block and its sources, and the same text is in the
+    result's ``provenance.warnings`` (a walk's ``warnings``).
+
+    An engine takes a block's ``noise`` only where the block itself realizes it: a
+    :class:`~linkelf.blocks.noise.NoiseAdder`'s sources, a :class:`~linkelf.blocks.transmitter.PamTransmitter`'s and a
+    :class:`~linkelf.blocks.transmitter.TxDac`'s, a :class:`~linkelf.blocks.receiver.Sampler`'s, an
+    :class:`~linkelf.blocks.receiver.AdcQuantizer`'s, a :class:`~linkelf.blocks.gain.Vga`'s and,, a
+    :class:`~linkelf.blocks.analog.Ctle`'s, each of which declares it on a stage; a photodiode's shot noise and a TIA's
+    ``noise_a_per_rthz`` are parameters of their blocks, not ``noise``. Sources given as ``noise`` to any other block (a
+    :class:`~linkelf.blocks.analog.TxDriver`, a filter, a network piece) are held and neither drawn by a time-domain run nor weighed
+    by a statistical one. Until every
+    engine takes them, give such noise to ``configure(link, profile, noise=...)`` or to a :class:`NoiseAdder` after the block.
+
+    Examples
+    --------
+    >>> from linkelf.warn import LinkElfWarning
+    >>> issubclass(BlockNoiseNotTakenWarning, LinkElfWarning), issubclass(BlockNoiseNotTakenWarning, UserWarning)
+    (True, True)
+    """
 
 
 @dataclass
@@ -40,7 +69,7 @@ class NoiseAdder(Block):
     ``kind="waveform"``: the streams run at the sample rate 1 / dt; ``kind="samples"``: at the symbol
     rate (one value per UI, e.g. noise referred to the slicer). ``coherence``: correlation of the
     (Gaussian) sources' white inputs, one row per source; None: independent. The time domain shapes each source from those inputs by its
-    own zero-phase filter, so their sum has the density sum_ij C_ij sqrt(S_i S_j), which a walk and the pattern path carry
+    own zero-phase filter, so their sum has the density sum_ij C_ij sqrt(S_i S_j), which a walk carries
     (:func:`~linkelf.blocks.paths.carried_psd`): two sources of one density fully correlated four times one, anticorrelated
     none.
 
@@ -235,14 +264,16 @@ def _native_grid(d: NS.NoiseDeclaration, default):
 
 
 def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = None, nodes=(),
-                transfers: dict | None = None, f_hz=None) -> PlacedNoise:
+                transfers: dict | None = None, f_hz=None, section_rules=None) -> PlacedNoise:
     """The link with ``noise`` (declarations) realized for the time-domain engine.
 
     Parameters
     ----------
     link : Link
         Through path (and aggressors); the placement inserts noise adders into the through path.
-    noise : NoiseSet or sequence of NoiseDeclaration
+    noise : NoiseSet or sequence of NoiseDeclaration, BlockNoise and OwnNoise
+        An :class:`~linkelf.core.noise.declarations.OwnNoise` is the named block's own ``block_noise()`` as the link holds the block
+        (its settings applied), its input-referred part referred through its own ``transfer`` where ``transfers`` gives none.
     n_fft : int, default 4096
         Shaping-filter length of the waveform-rate adders (:func:`~linkelf.core.noise.streams.gaussian_noise_new`).
     names : dict, optional
@@ -253,13 +284,37 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
         blocks, and so the same seeded streams).
     transfers : dict, optional
         Block name -> :class:`~linkelf.core.noise.declarations.Transfer`, for input-referred current sources
-        (a TIA's input noise reaches its output through Z_T) and input-referred voltage sources.
+        (a TIA's input noise reaches its output through Z_T) and input-referred voltage sources. An ``OwnNoise`` brings its
+        block's own where this gives none.
     f_hz : array_like, optional
         Frequency grid the densities are tabulated on (default 0 to fs / 2, 16,385 points).
+    section_rules : ResponseRules, optional
+        The rules a measured TIA's network section is cascaded with, where its input noise is referred through it:
+        the run's own, which :func:`~linkelf.system.config.configure` passes from its profile
+        (:func:`linkelf.profiles.design.section_rules`). Default: :class:`~linkelf.core.signal.analog.network.ResponseRules`'s,
+        as :meth:`Link.with_sections <linkelf.blocks.link.Link.with_sections>` with no ``rules``.
 
     Returns
     -------
     PlacedNoise
+
+    Raises
+    ------
+    LinkError
+        A source the placement cannot realize: a current source with no transfer, a timing source at a block with no clock, a per-UI
+        source off a transmitter's output; a measured TIA's input noise whose section does not end at an RxPort, or does not take a
+        current and give a voltage.
+
+    Warns
+    -----
+    TiaNoiseDoubleCountWarning
+        A form of a TIA's own noise and a voltage noise of another source placed at its output node: both are added.
+    CtleNoiseDoubleCountWarning
+        A CTLE that draws noise of its own (any of its forms, its circuit's among them) and a voltage noise placed at its input or
+        output node: both are added.
+    TxFrontEndDoubleCountWarning
+        A driver that draws noise of its own (:class:`~linkelf.blocks.analog.TxDriver`, any of its forms) and a voltage noise placed at
+        its input or output node: both are added.
 
     Notes
     -----
@@ -274,27 +329,61 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
       between UIs is not modelled, as in the standard's slicer-referred noise).
     - **Timing at a clock** (``Node(block, "clock")``): the block's random (``RmsAtNode``) and
       dual-Dirac (``DualDirac``) jitter, ``jitter_rj_ui`` / ``jitter_dd_ui``, set to the declared values
-      (RJ sources add in variance), and its ``jitter_extra``, set to the declared duty-cycle, bounded,
-      periodic and frequency-offset levels. A transmitter given jitter here delays its output (its
-      jittered hold); a bench that computes sampling phases builds the transmitter with the same jitter.
-      A declared dual-Dirac and a declared duty-cycle, bounded or periodic level at one clock are its two levels of jitter, and the
-      placed block warns of them as when built so (:class:`~linkelf.blocks.transmitter.JitterDoubleCountWarning`).
+      (RJ sources add in variance; a declared figure replaces the block's own, so a builder that builds what it declares counts it
+      once), and its ``jitter_extra``: each declared duty-cycle, lane-skew, bounded, periodic, frequency-offset or spread-spectrum level
+      replaces the block's levels of its own kind, and the block's levels of other kinds stay (:func:`~linkelf.system.config.configure` lists each level and figure replaced in the record's ``changes``). A transmitter given jitter here keeps its hold's
+      delay, which is the same with its jitter or without, so no sampling phase moves.
+      A declared dual-Dirac and a declared duty-cycle, lane-skew, bounded or periodic level at one clock are its two levels of
+      jitter, and the placed block warns of them as when built so (:class:`~linkelf.blocks.transmitter.JitterDoubleCountWarning`).
     - **Input-referred** sources of a block in ``transfers`` are referred to its output
       (:func:`~linkelf.core.noise.declarations.refer`); current sources must be.
+    - **A measured TIA's input-referred current** (a :class:`~linkelf.blocks.analog.Tia` built with ``sparams``) is
+      referred as the photocurrent is, through its network section's transfer from the section's current source to the voltage at its
+      load, S_out(f) = S_in(f) abs(h(f))^2, and added after the section, at the output of the
+      :class:`~linkelf.blocks.network.RxPort` that closes it. That is a noise current added where the photocurrent enters the section:
+      exact when the TIA's input is the source's own node, and the convention of a TIA's noise stated with its photodiode attached when
+      pieces (a bond wire, a pad) lie between them. Its ``transfers`` entry, if any, is not read.
+    - **A TIA's own noise beside another voltage at its output**: a form of a TIA's own noise and a voltage noise of
+      another source declared at the TIA's output node are both placed and added; the placement warns
+      (:class:`~linkelf.blocks.analog.TiaNoiseDoubleCountWarning`) and says so in its warnings.
+    - **A CTLE's own noise beside another voltage at its input or output**: a CTLE draws its own noise itself, and a
+      voltage noise declared at its input (where Annex 178A's receiver noise joins by default) or its output is placed and added
+      beside it; the placement warns (:class:`~linkelf.blocks.analog.CtleNoiseDoubleCountWarning`) and says so in its warnings. A
+      CTLE with no noise of its own is not warned.
+    - **A driver's own noise beside another voltage at its input or output**: a :class:`~linkelf.blocks.analog.TxDriver` draws its own
+      noise itself, and a voltage noise declared at its input or output is placed and added beside it; the placement warns
+      (:class:`~linkelf.blocks.analog.TxFrontEndDoubleCountWarning`) and says so in its warnings. A driver with no noise of its own is
+      not warned.
     - **Coherence** between sources at the same node is realized (correlated streams); between sources
       at different nodes it is not implemented (an error).
     """
     if isinstance(noise, NS.NoiseSet):
         nset = noise
     else:
-        nset = NS.NoiseSet(tuple(noise))
+        items = tuple(noise)
+        nset = NS.NoiseSet(tuple(d for d in items if not isinstance(d, (NS.OwnNoise, NS.BlockNoise))),
+                           blocks=tuple(d for d in items if isinstance(d, (NS.OwnNoise, NS.BlockNoise))))
+    transfers = dict(transfers or {})
+    if any(isinstance(b, NS.OwnNoise) for b in nset.blocks):
+        # a block's own noise, as the link holds the block now (its settings applied), through its own transfer where none is
+        # passed
+        own = []
+        for b in nset.blocks:
+            if isinstance(b, NS.OwnNoise):
+                el = link.blocks.get(b.block)
+                if el is None or not callable(getattr(el, "block_noise", None)):
+                    raise LinkError(f"OwnNoise({b.block!r}): the link has no block {b.block!r} that declares its own noise")
+                b = el.block_noise()
+                if b.block not in transfers and b.transfer is not None and not _measured(el):
+                    transfers[b.block] = b.transfer
+            own.append(b)
+        nset = dataclasses.replace(nset, blocks=tuple(own))
     tb = next(el.timebase for el in link.blocks.values() if getattr(el, "timebase", None) is not None)
     fs, f_b = 1 / tb.dt_s, 1 / tb.ui_s
     grid = np.linspace(0.0, fs / 2, (1 << 14) + 1) if f_hz is None else np.asarray(f_hz, dtype=float)
     decls, notes = nset.resolved(grid, fs / 2)
     notes = list(notes)
     names = dict(names or {})
-    transfers = dict(transfers or {})
     blocks = dict(link.blocks)
     through = list(link.through)
     sampler_at = next((i for i, n in enumerate(through) if _is_sampler(blocks[n])), None)
@@ -310,7 +399,17 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
     clocks: dict[str, dict] = {}
     tx_noise: dict[str, list] = {}
 
+    sections: dict = {}
     for d in decls:
+        if d.referred == "input" and d.quantity == "current" and d.node.side != "slicer" and _measured(blocks.get(d.owner)):
+            # a measured TIA: its input noise is referred as the photocurrent is, through its section, and joins after it
+            d, section = _referred_through_section(link, d, grid, fs / 2, tb, sections, section_rules)
+            record.append({"source_id": d.source_id, "node": d.node.label(), "how": f"referred through the network section "
+                           f"{section!r} (its current source to its load) and realized after it, shaped by the blocks downstream"})
+            src = NoiseSource.voltage(d.source_id, f_hz=d.level.f_hz, psd_v2_per_hz=d.level.psd)
+            by_node.setdefault(d.node.label(), []).append((d.source_id, src))
+            node_of[d.node.label()] = d.node
+            continue
         if d.referred == "input" and d.quantity != "timing" and d.owner in transfers and d.node.side != "slicer":
             d = NS.refer(d, transfers[d.owner], grid, fs / 2)
         if d.quantity == "current":
@@ -328,7 +427,8 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
                 if not hasattr(el, "jitter_extra"):
                     raise LinkError(f"{d.source_id}: {el.name!r} takes random and dual-Dirac jitter only")
                 clocks[el.name]["extra"].append(d.level)
-                how = {"DutyCycle": "duty-cycle distortion of the clock", "BoundedJitter":
+                how = {"DutyCycle": "duty-cycle distortion of the clock", "LaneSkew": "interleaved lanes' skew of the clock",
+                       "BoundedJitter":
                        "bounded uncorrelated jitter of the clock", "PeriodicJitter": "periodic jitter of the clock",
                        "FrequencyOffset": "frequency offset of the clock",
                        "SpreadSpectrum": "spread-spectrum modulation of the clock"}[type(d.level).__name__]
@@ -371,6 +471,19 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
         by_node.setdefault(d.node.label(), []).append((d.source_id, src))
         node_of[d.node.label()] = d.node
 
+    said = _tia_noise_beside(blocks, by_node)          # a TIA's own noise beside another voltage at its output
+    for text in said:
+        warnings.warn(text, TiaNoiseDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+    notes += said
+    said = _ctle_noise_beside(blocks, by_node)         # a CTLE's own noise beside another voltage at its input or output
+    for text in said:
+        warnings.warn(text, CtleNoiseDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+    notes += said
+    said = _ctle_noise_beside(blocks, by_node, TxDriver, "the driver draws its own")    # a driver's own noise beside another
+    for text in said:
+        warnings.warn(text, TxFrontEndDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+    notes += said
+
     for name, rms in tx_noise.items():                 # the transmitter's noise is the declared noise
         blocks[name] = dataclasses.replace(blocks[name], noise_rms_v=_rss(rms),
                                              snr_tx_db=None)
@@ -380,13 +493,12 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
         el = blocks[name]
         rj = _rss(c["rj"]) if c["rj"] else el.jitter_rj_ui
         dd = c["dd"][0] if c["dd"] else el.jitter_dd_ui
-        extra = {"jitter_extra": tuple(c["extra"])} if c["extra"] else {}
-        if (rj, dd) != (el.jitter_rj_ui, el.jitter_dd_ui) or extra:
-            delay = getattr(el, "delay_samples", None)
+        # a declared mechanism replaces the block's of its kind; the block's others stay
+        kinds = {type(lv) for lv in c["extra"]}
+        kept = tuple(lv for lv in getattr(el, "jitter_extra", ()) if type(lv) not in kinds)
+        extra = {"jitter_extra": kept + tuple(c["extra"])} if c["extra"] else {}
+        if (rj, dd) != (el.jitter_rj_ui, el.jitter_dd_ui) or extra:      # the hold's delay stays
             blocks[name] = dataclasses.replace(el, jitter_rj_ui=rj, jitter_dd_ui=dd, **extra)
-            if delay is not None and blocks[name].delay_samples != delay:
-                notes.append(f"{name}: the declared jitter delays its output by {blocks[name].delay_samples} samples "
-                             "(build sampling phases from the placed link, or give the jitter when building it)")
 
     # adders, inserted from the back so earlier indices stay valid
     placements = []
@@ -427,16 +539,93 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
         blocks[adder.name] = adder
         through.insert(pos, adder.name)
     new = Link(blocks=blocks, through=tuple(through), aggressors=list(link.aggressors), routes=list(link.routes),
-               adapters=dict(link.adapters), feeds=dict(link.feeds))
+               adapters=dict(link.adapters), feeds=dict(link.feeds), feed_symbols=dict(link.feed_symbols), _said=link._said)
     return PlacedNoise(new, record, tuple(dict.fromkeys(notes)), _fields_set(tx_noise, clocks))
+
+
+def _measured(block) -> bool:
+    """Whether ``block`` is built from a measurement and holds noise of its own: a measured :class:`~linkelf.blocks.analog.Tia`."""
+    return getattr(block, "sparams", None) is not None and callable(getattr(block, "block_noise", None))
+
+
+def _referred_through_section(link: Link, d, grid, nyquist: float, tb, sections: dict, rules=None):
+    """A measured TIA's input-referred current ``d`` as a voltage after its network section, and that section's name.
+
+    The noise is referred as the photocurrent is: S_out(f) = S_in(f) abs(h(f))^2, h the section's transfer from its current source to the
+    voltage at its load, as cascaded (:class:`~linkelf.blocks.network.NetworkSection`'s linear view), and it joins at the output of the
+    section's load, the RxPort that closes it. That is the noise current added where the photocurrent enters the section: exact when
+    the TIA's input is the source's own node, and the convention of a TIA's input-referred noise stated with its photodiode attached
+    when pieces (a bond wire, a pad) lie between them. The section is cascaded with ``rules``, the run's own (None: the default
+    rules, as :meth:`Link.with_sections <linkelf.blocks.link.Link.with_sections>` with none)."""
+    from linkelf.blocks.link import _views
+    from linkelf.blocks.network import NetworkSection
+
+    span = next((s for s in link.network_spans() if d.owner in s.names), None)
+    if span is None:
+        raise LinkError(f"{d.source_id}: {d.owner!r} is measured but in no network section")
+    last = link.blocks[span.names[-1]]
+    if getattr(last, "side", "") != "load":
+        raise LinkError(f"{d.source_id}: the input noise of the measured {d.owner!r} joins after its network section "
+                        f"{span.section_name!r}, which ends at a block's own input port; close the section with an RxPort block so "
+                        "that the noise can join after it")
+    if span.section_name not in sections:
+        members = [link.blocks[m] for m in span.names if "two_port" in _views(link.blocks[m])]
+        sections[span.section_name] = NetworkSection(span.section_name, members, tb, span.source, span.load,
+                                                     **({} if rules is None else {"rules": rules}))
+    sec = sections[span.section_name]
+    if sec.input_unit != "A" or sec.output_unit != "V":
+        raise LinkError(f"{d.source_id}: the input-referred current of the measured {d.owner!r} is referred through its network "
+                        f"section {span.section_name!r} as the photocurrent is, so the section takes a current (a Norton port) and "
+                        f"gives a voltage; it takes {sec.input_unit} and gives {sec.output_unit}. Give the TIA's noise at the block "
+                        "after the section instead")
+    psd = NS.density(d, grid, nyquist).psd * np.abs(sec.linear(grid).h) ** 2
+    node = NS.Node(span.names[-1], "output")
+    return (NS.NoiseDeclaration(d.source_id, "voltage", NS.Psd(np.asarray(grid, dtype=float), psd), node, "chain", "output", d.block,
+                                d.per_ui, d.slicer_rms_v, d.note), span.section_name)
+
+
+def _tia_noise_beside(blocks: dict, by_node: dict) -> list[str]:
+    """A text per TIA whose own noise form is placed at its output beside a voltage of another source declared there, or declared
+    there while the block holds a form: every source is added, so the same noise may be counted twice."""
+    out = []
+    for label, srcs in by_node.items():
+        block, _, side = label.rpartition(".")
+        el = blocks.get(block)
+        if side != "output" or not isinstance(el, Tia):
+            continue
+        own = set(_declared_ids(el))
+        forms = el._noise_forms()
+        others = [sid for sid, _ in srcs if sid not in own]
+        if forms and others:
+            out.append(f"{block}: its own noise ({', '.join(forms)}) and the voltage noise {', '.join(others)} declared at its output "
+                       "are both placed and added, so the same noise may be counted twice: keep one")
+    return out
+
+
+def _ctle_noise_beside(blocks: dict, by_node: dict, kind=Ctle, why: str = "the CTLE draws its own") -> list[str]:
+    """A text per CTLE node (input or output) where a voltage noise is declared while the CTLE draws noise of its own:
+    the block's noise and the placed one are both added, so the same noise may be counted twice. ``kind``:
+    the class of block read, a :class:`~linkelf.blocks.analog.TxDriver` as well, with ``why`` the reason the text ends with."""
+    out = []
+    for label, srcs in by_node.items():
+        block, _, side = label.rpartition(".")
+        el = blocks.get(block)
+        if side not in ("input", "output") or not isinstance(el, kind) or el.bypass:
+            continue
+        forms = el._noise_forms()
+        if forms and srcs:
+            out.append(f"{block}: its own noise ({', '.join(forms)}) and the voltage noise {', '.join(sid for sid, _ in srcs)} declared "
+                       f"at its {side} are both added, so the same noise may be counted twice: keep one ({why})")
+    return out
 
 
 def _declared_ids(block) -> tuple:
     """The source ids of the declaration a block holds of its own noise (``block_noise()``, a
     :class:`~linkelf.core.noise.declarations.BlockNoise`: a :class:`~linkelf.blocks.analog.Tia`'s), each with a level that is not a flat
-    density of 0. Read from the block, not its stages, which a run lists once (:meth:`~linkelf.blocks.base.Block.runner`)."""
+    density of 0. Read from the block, not its stages, which a run lists once (:meth:`~linkelf.blocks.base.Block.runner`). A measured
+    block's noise counts too (its input noise is referred through its section)."""
     make = getattr(block, "block_noise", None)
-    if not callable(make) or getattr(block, "sparams", None) is not None:
+    if not callable(make):
         return ()
     bn = make()
     return tuple(d.source_id for d in (getattr(bn, "input", None), getattr(bn, "output", None))
@@ -461,6 +650,56 @@ def _unplaced_block_noise(link) -> list[str]:
                        f"(configure(link, profile, noise=NoiseSet(blocks=({n}.block_noise(),)), noise_options={{'transfers': "
                        f"{{{n!r}: {n}.transfer}}}})), and nothing on this link holds it: the run leaves it out")
     return out
+
+
+def _unweighed_block_noise(link) -> list[str]:
+    """A warning per block on a link's paths whose ``noise`` a statistical run does not weigh. A walk (and the
+    internal pattern walk) read a block's noise from the stages that declare it (a :class:`~linkelf.blocks.stages.Source`'s ``declares``);
+    a block that holds sources in ``noise`` and declares them on no stage (a :class:`~linkelf.blocks.analog.TxDriver`, a filter, a
+    network piece) has them weighed by nothing. A bypassed block has no stage on a path and says nothing. No value changes. A block
+    that sends a route, a clock recovery on none of the paths, is read too: a timing source in a
+    :class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``noise`` is weighed by neither engine, and a time-domain run says so as well."""
+    on_paths = [*link.through, *(n for a in link.aggressors for n in a.blocks), *(n for c in link.feeds.values() for n in c),
+                *(r.source for r in link.routes if r.source in link.blocks)]
+    out = []
+    for n in dict.fromkeys(on_paths):
+        b = link.blocks[n]
+        held = getattr(b, "noise", ())
+        if b.bypass or not held:
+            continue
+        try:
+            declared = any(isinstance(st, Source) and st.declares for st in b.stages())
+        except NotImplementedError:                              # a block with no stages: the walk refuses it by its own message
+            continue
+        if not declared:
+            out.append(f"{n}: the noise it holds ({', '.join(str(getattr(d, 'source_id', d)) for d in held)}) is declared on none of "
+                       "its stages, so the statistical engine weighs it nowhere and it is not in this result; give it to "
+                       "configure(link, ..., noise=...) or to a NoiseAdder after the block")
+    return out
+
+
+#: whether a run inside another run keeps its :class:`BlockNoiseNotTakenWarning` to itself, the outer run raising its own
+_SAID_BY_THE_CALLER = contextvars.ContextVar("linkelf_block_noise_said_by_the_caller", default=False)
+
+
+@contextlib.contextmanager
+def _noise_said_by_the_caller():
+    """While it is entered, :func:`_warn_noise_not_taken` raises nothing: for the runs a run makes of its own link (the pattern
+    walk's noiseless time-domain passes, the screen's walk of its stand-in), so that a block is named once per run. The inner
+    run's result still holds the text. The warnings' filters and registries are not touched."""
+    token = _SAID_BY_THE_CALLER.set(True)
+    try:
+        yield
+    finally:
+        _SAID_BY_THE_CALLER.reset(token)
+
+
+def _warn_noise_not_taken(said, stacklevel: int = 3) -> None:
+    """Raise :class:`BlockNoiseNotTakenWarning` for each text of ``said`` (one per block), at the caller of the engine's run."""
+    if _SAID_BY_THE_CALLER.get():
+        return
+    for text in said:
+        warnings.warn(text, BlockNoiseNotTakenWarning, stacklevel=stacklevel)
 
 
 def _fields_set(tx_noise: dict, clocks: dict) -> dict:

@@ -21,7 +21,7 @@ from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.signal.dsp.adapt import pulse_at_phase, solve_taps
 from linkelf.core.signal.dsp.cdr import loop_gains, mm_lock_point, mm_pd_gain
 from linkelf.core.types import NoiseSource, Stimulus, TimeBase
-from linkelf.blocks import (ClockRecovery, ConvolutionFIR, Ctle, CtleStage, DecisionFeedback, Link, NoiseAdder, PamTransmitter, Sampler,
+from linkelf.blocks import (DigitalCdr, ConvolutionFIR, Ctle, CtleStage, DecisionFeedback, Link, NoiseAdder, PamTransmitter, Sampler,
                             SymbolFFE)
 from linkelf.engines.adapters import CtleAdaptation, EqualizerAdaptation
 from linkelf.engines.timedomain import TimeDomainEngine
@@ -95,7 +95,7 @@ kp, ki = loop_gains(F_B / 2000, F_B, 16, damping=1.0)
 fig, ax = plt.subplots(figsize=(6.4, 3.2))
 for name, kw, color in (("Every tap floating", dict(anchor_taps=()), "#2a78d6"), ("The default, the tap before the cursor anchored", {}, "#eb6834")):
     lk = link("fit", solved.ffe, solved.dfe, timing=True, update_ui=1024, latency_ui=256, **kw)
-    lk.blocks["cdr"] = ClockRecovery("cdr", tb, kp=kp, ki=ki, update_ui=16, latency_ui=64, n_levels=NL, phase0_ui=(lock - peak - cursor * M) / M,
+    lk.blocks["cdr"] = DigitalCdr("cdr", tb, kp=kp, ki=ki, update_ui=16, latency_ui=64, n_levels=NL, phase0_ui=(lock - peak - cursor * M) / M,
                                        pd_gain=mm_pd_gain(eq, int(round(lock)), M, NL))
     lk.add_route("cdr", "sampler", "timing", 64)
     rows = run(lk, 200000).values["loops"]["cdr"]["updates"]
@@ -113,9 +113,10 @@ table = tuple(-float(g) for g in range(0, 13, 2))
 
 def ctle_link(mode, index, **kw):
     ctle = Ctle("ctle", tb, CtleStage(F_B / 4, F_B / 2, F_B, table), index=index if mode == "live" else 0, setting_input=True)
-    lk = Link.chain(PamTransmitter("tx", tb, n_levels=NL), ConvolutionFIR("channel", channel(9.0), tb, 256), ctle,
+    tx = PamTransmitter("tx", tb, n_levels=NL)
+    lk = Link.chain(tx, ConvolutionFIR("channel", channel(9.0), tb, 256), ctle,
                     NoiseAdder("noise", (NoiseSource.voltage("rx", f_hz=[0, 1 / tb.dt_s / 2], psd_v2_per_hz=[2 * 0.01**2 * tb.dt_s] * 2),), tb, n_fft=256),
-                    Sampler("sampler", tb, phase_samples=19.0), SymbolFFE("ffe", [1.0], tb, taps_input=True),
+                    Sampler("sampler", tb, phase_samples=19.0 + tx.delay_samples), SymbolFFE("ffe", [1.0], tb, taps_input=True),
                     DecisionFeedback("dfe", 0.3 * pam_levels(NL), tb, taps=(0.0, 0.0), taps_input=True))
     lk.adapters["adapt"] = EqualizerAdaptation("adapt", tb, mode="live", rule="fit", update_ui=2048, latency_ui=64, error="known")
     lk.add_route("adapt", "ffe", "taps", 64)

@@ -13,6 +13,18 @@ linkelf.blocks.receiver
    AdcQuantizer
    SymbolFFE
    MlseDetector
-   ClockRecovery
    DecisionFeedback
    RxPrecodingDecoder
+   AnalogFfe
+
+Methods
+-------
+
+.. autosummary::
+   :toctree: generated
+
+   AnalogFfe.realized_taps
+   AnalogFfe.tap_report
+   AnalogFfe.tap_basis
+   AnalogFfe.waveform_taps
+   AdcQuantizer.quantize

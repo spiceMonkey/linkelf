@@ -21,6 +21,11 @@ linkelf.core.signal.optical.electrodes
    eo_response_per_port_voltage
    ResponseFir
    response_fir
+   LoadedLine
+   loaded_line_index
+   loaded_line
+   loaded_line_eo_response
+   conductor_internal_impedance
 
 Constants
 ---------

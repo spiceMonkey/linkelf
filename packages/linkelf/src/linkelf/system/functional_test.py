@@ -47,6 +47,7 @@ from linkelf.blocks.optical import OpticalAttenuator
 from linkelf.core.analysis import error_ratio as E
 from linkelf.core.analysis.optical import transmitter_functional as F
 from linkelf.core.types import Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.objective import TECQ, Check, TdecqReport
 from linkelf.profiles.base import Profile, ProfileConflict
@@ -223,6 +224,7 @@ class FunctionalTestRun(Result):
     links: Mapping[str, ConfiguredLink] = field(default_factory=dict)
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_functional_test(tx: Link, profile, orx: Link, *, tdecq: TdecqReport | None = None, tdecq_db: Mapping[str, float] | None = None,
                         tecq_db: float | None = None, orx_sensitivity_dbm: float, corners=("min", "max"), n_symbols: int = 200_000,
                         test_fiber_penalties_db: float = 0.0, tx_profiles=(), engine=None, stimulus: Stimulus | None = None,

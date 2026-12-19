@@ -5,7 +5,13 @@ finds the largest amplitude whose error rate stays at or below a target. Each am
 one or more independent batches (runs); after each batch a Clopper-Pearson interval
 (:func:`linkelf.core.analysis.measure.binomial_interval`) decides "pass" (its upper bound at or below the
 target) or "fail" (its lower bound above it), else another batch runs, up to a maximum (then the point
-estimate decides and the trial is marked undecided). The interval's level is split over the possible
+estimate decides and the trial is marked undecided). The interval takes the errors as independent; where
+they cluster (a DFE's or a sequence detector's bursts) a run that also returns its count's dispersion
+(``(errors, n, dispersion)``, :func:`linkelf.core.analysis.measure.error_clustering`) is judged by
+:func:`linkelf.core.analysis.measure.clustered_interval`, which is wider. A verdict from fewer than about 20
+error events, or from none (an error-free pass, the usual one in a tolerance search), is in effect binomial either way and
+not conservative where errors propagate: with the true rate at the target and bursts of 2 errors on average, an error-free
+run of the length a pass needs occurs 10 times as often as the level says, with bursts of 3.3, 25 times (:func:`~linkelf.core.analysis.measure.clustered_interval`'s notes). The interval's level is split over the possible
 looks (Bonferroni), so a decided verdict is wrong with probability at most 1 - ``confidence`` on
 each side, however many batches it took.
 
@@ -32,7 +38,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from linkelf.core.analysis.measure import binomial_interval
+from linkelf.core.analysis.measure import clustered_interval
 
 __all__ = ["SerTrial", "ser_verdict", "ser_trial", "JtolPoint", "jtol_point", "JtolCurve", "jtol_sweep",
            "jtol_linear"]
@@ -52,7 +58,7 @@ class SerTrial(NamedTuple):
     batches: int
 
 
-def ser_verdict(errors, n, target, alpha):
+def ser_verdict(errors, n, target, alpha, *, dispersion=1.0):
     """The stopping rule at one look: "pass", "fail" or None (undecided).
 
     Parameters
@@ -64,6 +70,12 @@ def ser_verdict(errors, n, target, alpha):
     alpha : float
         One-sided error probability of this look: the Clopper-Pearson interval at confidence
         1 - 2 alpha.
+    dispersion : float, default 1
+        The count's dispersion (:func:`~linkelf.core.analysis.measure.error_clustering`): above 1, where errors
+        come in bursts, the interval is :func:`~linkelf.core.analysis.measure.clustered_interval`'s, wider by about its square
+        root, so fewer counts are decided. 1: independent errors, the Clopper-Pearson interval as it is. A count of few error
+        events, or none, measures little or no dispersion: its verdict is binomial and not conservative where errors
+        propagate (the module notes).
 
     Returns
     -------
@@ -75,10 +87,12 @@ def ser_verdict(errors, n, target, alpha):
     --------
     >>> ser_verdict(0, 100000, 1e-4, 0.025), ser_verdict(40, 100000, 1e-4, 0.025), ser_verdict(8, 100000, 1e-4, 0.025)
     ('pass', 'fail', None)
+    >>> ser_verdict(20, 100000, 1e-4, 0.025), ser_verdict(20, 100000, 1e-4, 0.025, dispersion=3.0)     # bursts of three prove less
+    ('fail', None)
     """
     if n <= 0:
         return None
-    lo, hi = binomial_interval(int(errors), int(n), confidence=1 - 2 * float(alpha))
+    lo, hi = clustered_interval(int(errors), int(n), float(dispersion), confidence=1 - 2 * float(alpha))
     if hi <= target:
         return "pass"
     if lo > target:
@@ -87,10 +101,13 @@ def ser_verdict(errors, n, target, alpha):
 
 
 def _counts(c):
+    """A run's count as ``(errors, n, dispersion)``: an ``ErrorCount``, ``(errors, n)``, or ``(errors, n, dispersion)``."""
     if hasattr(c, "symbol_errors"):
-        return int(c.symbol_errors), int(c.n_symbols)
+        return int(c.symbol_errors), int(c.n_symbols), 1.0
+    if len(c) == 3:
+        return int(c[0]), int(c[1]), max(float(c[2]), 1.0)
     e, n = c
-    return int(e), int(n)
+    return int(e), int(n), 1.0
 
 
 def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95):
@@ -100,7 +117,8 @@ def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95):
     ----------
     run : callable
         ``run(amplitude, batch) -> ErrorCount`` (symbol errors are counted; give ``(errors, n)`` for
-        bits or another rate).
+        bits or another rate). ``(errors, n, dispersion)``: a count with its dispersion, pooled over the
+        batches by their errors and given to :func:`ser_verdict`; without one the errors are taken as independent.
     amplitude : float
     target : float
     max_batches : int, default 8
@@ -119,12 +137,14 @@ def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95):
     """
     alpha = (1 - float(confidence)) / int(max_batches)
     e = n = 0
+    spread = 0.0                                              # sum of each batch's dispersion times its errors
     lo, hi = 0.0, 1.0
     for b in range(int(max_batches)):
-        de, dn = _counts(run(amplitude, b))
-        e, n = e + de, n + dn
-        lo, hi = binomial_interval(e, n, confidence=1 - 2 * alpha) if n else (0.0, 1.0)
-        v = ser_verdict(e, n, target, alpha)
+        de, dn, dd = _counts(run(amplitude, b))
+        e, n, spread = e + de, n + dn, spread + dd * de
+        d = spread / e if e else 1.0
+        lo, hi = clustered_interval(e, n, d, confidence=1 - 2 * alpha) if n else (0.0, 1.0)
+        v = ser_verdict(e, n, target, alpha, dispersion=d)
         if v is not None:
             return SerTrial(float(amplitude), e, n, v, True, lo, hi, b + 1)
     return SerTrial(float(amplitude), e, n, "pass" if n and e / n <= target else "fail", False, lo, hi,

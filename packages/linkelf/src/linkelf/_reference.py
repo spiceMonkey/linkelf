@@ -195,7 +195,8 @@ _TABLE = {
     "ht_with_sheet_flags_only": (("chan-ht-sheet-flags-only",),
                                  "engines.statistical.channels.transmitter_closing(edge_with_flags_only=True) with "
                                  "par.run._quirks.ht_with_sheet_flags_only (H_t on the signal paths only with T_r_filter_type 1 or "
-                                 "IDEAL_TX_TERM)"),
+                                 "IDEAL_TX_TERM), and system.reference._edge with the same (the sheet's reference link's die port"
+                                 ")"),
     "ts_on_grid": (("eq-ts-grid",),
                    "engines.statistical.candidate.instant_fraction(on_grid=True) with par.run._quirks.ts_on_grid (t_s of "
                    "Equation (93A-25) at the grid sample the rule chooses, not resolved between samples); under the same switch "

@@ -5,11 +5,13 @@ reference-receiver setting and reports the slicer margin at the detector error r
 Annex 93A), the noise budget behind it and the companion figures (ERL, ICN, VEO, eye width, ...). The engine follows the IEEE 802.3
 text where it says something and LinkElf's documented choices elsewhere.
 
-A run takes a configured link and evaluates the settings its blocks hold, through their stages. While every curve of the link is
-linear that is its pulse (:func:`~linkelf.engines.statistical.walk.walk`); a link with any other curve, an optical
-link's square law or a driver's compression, is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`), or with ``nonlinear="linearized"`` by the labelled linearized screen
-(:func:`~linkelf.engines.statistical.patterns.linearized_walk`). The pattern path's result also gives the symbol and bit error ratios,
-which the ``Ber`` objective reads. On a link that precodes both paths take the precoder and decoder as off and warn
+A run takes a configured link and evaluates the settings its blocks hold, through their stages: its pulse
+(:func:`~linkelf.engines.statistical.walk.walk`), which describes the link while every curve of it is linear. The
+engine judges linear links, COM's method and deep error ratios among them; a link with any other curve, an optical link's square law
+or a driver's compression, is refused with a message that names its curved blocks: it runs in the time-domain engine
+(:class:`~linkelf.engines.timedomain.TimeDomainEngine`), which runs each block's filter and then its curve on the signal and its
+noise. A walk read side by side, with a level table or set thresholds, also gives the symbol and bit error ratios, which the ``Ber``
+objective reads. On a link that precodes the walk takes the precoder and decoder as off and warns
 (:func:`~linkelf.engines.statistical.walk.precoding_stages`): the error ratios a run gives are the detector's, named
 ``detector_ser``, ``detector_ber`` (and ``detector_ser_error``, ``detector_level_ser``), and an objective that reads ``ser`` or ``ber``,
 the decoded error ratio there, is refused, as it is on a sheet's setup, whose run gives none. :func:`~linkelf.system.run.run_system`
@@ -164,7 +166,29 @@ def _adc_chain_notes(setup: SheetSetup, reports) -> tuple[tuple, tuple]:
     return options, warnings
 
 
-#: the error ratios a run of a link gives when it reads them (a level table or set thresholds, or a link taken by its patterns); on a
+def _curved_link_refusal(link) -> str:
+    """Why the statistical engine refuses ``link``, or ``""`` when every curve of it is linear: the message of
+    walk module's ``_curved_refusal``, which reads the link's blocks (the walk is the engine's one reader of blocks)."""
+    from linkelf.engines.statistical.walk import _curved_refusal
+
+    return _curved_refusal(link)
+
+
+def _refuse_curved_link(link) -> None:
+    """Raise ``NotImplementedError`` with the message of :func:`_curved_link_refusal` where a curve of ``link`` is not linear;
+    nothing otherwise.
+
+    Raises
+    ------
+    NotImplementedError
+        A link whose curves are not all linear; the message names its curved blocks and the time-domain engine.
+    """
+    why = _curved_link_refusal(link)
+    if why:
+        raise NotImplementedError(why)
+
+
+#: the error ratios a run of a link gives when it reads them (a level table or set thresholds); on a
 #: link that precodes they are the detector's, and are given with the prefix ``detector_``
 _ERROR_RATIOS = ("ser", "ber", "ser_error", "level_ser")
 
@@ -227,19 +251,21 @@ class StatisticalEngine(Engine):
     produces = frozenset({"pulse"})
 
     def evaluator(self, conf, **options):
-        """An evaluator of ``conf`` that runs it at each candidate's settings. A link whose curves are not all linear is taken by its
-        patterns, whose runs also give the error ratios (``"ser"``, ``"ber"``), so the ``Ber`` objective applies to it; so does a
-        walk read side by side, with a level table or set thresholds. A link that precodes gives the error ratios at
-        the detector only (``"detector_ser"``, ``"detector_ber"``), and an objective that reads the link's error ratio,
-        the decoded one there, is refused with a message that names the time-domain engine."""
-        from linkelf.engines.statistical.patterns import by_patterns
-        from linkelf.engines.statistical.walk import by_sides, precoding_stages
+        """An evaluator of ``conf`` that runs it at each candidate's settings. Where its run gives
+        the error ratios too (:func:`~linkelf.engines.statistical.walk.slicer_ratios`: a level table, set thresholds, or a slicer on a
+        link with no jitter on its clocks), the ``Ber`` objective applies to it. A link
+        that precodes gives the error ratios at the detector only (``"detector_ser"``, ``"detector_ber"``), and an
+        objective that reads the link's error ratio, the decoded one there, is refused with a message that names the time-domain
+        engine. A link whose curves are not all linear is refused here, before any candidate runs, as its run refuses it."""
+        from linkelf.engines.statistical.walk import precoding_stages, slicer_ratios
 
+        _refuse_curved_link(conf.link)
         engine = self
         precoded = precoding_stages(conf.link)
-        if by_patterns(conf.link) or by_sides(conf.link):
+        gives = slicer_ratios(conf)
+        if gives:
             engine = copy.copy(self)
-            engine.observables = self.observables | ({"detector_ser", "detector_ber"} if precoded else {"ser", "ber"})
+            engine.observables = self.observables | {f"detector_{k}" if precoded else k for k in gives}
         return _PrecodedRunEvaluator(engine, conf, precoded, **options) if precoded else RunEvaluator(engine, conf, **options)
 
     def objective(self):
@@ -250,24 +276,25 @@ class StatisticalEngine(Engine):
         return Margin()
 
     def _walk(self, conf, **options) -> Result:
-        """A configured link at its blocks' settings, through their stages (:func:`~linkelf.engines.statistical.walk.walk`), or by
-        its patterns when a curve is not linear (:mod:`~linkelf.engines.statistical.patterns`)."""
-        from linkelf.engines.statistical.patterns import by_patterns
-        from linkelf.engines.statistical.walk import precoding_stages, refuse_time_domain_stages, walk
+        """A configured link at its blocks' settings, through their stages (:func:`~linkelf.engines.statistical.walk.walk`). A link
+        whose curves are not all linear is refused first (:func:`_refuse_curved_link`). The result's
+        ``values["spans"]`` holds each path's :class:`~linkelf.blocks.paths.PulseSpan`, the span its pulse was formed over and what
+        lies past it.
 
-        nonlinear = options.pop("nonlinear", "patterns")
-        if nonlinear not in ("patterns", "linearized"):
-            raise ValueError(f"nonlinear is 'patterns' or 'linearized', not {nonlinear!r}")
+        The option ``span_ui`` sets how much of the response a run takes: the pulse's span **in UI from the transmitter's start**:
+        None or ``"link"``, found from the link; a number, as given; ``"firs"``, the FIRs' own span
+        (:func:`~linkelf.engines.statistical.walk.walk`)."""
+        from linkelf.engines.statistical.walk import precoding_stages, refuse_time_domain_stages, slicer_ratios, walk
+
         refuse_time_domain_stages(conf.link)
-        if by_patterns(conf.link):
-            return self._patterns(conf, nonlinear, **options)
+        _refuse_curved_link(conf.link)
         r = walk(conf, **options)
         precoded = precoding_stages(conf.link)
         values = {"margin_db": [r.margin_db], "A_s": r.A_s, "A_ni": r.A_ni, "cursor": r.cursor, "pulses": r.pulses, "pdf": r.pdf, "cdf": r.cdf,
-                  "xt_phases": r.xt_phases}
+                  "xt_phases": r.xt_phases, "spans": r.spans}           # each pulse's span and what lies past it
         if r.levels_v is not None:                                    # read side by side
-            values.update(levels_v=r.levels_v, thresholds_v=r.thresholds_v, margins_db=r.margins.margin_db, ser=r.ser, ber=r.ber,
-                          level_ser=r.level_ser)
+            values.update(levels_v=r.levels_v, thresholds_v=r.thresholds_v, margins_db=r.margins.margin_db, level_ser=r.level_ser)
+        values.update({k: getattr(r, k) for k in ("ser", "ber") if k in slicer_ratios(conf)})      # at the slicer
         if r.clock is not None:                                       # a bang-bang clock recovery's operating point
             values["clock"] = r.clock
         if r.interpolator is not None:                                # what a clock recovery's phase interpolator adds
@@ -278,34 +305,6 @@ class StatisticalEngine(Engine):
         budget = {k: float(np.real(r.budget[k])) for k in ("sigma_N", "sigma_TX", "sigma_rjit", "sigma_G") if k in r.budget}
         return Result(values=values, budget=budget, provenance=Provenance(engine="statistical", warnings=r.warnings, linkelf_version=_linkelf_version(),
                                                                           config=conf.record))
-
-    def _patterns(self, conf, nonlinear, **options) -> Result:
-        """A link whose curves are not all linear: by its patterns, or by the labelled linearized screen."""
-        from linkelf.engines.statistical.patterns import linearized_walk, pattern_walk
-        from linkelf.engines.statistical.walk import precoding_stages
-
-        precoded = precoding_stages(conf.link)                       # its error ratios are the detector's
-        if nonlinear == "linearized":
-            r = linearized_walk(conf, **options)
-            w = r.walk
-            values = {"margin_db": [w.margin_db], "A_s": w.A_s, "A_ni": w.A_ni, "cursor": w.cursor, "pulses": w.pulses, "pdf": w.pdf, "cdf": w.cdf,
-                      "xt_phases": w.xt_phases, "ser": r.ser, "ber": r.ber, "method": "linearized", "label": r.label}
-            values = _at_the_detector(values, precoded)
-            budget = {k: float(np.real(w.budget[k])) for k in ("sigma_N", "sigma_TX", "sigma_rjit", "sigma_G") if k in w.budget}
-            return Result(values=values, budget=budget, provenance=Provenance(
-                engine="statistical", warnings=r.warnings, linkelf_version=_linkelf_version(), config=conf.record,
-                methods=(("nonlinear", "linearized"),)))
-        r = pattern_walk(conf, **options)
-        values = {"margin_db": [r.margin_db], "ser": r.ser, "ber": r.ber, "ser_error": r.ser_error, "pdf": r.pdf, "cdf": np.cumsum(r.pdf.y),
-                  "level_pdfs": r.pdfs, "levels_v": r.levels_v, "thresholds_v": r.thresholds_v, "level_ser": r.level_ser,
-                  "margins_db": r.margins.margin_db, "window": r.window, "method": "patterns", "label": r.label}
-        if r.clock is not None:                                       # a clock recovery's lock, gain and jitter
-            values["clock"] = r.clock
-        values = _at_the_detector(values, precoded)
-        budget = {f"sigma_{k}": float(np.sqrt(np.mean(np.square(v)))) for k, v in r.budget.items()}
-        return Result(values=values, budget=budget, provenance=Provenance(
-            engine="statistical", warnings=r.warnings, linkelf_version=_linkelf_version(), config=conf.record,
-            methods=(("nonlinear", "patterns"), ("window", r.window.method))))
 
     def run(self, conf, keep_records: bool = False, *, optimizer=None, objective=None, solvers=None, **options) -> Result:
         """Evaluate a configured link at the settings it holds, or let an optimizer choose on a sheet's setup.
@@ -328,9 +327,7 @@ class StatisticalEngine(Engine):
             With a setup: the solvers it calls. Default: the sheet's. One that declares another input than a pulse response
             is refused (:func:`~linkelf.engines.base.check_solver_inputs`).
         **options
-            With a configured link, :func:`~linkelf.engines.statistical.walk.walk`'s; with one whose curves are not all linear,
-            :func:`~linkelf.engines.statistical.patterns.pattern_walk`'s, and ``nonlinear``: ``"patterns"`` (the default) or
-            ``"linearized"``, the labelled screen (:func:`~linkelf.engines.statistical.patterns.linearized_walk`).
+            With a configured link, :func:`~linkelf.engines.statistical.walk.walk`'s.
 
         Returns
         -------
@@ -354,10 +351,13 @@ class StatisticalEngine(Engine):
             when a given range clips above P_qc. A run whose annex is 178A, or that names its switches toward the text of
             Annex 178A (the setup's ``text_switches``, :class:`linkelf.core.methods.TextSwitches`), has an override that
             names the switches it took and how (``text_switches = <switches or none> (<the annex's default or given>)``). A run whose receiver corrected an inverting through channel's polarity (:mod:`~linkelf.engines.statistical.flow`) says so in its warnings, and its reports hold ``polarity_corrected``; a
-            walk's, the pattern path's and the screen's warnings say so of a link that inverts.
+            walk's warnings say so of a link that inverts.
 
         Raises
         ------
+        NotImplementedError
+            A configured link whose curves are not all linear (a photodiode's square law, a modulator's or a driver's curve): no pulse response describes it, and the message names its curved blocks and the time-domain engine, which runs
+            it. Or a stage only a time-domain run takes (a sinusoidal interferer, say).
         SetupError
             A setup with no optimizer: nothing says which of its settings to evaluate.
         TypeError

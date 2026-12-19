@@ -1,6 +1,7 @@
-"""Statistics of a decision from its symbol patterns: the method for a link that is not linear.
+"""Statistics of a decision from its symbol patterns: arithmetic on arrays, whatever made the samples.
 
-A decision sample is a fixed function of the symbols within the link's memory, plus noise. A linear link has that function
+The statistical engine judges linear links and refuses one with a curve, which the time-domain engine runs; its walk
+reads a link's levels side by side with the figures here (:func:`shared_pdf_margins`, :func:`shared_pdf_errors`). A decision sample is a fixed function of the symbols within the link's memory, plus noise. A linear link has that function
 as a sum of one pulse response per symbol, so each cursor has a distribution of its own and the decision's PDF is their
 convolution (:func:`~linkelf.core.operators.distributions.pdf_peak_distortion`). A link with a curve after memory
 (dispersion before a photodiode's square law, a driver that compresses) does not: a neighbour's effect depends on the other
@@ -1493,7 +1494,9 @@ def shared_pdf_errors(pdf, centers_v, thresholds) -> PatternErrors:
     x = pdf.x_v
     below = np.r_[0.0, np.cumsum(y)]                                  # below[k]: the mass of the bins before k
     up, down = np.zeros(c.size), np.zeros(c.size)
-    up[:-1] = 1.0 - below[np.searchsorted(x, t - c[:-1], side="left")]
+    # beyond[k]: the mass of the bins from k on, summed from the far end, so a tail far below the rounding of 1 keeps its digits
+    beyond = np.r_[np.cumsum(y[::-1])[::-1], 0.0]
+    up[:-1] = beyond[np.searchsorted(x, t - c[:-1], side="left")]
     down[1:] = below[np.searchsorted(x, t - c[1:], side="left")]
     per = up + down
     return PatternErrors(up, down, float(np.mean(per)), per)

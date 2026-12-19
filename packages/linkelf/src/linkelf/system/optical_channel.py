@@ -48,7 +48,7 @@ splice an :class:`~linkelf.blocks.optical.OpticalAttenuator`, and the discrete r
 every two of them: the fiber between them as its spacing, the loss of the round trip between them taken into the second reflectance,
 and no loss of the signal of its own (``through_loss=False``: each point's loss is its connection's). So a run takes the channel the
 check judged: its loss and dispersion at the lane wavelength are the check's. Not modelled: the copy's own dispersion over its extra
-round trip, copies of copies, distributed (Rayleigh) backscatter, the DGD (a :class:`~linkelf.blocks.optical.PmFiber` can add it).
+round trip, copies of copies, distributed (Rayleigh) backscatter, the DGD (:class:`~linkelf.blocks.optical.SingleModeFiber`'s ``dgd_ps`` adds it).
 
 **The link power budget** (:func:`run_link_budget`): a transmitter's OMA_outer (by default at its limit, the least the transmit table
 allows at the TDECQ given, by default the table's largest), less the channel's insertion loss (the description's largest, a value

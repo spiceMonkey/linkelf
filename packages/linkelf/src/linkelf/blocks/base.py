@@ -201,6 +201,13 @@ class Block:
     chunks, and a block is safe to hand to a worker process. :meth:`with_settings` gives a new block and this one does
     not change.
 
+    **How the engines take a block.** A block's stages run in their order: its filter on the sampled waveform, then its
+    transfer curve, sample by sample, and its noise where its stages put it. The time-domain engine runs exactly that, on the
+    signal and its noise together, so it takes any curve. The statistical engine reads a block's filter as part of the link's
+    pulse response, which holds only while every curve on the link is linear: a link with a curve that is not (an optical
+    device's, or a characterized curve given here) is refused by the statistical engine, its message naming the curved blocks,
+    and runs in the time-domain engine (the user guide's "How the time domain runs a link").
+
     Examples
     --------
     >>> from linkelf.blocks import FIRBlock
@@ -266,7 +273,8 @@ class Block:
         known = self.knobs()
         unknown = sorted(set(values) - set(known))
         if unknown:
-            raise ValueError(f"{self.name}: no knob {unknown}; it has {sorted(known)}")
+            why = getattr(self, "_no_knob_why", None)              # a block that says why it has none (a piece from data)
+            raise ValueError((why(unknown) if why is not None else None) or f"{self.name}: no knob {unknown}; it has {sorted(known)}")
         if values.get("bypass") and self.no_through():
             raise ValueError(f"{self.name} cannot be bypassed: {self.no_through()}")
         return dataclasses.replace(self, **values)
@@ -302,8 +310,8 @@ class Block:
         return ""
 
     def quiet(self) -> Self:
-        """The same block with the noise its own code draws switched off: what the statistical engine's pattern path runs for its
-        noiseless pass (:mod:`linkelf.engines.statistical.patterns`). This block draws none, so it is itself."""
+        """The same block with the noise its own code draws switched off, for a noiseless time-domain pass (a design's small-signal
+        pulse, its levels). This block draws none, so it is itself."""
         return self
 
     # the path through the block
@@ -371,6 +379,15 @@ class Block:
         One stage of each block holds the block's forward code today; the others declare what that code realizes. A
         ``transfer_curve`` that is not linear is applied where the stages list it: on the input of the stage that runs when it
         comes before it (a sampler's front end), on its output when it comes after (an amplifier's compression).
+
+        The curve acts on each sample as it is, at the grid's rate, with no oversampling before it and no filter after: the
+        harmonics and mixing products it makes above half the sample rate fold back into the band. A waveform band-limited to
+        B makes third-order products up to 3 B, so they fold where 3 B is above fs / 2 = M f_b / 2. For a tanh at the 100G
+        pluggable's driver point (2 % THD at the full swing, a 45 GHz Bessel-Thomson before it) the curve's products that
+        fold back below f_b are 5e-6 of the outer level (RMS) at 8 samples per UI, 9e-8 at 16 and none at 32, beside a
+        compression of 4.7 %: far below what
+        the grid costs the driver's own filter there (0.9 %, 0.2 % and 0.04 % against 64 samples per UI). A hard limiter, or a
+        curve on a waveform that fills the band, folds more, and wants more samples per UI.
 
         Raises
         ------

@@ -290,15 +290,28 @@ def _load_channel(ws: Workspace, args: dict):
     return out, text
 
 
-_DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter"], "description": "pam4-100g-pluggable: the link end "
-                                 "to end (default) or the transmitter alone, to the EML's light (its TDECQ setup)."},
-                        "corner": {"type": "string", "enum": ["nominal", "cold", "hot"], "description": "pam4-100g-pluggable: the EML's "
-                                   "temperature corner."},
-                        "tx_jitter": {"type": "boolean", "description": "pam4-100g-pluggable: the transmitter's jitter (default on)."},
-                        "laser_noise": {"type": "boolean", "description": "pam4-100g-pluggable: the laser's RIN and phase noise "
-                                        "(default on; off, the statistical engine's pattern walk takes seconds, not minutes)."},
-                        "ctle_index": {"type": ["integer", "null"], "description": "pam4-100g-pluggable: the CTLE's DC gain, an index "
+_DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter"], "description": "the pluggables (pam4-100g-pluggable, "
+                                 "pam4-200g-siph-pluggable) and nrz-200g-mrm-cpo: the link end to end (default) or the transmitter "
+                                 "alone, to the light at its test point (what tdecq, or nrz-200g-mrm-cpo's tdec, judges)."},
+                        "corner": {"type": "string", "enum": ["nominal", "cold", "hot", "low_laser", "low_efficiency", "slow_junction",
+                                                              "lock_red", "lock_blue", "hot_k", "mpi_worst_phase"],
+                                   "description": "pam4-100g-pluggable: the EML's temperature corner (nominal, cold, hot); "
+                                                  "pam4-200g-siph-pluggable: nominal, the laser at 70 mW (low_laser), the "
+                                                  "modulator at its least efficient (low_efficiency) or its junction slower, "
+                                                  "47 GHz at 2.5 mm (slow_junction); nrz-200g-mrm-cpo: nominal, the rings' lock "
+                                                  "10 pm off its set point to the red (lock_red) or the blue (lock_blue), the rings' "
+                                                  "self-heating at 160 pm/mW (hot_k), or the modules' reflections at their worst "
+                                                  "phase (mpi_worst_phase)."},
+                        "tx_jitter": {"type": "boolean", "description": "the pluggables and nrz-200g-mrm-cpo: the transmitter's jitter "
+                                      "(default on)."},
+                        "laser_noise": {"type": "boolean", "description": "the pluggables and nrz-200g-mrm-cpo: the laser's RIN and phase noise "
+                                        "(default on)."},
+                        "ctle_index": {"type": ["integer", "null"], "description": "the pluggables: the CTLE's DC gain, an index "
                                        "into the profile's g_DC; default the gain nearest -6 dB."},
+                        "dispersion": {"type": ["string", "null"], "enum": ["min", "max", None], "description": "pam4-200g-siph-pluggable: "
+                                       "the fiber's dispersion, the nominal fiber's (null, default) or the transmitter test's least or "
+                                       "greatest at the lane's wavelength; nrz-200g-mrm-cpo: the fiber's own (null, default) or the "
+                                       "interface's least or greatest over its length."},
                         "package_case": {"type": "integer", "minimum": 1, "description": "nrz-25g-reference: the package case, "
                                          "counted from 1 (default 2)."},
                         "length_mm": {"type": "number", "description": "nrz-25g-reference: its synthetic backplane's length, mm "
@@ -307,10 +320,21 @@ _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter
                         "interpolator": {"type": ["string", "null"], "enum": ["illustrative", None], "description": "the NRZ reference "
                                          "links: the loop's phase interpolator, 'illustrative' (the profile's code-to-phase table) or "
                                          "null (an ideal one of the profile's step)."},
-                        "samples_per_ui": {"type": ["integer", "null"], "description": "pam4-100g-pluggable's transmitter: the grid "
-                                           "(default the profile's TDECQ grid)."},
-                        "level_table": {"type": "boolean", "description": "pam4-100g-pluggable's transmitter: its level table "
-                                        "(default on)."}},
+                        "samples_per_ui": {"type": ["integer", "null"], "description": "the pluggables' and nrz-200g-mrm-cpo's "
+                                           "transmitter: the grid (default the profile's TDECQ, or TDEC, grid)."},
+                        "level_table": {"type": "boolean", "description": "the pluggables' transmitter: its level table "
+                                        "(default on)."},
+                        "neighbours": {"type": "boolean", "description": "nrz-200g-mrm-cpo's link: the group's other three lanes as "
+                                       "crosstalk at the photodiode (default on)."},
+                        "neighbour_shot_noise": {"type": "boolean", "description": "nrz-200g-mrm-cpo's link: the shot noise of the "
+                                                 "neighbours' leaked light (default on)."},
+                        "bus_rings": {"type": "boolean", "description": "nrz-200g-mrm-cpo's link: the neighbours' modulator rings on "
+                                      "the lane's light, driven by their own data (default on)."},
+                        "thermal": {"type": "boolean", "description": "nrz-200g-mrm-cpo: the rings' self-heating (default on)."},
+                        "reflections": {"type": "boolean", "description": "nrz-200g-mrm-cpo: the fiber plant's and the modules' "
+                                        "reflections (default on)."},
+                        "rin_test": {"type": "boolean", "description": "nrz-200g-mrm-cpo's transmitter: the RIN test's reflector past "
+                                     "it (default off; analysis tdec adds it by itself, at its phases)."}},
                        description="What build_link takes for the profile: its corner, its part and its variants; each design takes "
                                    "its own (describe_profile lists them).")
 
@@ -341,15 +365,25 @@ def _create_link(ws: Workspace, args: dict):
                             "from='reference'")
         d = L.DESIGNS[ref["name"]]
         options = dict(args.get("options") or {})
+        valued = ref["values"].get("corner")
+        if d.profile_corner and valued is not None and options.get("corner", valued) != valued:
+            raise ToolError(f"options give the corner {options['corner']!r} and design_values {valued!r}: give one")
         defaults = d.options()
         unknown = sorted(set(options) - set(defaults))
         if unknown:
             raise ToolError(f"{d.name} takes the options {sorted(defaults)}; not {unknown}")
+        parts = d.parts()
+        part = options.get("part") or next(iter(parts))
+        for k in sorted(set(options) - {"part", "corner"} - parts.get(part, set(options))):      # an unknown part: the builder's refusal
+            others = [q for q, takes in parts.items() if k in takes]
+            raise ToolError(f"{d.name}'s {part} does not take the option {k!r}, which its {' and its '.join(others)} takes: leave it "
+                            f"out, or build that part (options {{'part': {others[0]!r}}})")
         if "channel" in args and not d.takes_channel:
             raise ToolError(f"{d.name} builds its own channel: it takes no channel handle")
         if "channel" in args:
             _channel_known(ws, args["channel"])
         base = {"kind": "profile", "options": {**defaults, **options}, "channel": args.get("channel")}
+        ref, base = L.at_corner(ref, base)
     else:
         if "timebase" not in args or not args.get("blocks"):
             raise ToolError("from='blocks' needs timebase ({'baud_gbd', 'samples_per_ui'}) and blocks, in signal order")
@@ -460,6 +494,8 @@ def _edit_link(ws: Workspace, args: dict):
                 if base["kind"] == "blocks" and new is not None and new["family"] != "design":
                     raise ToolError(f"edit {i}: a link of blocks takes a design profile, or none")
                 ref = new
+                if base["kind"] == "profile":
+                    ref, base = L.at_corner(ref, base)
             applied.append(f"{kind}: " + (op["channel"] if kind == "swap_channel" else str(op["profile"])))
             if base["kind"] == "blocks":                 # its blocks are its own: only the profile changes
                 continue
@@ -560,9 +596,9 @@ def _run(ws: Workspace, args: dict):
         if settings_job["state"] != "finished" or not (q.folder / settings_job["job"] / "settings.json").exists():
             raise ToolError(f"settings_from {settings_job['job']}: a finished job whose result kept its settings is needed; it is "
                             f"{settings_job['state']}" + ("" if settings_job["state"] != "finished" else ", with no settings kept"))
-    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from")}
+    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test")}
     p = A.plan(ws, entry, link, analysis, engine, given, settings_job)
-    if analysis != "tdecq":                                  # the engine's own refusals, before a job (check_link's reading)
+    if analysis not in ("tdecq", "tdec"):                    # the engine's own refusals, before a job (check_link's reading)
         (conf, problems, _), _ = L.captured(L.configured, ws, record, link)
         if conf is None:
             raise ToolError(f"the link cannot be configured with its profile: {'; '.join(problems)} (check_link gives every reason)")
@@ -773,7 +809,8 @@ _OP_SCHEMA = {"oneOf": [
          "Make the link again on another channel (a standard's reference link, or a design that takes one), then its earlier edits."),
     _obj({"op": {"const": "swap_profile"}, "profile": _PROFILE_ID, "sheet": _s("A sheet profile's config sheet."),
           "values_from": {"type": "string", "enum": ["sheet", "table"]},
-          "design_values": {"type": "object", "description": "A design's values to change, by name."}},
+          "design_values": {"type": "object", "description": "A design's values to change, by name; a value ending _sparams, a "
+                            "piece as Touchstone files (as create_link's)."}},
          ["op", "profile"], "Make the link again with another profile (or the design with other values), then its earlier edits."),
 ]}
 
@@ -786,7 +823,10 @@ _JOB_ID = _s("A job's id, job-<16 hex digits>, from run.", pattern="^job-[0-9a-f
 _ESTIMATE = _obj({"seconds": _NUM_OR_NULL, "minutes": _NUM_OR_NULL, "basis": {"type": "string"}, "key": {"type": "string"},
                   "units": {"type": "number"}, "unit": {"type": "string"}}, ["seconds", "minutes", "basis", "key", "units", "unit"],
                  "How long the run is expected to take (null: no basis), and what that is based on.")
-_FIGURE = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}, "what": {"type": "string"}},
+_FIGURE = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}, "what": {"type": "string"},
+                "limits": _arr(_obj({"bound": {"type": "string", "enum": ["max", "min"]}, "limit": {"type": "number"},
+                                     "met": {"type": ["boolean", "null"]}}, ["bound", "limit", "met"]),
+                               "The rows of the interface's table that limit it, each with whether it is met (null: no verdict).")},
                ["name", "value", "unit", "what"])
 
 TOOLS = (
@@ -883,7 +923,11 @@ TOOLS = (
                    "channel": _CHANNEL, "package_case": {"type": "integer", "minimum": 1, "description": "from='reference': the "
                                                           "sheet's package case, counted from 1 (default 1)."},
                    "design_values": {"type": "object", "description": "A design's values to change, by name (describe_profile lists "
-                                     "them): {'fiber_length_m': 500}."},
+                                     "them): {'fiber_length_m': 500}. A value ending _sparams gives a piece of the design's electrical "
+                                     "chain its S-parameters from Touchstone files in place of its parametric model, cascaded in signal "
+                                     "order inside the piece: a list of absolute paths inside an allowed folder, or of {path, port_order, "
+                                     "s2p_as, f_max_hz, reverse}, each renormalized to the piece's reference; a file outside the "
+                                     "allowed folders is refused: {'host_tx_board_sparams': ['/data/board.s4p']}."},
                    "options": _DESIGN_OPTIONS,
                    "timebase": _obj({"baud_gbd": {"type": "number", "exclusiveMinimum": 0}, "ui_s": {"type": "number",
                                                                                                     "exclusiveMinimum": 0},
@@ -927,8 +971,9 @@ TOOLS = (
              False, _edit_link),
     ToolSpec("check_link", "Check a link",
              "Whether a kept link can be configured with its profile and would run in each engine, read before any run: the "
-             "statistical engine (on a standard's sheet, by its walk through the pulse, or by its symbol patterns where a curve is not "
-             "linear) and the time-domain engine (in the mode its routes need), with every reason one would refuse. Says whether a run "
+             "statistical engine (on a standard's sheet, or by its walk through the pulse; it refuses a link with a curve that is not "
+             "linear, which runs in the time domain) and the time-domain engine (in the mode its routes need), with every reason one "
+             "would refuse. Says whether a run "
              "of it is a compliance claim (a standard's reference link, its structure as made) or a design. It runs nothing.",
              _obj({"link": _LINK, "engine": {"type": "string", "enum": ["statistical", "time_domain", "both"],
                                              "description": "Default both."}}, ["link"]),
@@ -942,15 +987,20 @@ TOOLS = (
              "the estimate is based on) and its memory class; job_status follows it and get_result gives its figures. COST: a run "
              "takes from seconds to tens of minutes; one estimated above the server's threshold (ten minutes by default), or with no "
              "estimate, is refused until called again with accept_cost=true, so give the user the estimate first (estimate_only=true "
-             "gives it without starting anything). Heavy runs (up to about 9 GB: the 100G PAM4 pluggable's statistical runs with its "
-             "jitter or laser noise, a time-domain count of more than 8 million symbols) run one at a time. Analyses: ber "
+             "gives it without starting anything). Heavy runs (a time-domain count of more than 8 million symbols, whose memory grows "
+             "with its length; on nrz-200g-mrm-cpo every ber, sensitivity and jitter_transfer, and tdec above 64 samples per UI) run "
+             "one at a time. Analyses: ber "
              "(statistical: the bit error ratio from the distribution at the slicer; time_domain: errors counted with their 99 % "
-             "interval; n_symbols, seed, pattern), sensitivity (the optical designs: receiver sensitivity in OMA and power margin), "
-             "tdecq (the pluggable's transmitter), jitter_transfer and jitter_tolerance (the NRZ reference links; f_hz). A reference "
+             "interval; n_symbols, seed, pattern; an optical design runs in time_domain only), sensitivity (the optical "
+             "designs, time_domain: receiver sensitivity in OMA and power margin, counted; on nrz-200g-mrm-cpo against its "
+             "interface's limit), tdecq (a PAM4 pluggable's transmitter, time_domain), tdec (the NRZ micro-ring design's transmitter, "
+             "time_domain: TDEC, OMA - TDEC, OMA, extinction ratio, transition time, overshoot and RIN_OMA, each against its "
+             "interface's row; rin_test, seed), jitter_transfer and jitter_tolerance (the NRZ reference links; f_hz; jitter_transfer on "
+             "nrz-200g-mrm-cpo too, f_hz needed). A reference "
              "design searches its receiver first unless settings_from names a finished job whose settings to take (run the other "
              "engine at the same settings that way); a link of blocks, or one a standard's config sheet configured, runs at the "
              "settings it holds (no search). A link the engine refuses is refused before any job, with the engine's reasons.",
-             _obj({"link": _LINK, "analysis": {"type": "string", "enum": ["ber", "sensitivity", "tdecq", "jitter_transfer",
+             _obj({"link": _LINK, "analysis": {"type": "string", "enum": ["ber", "sensitivity", "tdecq", "tdec", "jitter_transfer",
                                                                           "jitter_tolerance"]},
                    "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
                    "accept_cost": {"type": "boolean", "description": "Start it even when its estimate is above the server's threshold "
@@ -958,7 +1008,11 @@ TOOLS = (
                    "estimate_only": {"type": "boolean", "description": "Give the estimate and the memory class, start nothing."},
                    "settings_from": _JOB_ID, "n_symbols": {"type": "integer", "minimum": 1000, "description": "time_domain ber: the "
                                                            "symbols counted (default 1,000,000)."},
-                   "seed": {"type": "integer", "minimum": 0, "description": "time_domain ber: the seed (default the function's)."},
+                   "seed": {"type": "integer", "minimum": 0, "description": "time_domain ber, tdec: the seed (default the "
+                            "function's)."},
+                   "rin_test": {"type": "boolean", "description": "tdec: read RIN_OMA with the interface's test reflector at eight "
+                                "phases, as its row is measured (default true, most of the run's time); false reads it with no "
+                                "reflector, reported and not judged."},
                    "pattern": _s("time_domain ber on a link of blocks or a standard's link: the stimulus's pattern (default random; "
                                  "PRBS31, PRBS13Q, SSPRQ, ...)."),
                    "f_hz": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1,
@@ -1084,7 +1138,7 @@ def call_tool(workspace: Workspace, name: str, arguments: dict | None = None) ->
     >>> with tempfile.TemporaryDirectory() as d:
     ...     r = call_tool(Workspace(d), "list_profiles", {"family": "design"})
     >>> [p["id"] for p in r.structured["profiles"]]
-    ['design/nrz-25g-reference', 'design/nrz-optical-reference', 'design/pam4-100g-pluggable']
+    ['design/nrz-25g-reference', 'design/nrz-optical-reference', 'design/pam4-100g-pluggable', 'design/pam4-200g-siph-pluggable', 'design/nrz-200g-mrm-cpo']
     """
     spec = tool(name)
     try:

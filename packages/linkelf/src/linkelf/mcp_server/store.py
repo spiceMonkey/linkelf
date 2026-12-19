@@ -361,7 +361,8 @@ class Workspace:
         return real
 
     def checked_files(self, files: Iterable[dict]) -> None:
-        """Hold each ``{"path", "sha256"}`` to the allowed folders and to its digest.
+        """Hold each ``{"path", "sha256"}`` to the allowed folders and to its digest; a file that is a design's device table says so
+        (``"what": "device table"``), for what to do once it has changed.
 
         Raises
         ------
@@ -373,6 +374,10 @@ class Workspace:
         for f in files:
             real = self.readable(f["path"])
             if file_sha256(real) != f["sha256"]:
+                if f.get("what") == "device table":
+                    raise FileChanged(f"{f['path']}, a design's device table, changed since it was recorded: make the link again with "
+                                      "create_link and the same design_values, which reads the table as it is now, or put the recorded "
+                                      "table back")
                 raise FileChanged(f"{f['path']} changed since it was recorded: load it again (load_channel, or create_link with "
                                   "the sheet) and make the link again")
 
@@ -410,7 +415,7 @@ class Workspace:
             return h
         tmp = folder / f".{h}.{os.getpid()}.tmp"
         tmp.write_text(json.dumps({"handle": h, "record": record, **beside}, ensure_ascii=True, allow_nan=False),
-                       encoding="ascii")
+                       encoding="ascii", newline="\n")
         os.replace(tmp, target)
         return h
 

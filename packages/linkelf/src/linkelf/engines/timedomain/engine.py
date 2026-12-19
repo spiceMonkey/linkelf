@@ -4,6 +4,18 @@ The engine runs a configured link (:func:`~linkelf.system.config.configure`): it
 no profile. Each block runs from its declared stages: the stage that holds its code is found once per run
 (:meth:`~linkelf.blocks.base.Block.runner`).
 
+How a link runs, in short (the user guide's "How the time domain runs a link" has it at length). The transmitter turns symbols into a
+sampled waveform, ``samples_per_ui`` samples a UI (32 by default; a run on a link with jitter below 32 warns): its levels, its FFE,
+the hold of each UI and its jitter, which moves each transition (``jitter_mode="edge"``) or each whole pulse (``"pulse"``). Each
+block then runs its stages in order on that waveform: its filter, then its transfer curve sample by sample, so a curve that is not
+linear acts on the signal and its noise as the device does; this is where a link the statistical engine refuses is judged.
+Noise is drawn where its block puts it, as a stream shaped by what follows: a photodiode's shot noise from its own current, a
+laser's RIN on its field, a TIA's input noise referred to its output, thermal noise, the clocks' jitter. The receiver samples at its
+phase or a clock recovery's, equalizes and decides, and the decisions are counted against the symbols sent, after the delay the run
+finds (``values["delay_ui"]``) and after ``skip_ui`` symbols of settling: ``values["errors"]`` with the count's dispersion beside it
+(``values["error_clustering"]``), from which :func:`~linkelf.core.analysis.measure.clustered_interval` gives the 99 % interval. A
+count with no error proves only a bound: so many bits with no error, the ratio below the interval's upper end.
+
 Each chunk of ``chunk_size`` UI: the through path's symbols (and each aggressor's, from independent
 seeds) enter the first block of their path; every block processes the chunk and passes its
 output on; an aggressor's output is added to the through path's input of the block it joins before
@@ -18,7 +30,7 @@ noise mode; a standard's slicer-referred definitions and a design's physical sou
 Closed-loop mode (``mode="closed_loop"``): loops send settings back up the chain, with chunk-delayed
 feedback. A loop is off the through path, joined by routes: it observes a block's output and sends a setting
 to a target. The clock and data recovery loop is a block,
-:class:`~linkelf.blocks.receiver.ClockRecovery`, routed to a ``Sampler(timing_input=True)`` by
+:class:`~linkelf.blocks.clock.base.ClockRecovery`, routed to a ``Sampler(timing_input=True)`` by
 ``link.add_route(cdr, sampler, "timing", latency_ui)``; it observes the block that decides, a DFE or a sequence detector
 (:class:`~linkelf.blocks.receiver.MlseDetector`), whose decisions come ``depth`` UI after their inputs: the engine
 then hands the loop each decision with its own input at the UI the decision is made, less the target's post-cursors
@@ -50,7 +62,7 @@ and the run the adaptation loops, at its start.
 A data-aided DFE (``DecisionFeedback(feedback="known")``) is given each chunk's transmitted
 symbols, in either mode. They reach only its feedback: its decisions are what is counted and what the loops read. Its
 ``known_delay_ui`` left to the engine is bound to its decisions' delay from the wiring: the cursors of the Rx FFEs before it that are
-not bypassed, a bypassed one passing its input and delaying nothing (the rule a clock recovery loop follows too).
+not bypassed, a bypassed one passing its input and delaying nothing (a clock recovery loop follows the same rule).
 
 Training schedules. A clock recovery with ``train_ui`` is given each chunk's transmitted symbols, which its detector
 reads in place of the decisions before that index; the engine binds its ``known_delay_ui`` to its decisions' delay from the wiring (the
@@ -103,30 +115,45 @@ again during the run.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses
 import time
+import warnings as _warn
 from importlib.metadata import PackageNotFoundError, version
 from typing import NamedTuple
 
 import numpy as np
 
 from linkelf.core.operators.distributions import pam_levels
-from linkelf.core.analysis.measure import error_count_add, error_count_new, symbol_delay
+from linkelf.core.analysis.measure import (alignment_correlation, error_clustering, error_count_add, error_count_new,
+                                           symbol_delay)
+from linkelf.core.analysis.sampling import hold_jitter_error, interpolation_error
 from linkelf.core.noise.phase_noise import shaper_note
+from linkelf.core.noise.streams import StreamRampWarning, ramp_left, shaped_streams
+from linkelf.core.operators.sampled_filters import discretization_error
+from linkelf.core.operators.transforms import WRAP_TAPER_FRACTION
 from linkelf.core.signal.dsp.cdr import mlse_observer_chunk, mlse_observer_new
 from linkelf.core.types import Chunk, SettingUpdate, Stimulus
 from linkelf.blocks.gain import Vga
 from linkelf.blocks.link import Link, LinkError
-from linkelf.blocks.linear import SlowCorner
-from linkelf.blocks.network import _DC_NULL_NOTE, _DC_SHELF_NOTE, NetworkSection
-from linkelf.blocks.noise import NoiseAdder, _unplaced_block_noise
-from linkelf.blocks.receiver import (AdcQuantizer, ClockRecovery, DecisionFeedback, MlseDetector, Sampler, SymbolFFE,
+from linkelf.blocks.linear import ConvolutionFIR, SlowCorner
+from linkelf.blocks.network import (_DC_NULL_NOTE, _DC_SHELF_NOTE, SECTION_DC_LIMIT, SECTION_HALF_RATE_LIMIT,
+                                    SECTION_HALF_RATE_SEARCH, SECTION_RESONANCE_OVER_BAND, SECTION_TAIL_LIMIT, NetworkSection,
+                                    _band_reads)
+from linkelf.blocks.noise import (_SAID_BY_THE_CALLER, NoiseAdder, _noise_said_by_the_caller, _unplaced_block_noise,
+                                  _warn_noise_not_taken)
+from linkelf.blocks.clock import ClockRecovery
+from linkelf.blocks.analog_dfe import AnalogDfe, _summer_notes, _summer_place_refusal
+from linkelf.blocks.receiver import (AdcQuantizer, DecisionFeedback, MlseDetector, RxPrecodingDecoder, Sampler, SymbolFFE,
                                      decision_delay_refusal, wired_decision_delay)
 from linkelf.blocks.transmitter import PamTransmitter, TxDac
 from linkelf.blocks.tx_dsp import TxPrecoder
+from linkelf.engines._jitter_account import warn_sheet_jitter, warn_untracked_jitter
 from linkelf.engines.adapters import limit_warning, _loop_warnings, _one_loop, settle_adaptation
 from linkelf.engines.base import Engine, EngineOptions, Provenance, Result, _polarity_note
 from linkelf.engines.timedomain import solvers as _solvers  # noqa: F401  (registers the reference equalizers)
+from linkelf.engines.timedomain._locked import locked_clocks as _locked_clocks
 from linkelf.engines.timedomain.symbols import symbol_source_new, symbol_source_read
 
 __all__ = ["TimeDomainEngine", "VALIDATED_AGAINST"]
@@ -146,16 +173,19 @@ def _linkelf_version() -> str:
 #: the name of a probe that means the signal at its point, not one of a block's observables
 _SIGNAL = (None, "out", "output", "in")
 
-#: the blocks whose process view realizes what their ``noise`` declares; on any other block it reaches no run
+#: the blocks whose process view realizes what their ``noise`` declares; on any other block it reaches no run, but for a block that
+#: says it draws its own (``realizes_noise``: a CTLE)
 _REALIZES_NOISE = (AdcQuantizer, NoiseAdder, PamTransmitter, Sampler, TxDac, Vga)
 
 
 def _unrealized_noise(link: Link) -> list[str]:
     """A warning per block whose ``noise`` this run leaves out. Each source could be realized, as a declaration or by
-    a :class:`~linkelf.blocks.noise.NoiseAdder`, so this is a warning and not a refusal."""
+    a :class:`~linkelf.blocks.noise.NoiseAdder`, so this is a warning and not a refusal: in the result's
+    ``provenance.warnings``, and raised as a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning`."""
     return [f"{n}: its process view does not realize the noise it declares ({', '.join(s.source_id for s in el.noise)}), "
-            "so this run leaves it out; give it to run(noise=...) or a NoiseAdder"
-            for n, el in link.blocks.items() if getattr(el, "noise", ()) and not isinstance(el, _REALIZES_NOISE)]
+            "so this run leaves it out; give it to configure(link, ..., noise=...) or to a NoiseAdder after the block"
+            for n, el in link.blocks.items() if getattr(el, "noise", ()) and not isinstance(el, _REALIZES_NOISE)
+            and not getattr(el, "realizes_noise", False)]
 
 
 def _shaper_notes(link: Link) -> list[str]:
@@ -171,10 +201,545 @@ def _auto_chunk_size(link: Link) -> int:
     Any size gives the same result; this one keeps per-chunk overhead and FFT cost low."""
     longest = 0
     for el in link.blocks.values():
-        taps = getattr(el, "taps", None)
+        wave = getattr(el, "waveform_taps", None)                   # an analog FFE's line on the waveform
+        taps = wave() if callable(wave) else getattr(el, "taps", None)
         if taps is not None and getattr(el, "timebase", None) is not None:
             longest = max(longest, int(np.ceil(np.size(taps) / el.timebase.samples_per_ui)))
     return int(np.clip(4 * longest, 1024, 16384))
+
+
+#: the delay search's margin past the latency the wiring implies, UI: the rational filters' group delays and
+#: what a response's main part lies after its largest tap
+_DELAY_MARGIN_UI = 64
+#: a run warns that its delay may not have been found when the decided levels correlate with the levels sent, at the delay it
+#: found, below this (decisions that follow the symbols at an SER of a half still correlate above 0.3), or when its symbol error
+#: ratio is within a tenth of 1 - 1 / L, what decisions that do not follow the symbols give
+_WEAK_CORRELATION = 0.2
+_BLIND_SER_FRACTION = 0.9
+#: the default ``skip_ui``'s floor, and the time constants of a loop or a slow corner it waits
+_SKIP_FLOOR_UI = 1000
+_SETTLING_TIME_CONSTANTS = 5.0
+
+
+def _late_tap(taps) -> int:
+    """Where a sample-rate FIR's main response can lie at the latest: its last tap of at least half its largest magnitude."""
+    level = np.abs(np.asarray(taps))
+    return int(np.flatnonzero(level >= 0.5 * level.max())[-1]) if level.size and level.max() > 0 else 0
+
+
+def _wired_latency_ui(link: Link) -> int:
+    """The latency of the decisions that the link's own delays imply, in UI: what the delay search must reach.
+
+    Added along the through path, for each block not bypassed: a transmitter's hold delay, its edge filter and its FFE's taps;
+    a sample-rate FIR (a network section, a :class:`~linkelf.blocks.fir.ConvolutionFIR`, a fiber) up to its last tap of at least
+    half its largest; a block's declared ``delay_samples`` and ``latency_samples``; a symbol-spaced FFE's taps; a sequence
+    detector's depth; less the sampler's ``phase_samples``, which counts from the start of the run. An estimate from above for
+    FIRs, and none for a rational filter's group delay, which the search's margin holds."""
+    samples, ui, m = 0.0, 0.0, 1
+    for name in link.through:
+        el = link.blocks[name]
+        m = el.timebase.samples_per_ui if getattr(el, "timebase", None) is not None else m
+        if el.bypass:
+            continue
+        samples += float(getattr(el, "latency_samples", 0) or 0)
+        if isinstance(el, PamTransmitter):
+            samples += el.delay_samples + _late_tap(el.edge.taps)
+            ui += el.ffe_taps.size - 1
+        elif isinstance(el, Sampler):
+            samples -= float(el.phase_samples)
+        elif isinstance(el, SymbolFFE):
+            ui += max(np.size(el.taps) - 1, 0)
+        elif isinstance(el, MlseDetector):
+            ui += int(el.depth)
+        elif isinstance(el, DecisionFeedback):
+            pass
+        else:
+            wave = getattr(el, "waveform_taps", None)               # an analog FFE's line on the waveform
+            taps = wave() if callable(wave) else getattr(el, "taps", None)
+            delay = getattr(el, "delay_samples", None)
+            if taps is not None and np.ndim(taps) == 1 and np.size(taps) > 1:
+                samples += _late_tap(taps)
+            elif callable(delay):
+                samples += float(delay())
+            elif isinstance(delay, (int, float)):
+                samples += float(delay)
+            elif getattr(el, "n_taps", None):
+                samples += float(el.n_taps)
+    return int(np.ceil(max(samples, 0.0) / m + ui))
+
+
+def _delay_reach_ui(link: Link, n_ui: int) -> tuple[int, int]:
+    """The largest latency a run searches by default, and the wiring's own: a quarter of the run at most 1,024 UI,
+    as before, or, where the link's own delays imply more, that latency with :data:`_DELAY_MARGIN_UI`, at most half the run."""
+    floor = min(1024, max(1, n_ui // 4))
+    wired = _wired_latency_ui(link)
+    return max(floor, min(wired + _DELAY_MARGIN_UI, max(1, n_ui // 2))), wired
+
+
+def _feedback_span_ui(link: Link) -> int:
+    """The span within which two symbol errors are one error event: the memory of what propagates an error on
+    the through path, a DFE's taps, a sequence detector's target, and one UI for a precoder or its decoder; 0 with none."""
+    span = 0
+    for name in link.through:
+        el = link.blocks[name]
+        if el.bypass:
+            continue
+        if isinstance(el, (DecisionFeedback, MlseDetector)):
+            span = max(span, int(getattr(el, "feedback_span_ui", np.size(el.taps))))    # an analog DFE's residue too
+        if isinstance(el, RxPrecodingDecoder) or getattr(el, "precodes", False):
+            span = max(span, 1)
+    return span
+
+
+def _settling_ui(link: Link, loop) -> tuple[int, list[str]]:
+    """The link's settling that a run can know, in UI, and what it is made of: the FIRs on the waveform's paths to
+    fill, their spans summed along each path and the longest path's taken (a cascade's memory: the UIs before it is full see none of
+    the symbols before the run; an aggressor's path its own FIRs and the through path's from where it joins, where the longest FIR alone was taken), then the longest of a training schedule's
+    length, a clock recovery's lock from its model through its contract (:meth:`~linkelf.blocks.clock.base.ClockRecovery.settling_ui`, :data:`_SETTLING_TIME_CONSTANTS` time constants of the loop's
+    slowest closed-loop pole at its design gain, after its start) and a slow corner's (``tau``, as many time constants): their sum,
+    since a loop locks on the signal the filled FIRs give. A Live adaptation's convergence
+    is not known before the run and is not counted."""
+    fills, settles = [], []
+    for name, el in link.blocks.items():
+        if el.bypass:
+            continue
+        if getattr(el, "train_ui", None):
+            settles.append((int(el.train_ui), f"{name}'s training of {int(el.train_ui)} UI"))
+        if isinstance(el, SlowCorner):
+            tau = float(el.coupling.tau_s) / el.timebase.ui_s
+            settles.append((int(np.ceil(_SETTLING_TIME_CONSTANTS * tau)), f"{name}'s corner ({_SETTLING_TIME_CONSTANTS:g} tau of {tau:.4g} UI)"))
+        if isinstance(el, (ConvolutionFIR, NetworkSection)):                   # its span fills with the run's own symbols
+            span = int(np.ceil(np.size(el.taps) / el.timebase.samples_per_ui))
+            fills.append((span, name))
+    for lp in loop["loops"] if loop is not None else ():
+        cdr = link.blocks.get(lp["source"])
+        if isinstance(cdr, ClockRecovery):                                     # its lock from its model
+            n, why = cdr.settling_ui()
+            if n > 0:
+                settles.append((n, why))
+    if not fills and not settles:
+        return 0, []
+    fill = (0, "")
+    if fills:
+        spans = {name: n for n, name in fills}
+        through = list(link.through)
+        paths = [through] + [list(a.blocks) + through[through.index(a.join_before):] for a in link.aggressors
+                             if a.join_before in through]
+        paths += [[name] for name in spans if not any(name in q for q in paths)]           # an FIR on no path: its own span
+        on = max(([(spans[b], b) for b in q if b in spans] for q in paths), key=lambda q: sum(n for n, _ in q))
+        total = sum(n for n, _ in on)
+        fill = (total, f"{on[0][1]}'s FIR of {on[0][0]} UI" if len(on) == 1 else
+                f"the FIRs' spans of {total} UI ({', '.join(f'{b} {n} UI' for n, b in on)})")
+    settle = max(settles, default=(0, ""))
+    words = " after ".join(w for _, w in (settle, fill) if w)
+    return fill[0] + settle[0], [words]
+
+
+def _update_ui(block) -> int:
+    """A loop block's update interval, UI: a clock recovery's from its model, an adapter's its own."""
+    return int(block.loop_design().update_ui) if isinstance(block, ClockRecovery) else int(block.update_ui)
+
+
+def _loop_drift(link: Link, lp: dict, ui) -> np.ndarray:
+    """The drift a clock recovery's phase follows at the UIs ``ui`` (for its lock report): the transmitter's
+    frequency offset and spread spectrum less the sampler's, summed UI by UI, as the walk's
+    :func:`~linkelf.engines.statistical.walk.clock_rotation` signs them (0 at UI 0)."""
+    from linkelf.core.analysis.clock_path import _drift_ui
+    from linkelf.core.noise.jitter import FrequencyOffset, SpreadSpectrum
+
+    targets = {t["target"] for t in lp.get("targets", ())}
+    ppm, spread = 0.0, []
+    for name, el in link.blocks.items():
+        sign = 1.0 if isinstance(el, PamTransmitter) and name in link.through else -1.0 if name in targets else 0.0
+        if not sign or el.bypass:
+            continue
+        for lv in getattr(el, "jitter_extra", ()):
+            if isinstance(lv, FrequencyOffset):
+                ppm += sign * lv.ppm
+            elif isinstance(lv, SpreadSpectrum):
+                spread.append((sign, lv))
+    ui = np.asarray(ui, dtype=np.int64)
+    if not ppm and not spread or ui.size == 0:
+        return np.zeros(ui.size)
+    f_b = 1.0 / link.blocks[next(iter(targets))].timebase.ui_s
+    return _drift_ui(ppm, spread, f_b, int(ui.max()) + 1)[np.clip(ui, 0, None)]
+
+
+def _counted_before_lock(locks: dict, first_k: int, skip_ui) -> list[str]:
+    """A warning per clock recovery whose lock report finds it locked after the count began, or never: the count
+    holds its acquisition, or where it slipped the UIs off its lock about its last slip."""
+    out = []
+    for name, r in locks.items():
+        if r.lock_ui is None:
+            out.append(f"{name}: its loop did not stay locked in the run ({r.slips} slip(s); its lock report, values['loops'][{name!r}]"
+                       f"['lock']), so the count holds UIs off its lock; run more symbols, or look at the loop's design")
+        elif r.lock_ui > first_k:
+            said = "the default skip_ui" if skip_ui is None else f"skip_ui={int(skip_ui)}"
+            if r.slips:                         # it slipped, then held: the count holds the slips, not only an acquisition (nit 6)
+                out.append(f"{name}: its loop slipped {r.slips} time(s) in the run and held again only from UI {r.lock_ui} (its lock "
+                           f"report), after the count began at UI {first_k} ({said}): the count holds the UIs off its lock about its "
+                           f"last slip; give skip_ui of at least {r.lock_ui}, or look at the loop's design")
+            else:
+                out.append(f"{name}: its loop locked at UI {r.lock_ui} (its lock report), after the count began at UI {first_k} "
+                           f"({said}): the count holds its acquisition; give skip_ui of at least {r.lock_ui}")
+    return out
+
+
+def _stream_ramp_ui(link: Link, states: dict) -> tuple[int, str]:
+    """The longest shaped stream's ramp-in, in UI, and whose: each block's shaped Gaussian streams
+    (:func:`~linkelf.core.noise.streams.shaped_streams`), each one's values before it is stationary
+    (:func:`~linkelf.core.noise.streams.ramp_left`), its filter's size less one: UIs where the stream is read once per UI (a jitter
+    stream, a block that gives samples, such as a :class:`~linkelf.blocks.noise.NoiseAdder` of ``kind="samples"``), samples over
+    the samples per UI where it is read once per sample. A bypassed block's streams are not read (a quiet pass's noise blocks)."""
+    best, who = 0, ""
+    for name, st in states.items():
+        el = link.loop(name)
+        if getattr(el, "bypass", False):
+            continue
+        tb = getattr(el, "timebase", None)
+        m = int(tb.samples_per_ui) if tb is not None else 1
+        per_ui = getattr(el, "output_kind", None) == "samples"
+        for path, s in shaped_streams(st):
+            left = ramp_left(s)
+            if not left:
+                continue
+            ui = left if per_ui or "jitter" in path else -(-left // m)
+            if ui > best:
+                kind = "jitter" if "jitter" in path else "noise"
+                best, who = ui, f"{name}'s shaped {kind} stream fills its filter over its first {ui} UI"
+    return best, who
+
+
+def _clipped_jitter_notes(link: Link, clip_log: dict) -> list[str]:
+    """A warning per transmitter or open-loop sampler whose jitter was clipped at its ``max_offset_ui``, with the
+    UIs clipped and their fraction: the tails of its jitter beyond the limit were not applied."""
+    out = []
+    for name, lg in clip_log.items():
+        if lg["clipped"]:
+            el = link.blocks[name]
+            what = "sampling offset" if isinstance(el, Sampler) else "jitter"
+            out.append(f"{name}: its {what} went beyond max_offset_ui ({float(el.max_offset_ui):g} UI) in {lg['clipped']} of "
+                       f"{lg['ui']} UIs ({lg['clipped'] / max(lg['ui'], 1):.3g} of them) and was clipped there, so the jitter applied "
+                       "is less than declared; give the block a larger max_offset_ui")
+    return out
+
+
+def _keep_slips(log: dict, res) -> None:
+    """A wrapping sampler's slips in one step (:class:`~linkelf.blocks.receiver.Sampler`'s ``offset_wrap``): the UIs at
+    which the whole UIs taken off its offset changed, and by how many, kept in ``log["slips"]``. Nothing where it does not wrap."""
+    got = res.observables.get("slips")
+    if got is None:
+        return
+    first, steps = int(got[0]), np.asarray(got[1], dtype=np.int64)
+    at = np.flatnonzero(steps)
+    log.setdefault("slips", []).append(np.c_[first + at, steps[at]].astype(np.int64))
+
+
+def _slip_rows(log: dict) -> np.ndarray:
+    """The slips a run's log kept, rows ``(ui, step)``."""
+    rows = log.get("slips") or []
+    return np.concatenate(rows) if rows else np.zeros((0, 2), dtype=np.int64)
+
+
+def _slip_notes(name: str, rows: np.ndarray) -> list[str]:
+    """A warning for a wrapping sampler whose offset crossed the point half a UI from its phase: how often, where
+    first and last, and the net whole UIs."""
+    if not rows.size:
+        return []
+    return [f"{name}: its offset wrapped at {rows.shape[0]} UIs (from UI {int(rows[0, 0])} to {int(rows[-1, 0])}, net "
+            f"{int(np.sum(rows[:, 1])):+d} UI): the sampling instant crossed the point half a UI from its phase, a cycle slip, "
+            "each crossing counted (a loop's lock report counts its net slips)"]
+
+
+#: the share of its variance the noise at a sampler keeps at instants between samples, below which a run says so
+_KEPT_BETWEEN = 0.9
+
+
+def _kept_between_samples(f_hz, psd, sample_rate_hz, interp, at=None) -> float:
+    """The share of a noise's variance that reading between samples keeps: the interpolation's power response over the instants ``at``
+    (fractions of a sample; None: spread evenly), over the density ``psd``."""
+    u = (np.arange(16) + 0.5) / 16 if at is None else np.atleast_1d(np.asarray(at, dtype=float) % 1.0)
+    rows = ([1 - u, u], [0, 1]) if interp == "linear" else (
+        [-u * (u - 1) * (u - 2) / 6, (u + 1) * (u - 1) * (u - 2) / 2, -(u + 1) * u * (u - 2) / 2, (u + 1) * u * (u - 1) / 6], [-1, 0, 1, 2])
+    w = 2 * np.pi * np.asarray(f_hz, dtype=float) / sample_rate_hz
+    power = np.mean(np.abs(sum(c[:, None] * np.exp(1j * w * k)[None, :] for c, k in zip(*rows))) ** 2, axis=0)
+    total = float(np.trapezoid(psd, f_hz))
+    return float(np.trapezoid(psd * power, f_hz)) / total if total > 0 else 1.0
+
+
+def _noise_between_samples_notes(link: Link) -> list[str]:
+    """A warning where the noise at a sampler runs up to half the sample rate and the sampler reads between samples, which cuts it
+    (the :class:`~linkelf.blocks.receiver.Sampler` page): one per run. Nothing is said where the path to the sampler is not linear."""
+    from linkelf.blocks.paths import carried_psd, path_stages
+
+    name, smp = next(((n, b) for n, b in link.blocks.items() if isinstance(b, Sampler)), (None, None))
+    if smp is None:
+        return []
+    fraction = float(smp.phase_samples) % 1.0
+    timed = smp.has_jitter or smp.timing_input
+    if not timed and not fraction:
+        return []
+    fs = smp.timebase.samples_per_ui / smp.timebase.ui_s
+    f = np.linspace(0.0, fs / 2, 1025)
+    try:
+        psd = carried_psd(path_stages(link)[0], f)[0]
+    except (NotImplementedError, ValueError):
+        return []
+    kept = _kept_between_samples(f, psd, fs, smp.interp, None if timed else fraction)
+    if kept >= _KEPT_BETWEEN:
+        return []
+    why = "a clock recovery moves its instant" if smp.timing_input else "its jitter moves its instant" if smp.has_jitter else \
+        f"its phase lies {fraction:g} of a sample past the grid"
+    return [f"{name}: the noise at its input runs up to half the sample rate, and it reads between samples ({why}), where its "
+            f"{smp.interp} interpolation keeps {kept:.2f} of that noise's variance: the run has less noise than the sources state, and than "
+            "the statistical engine takes. Band-limit the source (flat to the symbol rate, it keeps all but a few thousandths), or give a "
+            "noise meant as white at the decision on the samples (NoiseAdder(kind='samples'))"]
+
+
+def _edge_jitter_notes(link: Link) -> list[str]:
+    """A warning per transmitter in pulse mode that is given jitter defined on edges: a duty-cycle distortion, lanes' skew
+    or a driver's data-dependent jitter. Pulse mode moves each symbol's whole pulse, so an edge moves by the mean of its two
+    neighbours' offsets: an even-odd offset of +-pp/2 then moves no edge (it leaves gaps and overlaps instead), and a DDJ's
+    edge moves by half of what its coefficients say."""
+    from linkelf.core.noise.jitter import DutyCycle, LaneSkew
+
+    out = []
+    for name, el in link.blocks.items():
+        if not isinstance(el, PamTransmitter) or el.disabled or el.jitter_mode != "pulse":
+            continue
+        given = (["a duty-cycle distortion (DutyCycle)"] if any(isinstance(x, DutyCycle) for x in el.jitter_extra) else []) + \
+                (["interleaved lanes' skew (LaneSkew)"] if any(isinstance(x, LaneSkew) for x in el.jitter_extra) else []) + \
+                (["a driver's data-dependent jitter (ddj_ui)"] if el.ddj_ui else [])
+        if given:
+            out.append(f"{name}: {' and '.join(given)} acts on edges, and jitter_mode='pulse' moves whole pulses, an edge by the "
+                       "mean of its two symbols' offsets where the transition is symmetric: a duty-cycle distortion then moves no "
+                       "edge between symmetric levels (and twice its value between an outer PAM4 level and its neighbour) and a DDJ "
+                       "about half; use jitter_mode='edge' for jitter defined on edges")
+    return out
+
+
+#: below this many samples per UI a run whose link carries jitter warns of what its grid costs
+LOW_SAMPLES_PER_UI = 32
+#: the grid note's pulse fit on a link with no linear path: the UI of waveform a run keeps for it at most, the
+#: least it fits, the pulse's length in UI and how many of those lie before the symbol's own
+_GRID_KEEP_UI = 12000
+_GRID_FIT_MIN_UI = 2000
+_GRID_FIT_UI = 16
+_GRID_FIT_PRE_UI = 5
+
+
+def _grid_probe(link: Link) -> str | None:
+    """The block whose output a run keeps for the grid note: the one before the sampler, on a through path whose
+    pulse the blocks' linear views do not give (a block with none: a modulator, a photodiode) and that carries a transmitter's
+    jitter or a sampler that reads between samples. None: the linear path gives the pulse, or no note is due."""
+    from linkelf.blocks.paths import _spanned, path_stages
+
+    names = [n for n in link.through if not link.blocks[n].bypass]
+    through = [link.blocks[n] for n in names]
+    tx = next((el for el in through if isinstance(el, PamTransmitter) and el.has_jitter and not el.disabled), None)
+    at = next((i for i, el in enumerate(through) if isinstance(el, Sampler)), None)
+    if at is None or at == 0 or (tx is None and not (through[at].has_jitter or through[at].timing_input)):
+        return None
+    try:
+        tb = through[0].timebase
+        # whether the views give a pulse at all: over the FIRs' own span, as :func:`_grid_cost` forms it, and with no
+        # PulseSpanWarning from a run that forms no statistical pulse (the span is a statistical run's)
+        _spanned(path_stages(link, curves="any")[0], 1.0 / tb.ui_s, int(tb.samples_per_ui), span_ui="firs")
+    except (NotImplementedError, ValueError, AttributeError, KeyError, TypeError, IndexError, ZeroDivisionError):
+        return names[at - 1]
+    return None
+
+
+def _fitted_pulse(wave, first, symbols, n_levels: int, m: int, smp) -> tuple[np.ndarray, int | None, int]:
+    """The pulse a run's own waveform holds at the sampler's input, where the link has no linear path: a least-
+    squares fit of :data:`_GRID_FIT_UI` UI of pulse, :data:`_GRID_FIT_PRE_UI` of them before the symbol's own, to the symbols sent
+    (:func:`~linkelf.core.signal.dsp.adapt.linear_fit_pulse`), the waveform's mean taken off and the link's delay found by
+    correlation. A curve's compression is in the fit as the slope the symbols see on average. Returns the pulse for a level of
+    1, the sample the sampler reads (None: its phase is not on the pulse's main lobe) and the UI fitted."""
+    from linkelf.core.signal.dsp.adapt import linear_fit_pulse
+
+    y = np.asarray(wave, dtype=float)
+    lead = (-int(first)) % m                                         # to a UI boundary of the run's grid
+    k0 = (int(first) + lead) // m
+    n_ui = (y.size - lead) // m
+    x = pam_levels(n_levels)[np.asarray(symbols[k0: k0 + n_ui]).astype(np.int64)]
+    n_ui = min(n_ui, x.size)
+    if n_ui < _GRID_FIT_MIN_UI:
+        raise ValueError(f"the run is shorter than the {_GRID_FIT_MIN_UI} UI a pulse fit needs")
+    y = y[lead: lead + n_ui * m].reshape(n_ui, m)
+    y = y - y[n_ui // 4:].mean()                                     # an optical level has a mean; the start settles
+    phase = int(np.argmax(y[n_ui // 4:].std(axis=0)))
+    delay = symbol_delay(y[:, phase], x[:n_ui], n_ui // 2)
+    start = max(delay, 0) + n_ui // 4                                # the fit's first UI: past the start's settling
+    fit = linear_fit_pulse(y[start:].ravel(), x[start - delay: n_ui - delay], m, _GRID_FIT_UI, _GRID_FIT_PRE_UI)
+    pulse = np.asarray(fit.pulse, dtype=float)
+    if pulse[int(np.argmax(np.abs(pulse)))] < 0:
+        pulse = -pulse                                               # an inverting link: the estimates are of sizes
+    ui = int(round(float(smp.phase_samples))) % m                    # the sampler's phase in the UI
+    rows = pulse.reshape(_GRID_FIT_UI, m)[:, ui]
+    at = int(np.argmax(np.abs(rows))) * m + ui
+    if abs(pulse[at]) < 0.5 * np.max(np.abs(pulse)):
+        at = None
+    return pulse, at, n_ui - start
+
+
+def _section_dc_note(name: str, t, section) -> str:
+    """A run's note of a section whose FIR's DC gain is off (:class:`~linkelf.blocks.network.SectionTruncation`). Where the cut's
+    share of the response's largest gain is above the limit, the note, as it was, with the FIR against H(0)
+    added where that reads otherwise. Where only the FIR against H(0) is, that, with its part from the cut and
+    the rest, and why the cut's share read small."""
+    cut = f"a threshold of {t.threshold:g} of the peak{f', a limit of {t.limit_ui:g} UI' if t.limit_cut else ''}"
+    h0, norm, largest = section._dc_scales()
+    of_cut = -t.dc_shortfall * largest / norm if norm > 0 else 0.0              # the dropped samples, in dc_error's share
+    side = "over" if t.dc_error > 0 else "short"
+    late = (f", the {t.unfolded_samples} samples at the record's end among them, which the fold could not take as a precursor "
+            "wrapped from before time 0" if t.unfolded_samples else "")
+    if abs(t.dc_shortfall) > SECTION_DC_LIMIT:
+        said = (f"{name}: the cut of its impulse response ({cut}) leaves its FIR's DC gain {abs(t.dc_shortfall):.2g} of "
+                f"the response's largest gain {'short' if t.dc_shortfall > 0 else 'over'}, above {SECTION_DC_LIMIT:g} (a slow "
+                "tail, small sample by sample and not in sum): a constant level, and content below about 1 / (the FIR's "
+                f"length, {t.length_ui:.0f} UI), read off by that share; a link that is AC coupled after the section is "
+                "unaffected. A lower section_truncation_threshold or a longer section_truncation_length_ui keeps more of the "
+                "response")
+        if abs(abs(t.dc_error) - abs(t.dc_shortfall)) > 0.1 * abs(t.dc_shortfall):
+            said += f". Against the response's H(0), {h0:.4g}, the FIR's DC gain is {abs(t.dc_error):.2g} {side}{late}"
+        return said
+    said = (f"{name}: its FIR's DC gain, the sum of its taps ({float(np.sum(section.taps)):.4g}), is {abs(t.dc_error):.2g} of the "
+            f"response's H(0), {h0:.4g}, {side}, above {SECTION_DC_LIMIT:g}: a constant level, and content below about 1 / (the "
+            f"FIR's length, {t.length_ui:.0f} UI), read {'high' if t.dc_error > 0 else 'low'} by that share; a link that is AC "
+            "coupled after the section is unaffected")
+    if largest > (1.0 + SECTION_DC_LIMIT) * h0 > 0:
+        said += (f". The response peaks at {largest / h0:.3g} times its H(0), so the cut's share of its largest gain, "
+                 f"{abs(t.dc_shortfall):.2g}, reads that many times smaller")
+    cut_part = abs(of_cut) > 0.5 * SECTION_DC_LIMIT
+    if cut_part:
+        said += f". Of it, {of_cut:+.2g} comes from the samples the cut of its impulse response ({cut}) dropped{late}"
+    rest = t.dc_error - of_cut
+    if abs(rest) > 0.5 * SECTION_DC_LIMIT:
+        said += (f". {'The rest' if cut_part else 'It'}, {rest:+.2g}, is the record's own: H(f) as the section's rules carry it to "
+                 "DC, of which the record keeps the real part")
+    if t.unfolded_samples:
+        return said + (". What the fold could not take is a response the grid does not hold: more samples per UI hold it "
+                       "(TimeBase.samples_per_ui; a design profile's samples_per_ui)")
+    return said + (". A lower section_truncation_threshold or a longer section_truncation_length_ui keeps more of the response"
+                   if cut_part else "")
+
+
+def _section_half_rate_note(name: str, t, section) -> str:
+    """A run's note of a section with a resonance near half the sample rate: where, how large, what it does to
+    the FIR, and the fewest samples per UI that would hold it
+    (:meth:`~linkelf.blocks.network.NetworkSection.half_rate_clearance`)."""
+    m, f_b = int(section.timebase.samples_per_ui), 1.0 / section.timebase.ui_s
+    half = 0.5 / section.timebase.dt_s
+    largest, peak, at = _band_reads(*section._read_to(2.0 * half), half, f_b)[2:]
+    top = (f"the top eighth of the band to half the sample rate ({(1.0 - WRAP_TAPER_FRACTION) * half / 1e9:.4g} to "
+           f"{half / 1e9:.4g} GHz at {m} samples per UI)")
+    said = (f"{name}: its response peaks at {peak:.3g}, at {at / 1e9:.4g} GHz, {t.peak_over_band:.3g} times the larger of its largest "
+            f"up to the symbol rate and its value at twice the half rate; "
+            + (f"its largest gain to the half rate, {largest:.3g}, lies in {top}" if t.half_rate_share >= 0.995 else
+               f"over {top} it reaches {t.half_rate_share:.2g} of its largest gain to the half rate, {largest:.3g}, above "
+               f"{SECTION_HALF_RATE_LIMIT:g}")
+            + ": a resonance near the half rate, and the sample rate is too low for this section's response. Its FIR is made of "
+            "H(f) up to the half rate, where the response is still large: ")
+    said += (f"what rings before time 0 wraps to the record's end, and the fold could not take its {t.unfolded_samples} samples there "
+             "as a precursor, so the record is used as it is, off the response at DC and near the half rate"
+             if t.unfolded_samples else
+             "the fold tapers the band's top eighth, which takes off the gain the response has there")
+    clear = section.half_rate_clearance()
+    if clear is None:
+        return said + (f". No rate up to {SECTION_HALF_RATE_SEARCH} samples per UI brings it under {SECTION_HALF_RATE_LIMIT:g}: "
+                       "the response does not fall from its resonance")
+    return said + (f". At {clear} samples per UI the band's top eighth holds under {SECTION_HALF_RATE_LIMIT:g} of its largest gain: "
+                   f"run at {clear} or more (TimeBase.samples_per_ui; a design profile's samples_per_ui)")
+
+
+def _grid_cost(link: Link, n_levels: int, measured=None) -> tuple[str | None, bool]:
+    """What the run's samples per UI cost its jitter and its filters: a note for the result's provenance, and
+    whether to warn. ``(None, False)`` where the through path carries no transmitter jitter and its sampler neither a jitter
+    nor a clock recovery's phase (a sampler timed by a loop reads between samples whether or not a jitter is declared).
+
+    The transmitter's hold places an offset between samples by a linear blend and the sampler reads between them by its
+    interpolator: :func:`~linkelf.core.analysis.sampling.hold_jitter_error` and
+    :func:`~linkelf.core.analysis.sampling.interpolation_error` on the path's own pulse (its filters as the run realizes them, its
+    curves left out, over its FIRs' own span, ``span_ui="firs"``, or over the span that follows the link where a delay longer than that folds back into it; no ``PulseSpanWarning`` is raised), read at the sampler's phase. Where the blocks' linear views give no pulse (a block with none: a modulator,
+    a photodiode, where a curved link runs), the pulse is the one fitted to the run's own waveform at the sampler's input,
+    ``measured`` (:func:`_grid_probe`'s block's output as ``(first sample, waveform, symbols sent)``; :func:`_fitted_pulse`), and
+    the note says so. Rational filters run by the bilinear transform: their worst gain error up to
+    f_b / 2 (:func:`~linkelf.core.operators.sampled_filters.discretization_error`). Warned below :data:`LOW_SAMPLES_PER_UI`."""
+    from linkelf.blocks.paths import _is_rational, _own_sections, _spanned, _zpks, path_stages, sampling_sample
+    from linkelf.blocks.stages import Filter
+
+    through = [link.blocks[n] for n in link.through if not link.blocks[n].bypass]
+    tx = next((el for el in through if isinstance(el, PamTransmitter) and el.has_jitter and not el.disabled), None)
+    smp = next((el for el in through if isinstance(el, Sampler)), None)
+    if tx is None and (smp is None or not (smp.has_jitter or smp.timing_input)):     # a clock recovery moves the phase too
+        return None, False
+    tb = through[0].timebase
+    m, f_b = int(tb.samples_per_ui), 1.0 / tb.ui_s
+    parts = []
+    basis = ""
+    try:
+        at = None
+        try:
+            path = path_stages(link, curves="any")[0]
+            # the estimate's pulse over the path's FIRs' own span, the pulse the estimate was checked on: the span
+            # a statistical run follows the link over is not asked for here, nor a PulseSpanWarning raised,
+            # since the time domain runs the filters themselves. Where a delay longer than that span folds the pulse back into
+            # it the pulse formed is not the path's, and the estimate takes the span that follows the link
+            _, pulse, ptx, span = _spanned(path, f_b, m, span_ui="firs")
+            if span.left_sum >= 1.0:
+                _, pulse, ptx, span = _spanned(path, f_b, m)
+            if smp is not None and ptx is not None:
+                at = sampling_sample(smp, ptx, 0)
+                if not 0 <= at < pulse.size or abs(pulse[at]) < 0.5 * np.max(np.abs(pulse)):
+                    at = None                                           # a phase the pulse does not hold: its largest sample
+        except (NotImplementedError, ValueError, AttributeError, KeyError, TypeError, IndexError, ZeroDivisionError) as why:
+            if measured is None or smp is None:
+                raise
+            pulse, at, fitted = _fitted_pulse(measured[1], measured[0], measured[2], n_levels, m, smp)
+            # a block's own refusal reads as it is; anything else is a view that is not one real waveform's (an optical field)
+            reason = str(why) if isinstance(why, NotImplementedError) else ("a block's linear view on this path is not of one real "
+                                                                           "waveform: an optical field, a square-law detector")
+            basis = (f" These are read on the pulse fitted by least squares to the run's own waveform at {smp.name}'s input "
+                     f"({fitted} UI, {_GRID_FIT_UI} UI of pulse; a curve as the slope the symbols see on average), since the blocks' "
+                     f"linear views give none ({reason})")
+        if tx is not None:
+            sigma = float(np.hypot(tx.jitter_rj_ui, tx.jitter_dd_ui))
+            e = hold_jitter_error(pulse, m, sigma, n_levels=n_levels, mode=tx.jitter_mode, cursor=at)
+            said = (f"{tx.name}'s jitter ({tx.jitter_mode} mode"
+                    + (f", {sigma:.3g} UI RMS of random and dual-Dirac" if sigma else ", no random or dual-Dirac term") + ") is placed "
+                    "between samples by a linear blend: ")
+            if e.rho2_per_ui == 0.0:                                    # flat where it is read: nothing to be off by
+                parts.append(said + "the pulse is flat where the sampler reads it, so at first order the offsets add no noise "
+                                    "there and the grid costs none")
+            else:
+                said += f"each sample of its noise at the sampler is off by about {e.per_sample:.2g} of that noise's RMS"
+                if sigma:
+                    said += (f", {e.error_over_cursor:.2g} of the cursor ({e.error_over_eye:.2g} of an inner eye's half height; the "
+                             f"noise itself {e.noise_over_cursor:.2g} of the cursor)")
+                parts.append(said + f", and the noise's RMS reads about {e.rms_excess:.2g} high")
+        if smp is not None and (smp.has_jitter or smp.timing_input):
+            parts.append(f"{smp.name}'s {smp.interp} interpolation between samples is off by about "
+                         f"{interpolation_error(pulse, m, n_levels=n_levels, interp=smp.interp, cursor=at):.2g} of the cursor")
+        if basis:
+            parts[-1] += "." + basis
+    except (NotImplementedError, ValueError, AttributeError, KeyError, TypeError, IndexError, ZeroDivisionError) as why:
+        parts.append(f"the jitter's error on this grid was not estimated ({why})")
+    worst = (0.0, None)
+    f = np.linspace(f_b / 64, f_b / 2, 32)
+    for el in through:
+        try:
+            for stage in el.stages():
+                if isinstance(stage, Filter) and _is_rational(stage) and not stage.slow and _own_sections(el) is None:
+                    db = sum(discretization_error(z, f_b * m, f).max_mag_db for z in _zpks(stage))
+                    worst = max(worst, (float(db), el.name), key=lambda x: x[0])
+        except (NotImplementedError, ValueError, AttributeError, TypeError, ZeroDivisionError, FloatingPointError):
+            continue
+    if worst[1] is not None:
+        parts.append(f"rational filters by the bilinear transform are within {worst[0]:.2g} dB of their analog gain up to f_b / 2 "
+                     f"(the worst: {worst[1]})")
+    note = f"{m} samples per UI: " + "; ".join(parts) + " (estimates of size, linkelf.core.analysis.sampling)"
+    return note, m < LOW_SAMPLES_PER_UI
 
 
 def _decision_lead_ui(link: Link) -> int:
@@ -248,7 +813,7 @@ def _fed_notes(link: Link, delay: int, ser: float) -> list[str]:
 def _unrouted_clocks(link: Link) -> list[str]:
     """A warning per clock recovery on the link with no timing route from it: the time domain runs a loop only through
     its route to a ``Sampler(timing_input=True)`` in closed-loop mode, so this one is not run and the sampler takes its own phase (a
-    walk takes the loop as wired, and the pattern path refuses it)."""
+    walk takes the loop as wired)."""
     return [f"{n}: a clock recovery with no timing route is not run: the sampler takes its own phase_samples; route it "
             f"(link.add_route({n!r}, sampler, 'timing', latency_ui), the sampler with timing_input=True) and run mode='closed_loop'"
             for n, el in link.blocks.items() if isinstance(el, ClockRecovery)
@@ -326,8 +891,7 @@ def _loop_blocks(link: Link) -> list[str]:
 def _run_generators(link: Link, seed) -> tuple[list, dict]:
     """A run's generators, spawned from ``numpy.random.SeedSequence(seed)``: the symbol sources' (the through path's, then each
     aggressor's) and each block's by name, the blocks in name order and the loops last, so adding a CDR or an adapter leaves the rest
-    as they were. A block draws its streams from its own (:meth:`~linkelf.blocks.base.Block.init_state`), so the statistical engine's
-    pattern path reads from here the draws its noiseless pass takes (a reflection's random phase)."""
+    as they were. A block draws its streams from its own (:meth:`~linkelf.blocks.base.Block.init_state`)."""
     loops = _loop_blocks(link)
     names = sorted(set(link.blocks) - set(loops)) + loops
     children = np.random.SeedSequence(seed).spawn(1 + len(link.aggressors) + len(names))
@@ -360,8 +924,8 @@ def _clock_loop(link: Link, r) -> str:
     for a in link.aggressors:
         if a.join_before in through[s_at + 1:]:
             raise LinkError(f"aggressor {a.name!r} joins after the CDR's sampler")
-    if cdr.detector == "bb" and not smp.edge_samples:
-        raise LinkError(f"a bang-bang CDR needs edge samples: Sampler({r.target!r}, edge_samples=True)")
+    if cdr.needs_edge_samples and not smp.edge_samples:
+        raise LinkError(f"a {cdr.phase_detector.label} CDR needs edge samples: Sampler({r.target!r}, edge_samples=True)")
     # the decisions' delay, from the wiring: a declared value that is not it is refused, for every detector
     why = decision_delay_refusal(cdr, link, r.target, observe)
     if why:
@@ -496,10 +1060,18 @@ def _decision_device(link: Link) -> tuple[str, str] | None:
 def _reading_link(link: Link, device: str) -> Link:
     """The through path before ``device``, every block quiet (:meth:`~linkelf.blocks.base.Block.quiet`) and at its own setting (no loop
     input), its precoder off (the reading pairs the signal with the symbols as sent; precoding maps independent, equally likely
-    symbols to such symbols and changes no polarity), with the side chains into its blocks: no crosstalk, no loop, no adapter."""
+    symbols to such symbols and changes no polarity), with the side chains into its blocks and theirs: no crosstalk, no loop, no
+    adapter. A side chain that carries an aggressor's symbols is crosstalk too: the reading holds it at its first
+    symbol (:func:`_symbols_held`)."""
     through = list(link.through)
     keep = through[: through.index(device)]
-    feeds = {k: v for k, v in link.feeds.items() if k.rpartition(".")[0] in keep}
+    fed_blocks, feeds = set(keep), {}
+    while True:                                                   # the side chains into its blocks, then into theirs
+        more = {k: v for k, v in link.feeds.items() if k not in feeds and k.rpartition(".")[0] in fed_blocks}
+        if not more:
+            break
+        feeds.update(more)
+        fed_blocks.update(x for chain in more.values() for x in chain)
 
     def held(b):
         b = b.quiet()
@@ -510,7 +1082,23 @@ def _reading_link(link: Link, device: str) -> Link:
         return dataclasses.replace(b, **changed) if changed else b
 
     blocks = {n: held(link.blocks[n]) for n in (*keep, *(x for chain in feeds.values() for x in chain))}
-    return dataclasses.replace(link, blocks=blocks, through=tuple(keep), aggressors=[], routes=[], adapters={}, feeds=feeds, edits=())
+    return dataclasses.replace(link, blocks=blocks, through=tuple(keep), aggressors=[], routes=[], adapters={}, feeds=feeds,
+                               feed_symbols={k: v for k, v in link.feed_symbols.items() if k in feeds}, edits=())
+
+
+#: whether a run holds a side chain whose aggressor it does not have at its first symbol: the polarity reading's own run only
+_HELD_SYMBOLS = contextvars.ContextVar("held_symbol_feeds", default=False)
+
+
+@contextlib.contextmanager
+def _symbols_held():
+    """Within it, a side chain that carries the symbols of an aggressor the run's link does not have (the polarity reading's link,
+    which leaves the crosstalk out) is given its first symbol throughout: held still."""
+    token = _HELD_SYMBOLS.set(True)
+    try:
+        yield
+    finally:
+        _HELD_SYMBOLS.reset(token)
 
 
 def _read_polarity(conf, link: Link, *, max_delay_ui: int, lead_ui: int) -> _PolarityReading | None:
@@ -534,8 +1122,9 @@ def _read_polarity(conf, link: Link, *, max_delay_ui: int, lead_ui: int) -> _Pol
     lead, reach = max(int(lead_ui), 0), max(int(max_delay_ui), 0)
     n = _POLARITY_FIT_UI + reach + lead + sum(_POLARITY_LAGS) + _decision_lead_ui(reading)
     symbols = np.random.default_rng(_POLARITY_SEED).integers(0, n_levels, n)
-    r = TimeDomainEngine().run(dataclasses.replace(conf, link=reading, placed=None, settled={}),
-                               Stimulus("symbols", symbols=symbols), n, seed=_POLARITY_SEED, skip_ui=0)
+    with _noise_said_by_the_caller(), _symbols_held():  # a block's noise not taken is raised by the run itself, once
+        r = TimeDomainEngine().run(dataclasses.replace(conf, link=reading, placed=None, settled={}),
+                                   Stimulus("symbols", symbols=symbols), n, seed=_POLARITY_SEED, skip_ui=0)
     start, y = r.values["outputs"][reading.through[-1]]
     start, y = int(start), np.asarray(y, dtype=float)
     a = pam_levels(n_levels)[symbols]
@@ -705,11 +1294,30 @@ class TimeDomainEngine(Engine):
             ``"updates"`` are in ``values["loops"]`` whatever is asked. Refused: a response, which is the block's linear view, and
             an observable that is one number per step, such as ``"clipped"`` or ``"gain_db"``.
         skip_ui : int, optional
-            UIs left out of error counting at the start (default: the chunk size, at least 1,000). A training schedule's UIs are
-            counted unless this skips them.
+            UIs left out of error counting at the start. Default: 1,000 UI, or the link's settling where the run
+            can know it and it is longer, at most half the run: a training schedule's length (``train_ui`` of a clock recovery or
+            a DFE), a clock recovery's lock (five time constants of its loop's slowest closed-loop pole at its
+            design gain, after its ``start_ui``, from its model through its contract,
+            :meth:`~linkelf.blocks.clock.base.ClockRecovery.settling_ui`; a second-order loop's slow pole is some 4 zeta^2 times its
+            proportional time constant ``update_ui / kp``, which the default took), a slow corner's five time constants, and the
+            FIRs on the waveform's path (their spans in UI: until they are full they hold none of the symbols before the run),
+            added to the longest of the others since a loop locks on the signal the filled FIRs give; or, where it is longer, the
+            longest shaped noise or jitter stream's ramp-in (a stream shaped by an FIR of F taps starts from an empty
+            filter and is stationary from its F-th value on, so F - 1 UIs where it is read once per UI, a ``jitter_sources``
+            table's 4,096 at the default filter, and F - 1 samples where it is read once per sample): the larger of the two.
+            What the default waited for is in the provenance's ``overrides`` where it is more than 1,000 UI, and
+            a settling longer than half the run is a warning. After the run, a clock recovery's lock report
+            (``values["loops"][name]["lock"]``) that finds it locked after the count began, or never, is a warning naming
+            ``skip_ui``. The default does not follow the chunk size (a setting that should not
+            move a result). A Live adaptation's convergence is not known before the run: give ``skip_ui``
+            for it. A given value is used as given, a training schedule's UIs counted unless it skips them.
         max_delay_ui : int, optional
-            Largest latency searched when aligning decisions with the transmitted symbols (default a quarter of the decisions, at
-            most 1,024 UI). The search also reaches below 0, as far as the sampler's ``phase_samples`` allows: the phase counts from
+            Largest latency searched when aligning decisions with the transmitted symbols. Default: a quarter of
+            the decisions, at most 1,024 UI, or, where the link's own delays imply more (a long FIR, a section, a fiber, the
+            FFEs' taps and a sequence detector's depth, added along the through path), that latency and 64 UI, at most half the
+            decisions. A delay past what was searched gives decisions that follow no symbol: the run warns when its symbol error
+            ratio is within a tenth of 1 - 1 / L or the decided levels' correlation with the levels sent is under 0.2 at the
+            delay found. The search also reaches below 0, as far as the sampler's ``phase_samples`` allows: the phase counts from
             the start of the run, so past the link's own delay the decisions lead the symbols.
 
         Returns
@@ -718,15 +1326,25 @@ class TimeDomainEngine(Engine):
             ``values``: ``symbols`` (through path), ``outputs`` ({name: (start, values)}), ``noise``, the placement's
             record, with declared noise, and when the last block decides (observable ``"symbols"``): ``decisions`` (start, symbols),
             ``delay_ui`` (decision k + delay_ui is that of symbol k; below 0 where the decisions lead), ``errors``
-            (:class:`~linkelf.core.analysis.measure.ErrorCount`), ``ser``, ``ber``, ``counted_from_ui`` (the first symbol counted);
+            (:class:`~linkelf.core.analysis.measure.ErrorCount`), ``ser``, ``ber``, ``counted_from_ui`` (the first symbol counted),
+            ``error_clustering`` (:class:`~linkelf.core.analysis.measure.ErrorClustering`, the count's error
+            events and its dispersion, the variance over the mean of the errors counted, with errors within the memory of a DFE,
+            a sequence detector or a precoder of each other taken as one event; 1 where errors stand alone, above it where
+            they come in bursts, and what :func:`~linkelf.core.analysis.measure.clustered_interval` widens the count's interval
+            by, since a binomial interval on a count of bursts is too narrow);
             ``seconds``; ``adc``: {ADC name: {"clipped": saturated samples, "samples": samples}}, with an
             ADC; ``dac``: {name: {"clipped": saturated UIs, "samples": UIs}}, for each transmitter or
             :class:`~linkelf.blocks.transmitter.TxDac` with a working DAC; ``sections``, with network sections:
             {section name: :class:`~linkelf.blocks.network.SectionTruncation` as a dict: its length, the threshold's
             and the limit's, and the tail energy dropped (the provenance warns when the limit cut, and when
-            the FIR leaves out a null at DC, ``NetworkSection.dc_null_omitted``)};
+            the FIR leaves out a null at DC, ``NetworkSection.dc_null_omitted``), the FIR's DC gain against the response's
+            H(0) and how the response stands near half the sample rate (the provenance warns of a section,
+            folded, whose DC gain is more than 0.01 off, either sign, and of one with a resonance near the half rate, naming
+            the samples per UI that hold it)};
             ``loops``, with a loop: {cdr name: {"updates": rows (ui, error_ui, phase_ui, integral_ui),
-            "clipped_ui": UIs whose sampling offset hit max_offset_ui}, Live gain control's name:
+            "clipped_ui": UIs whose sampling offset hit max_offset_ui, and where the sampler wraps its offset (``offset_wrap``) "slips_ui": rows (ui, step) of the UIs at which it wrapped, "lock": its
+            :class:`~linkelf.blocks.clock.base.LockReport` (whether it locked, when, and its slips, from the updates
+            with the clocks' frequency offsets and spread spectra taken out)}, Live gain control's name:
             {"updates": rows (ui, level, error, requested_db, gain_db), "vga": its VGA}, Live adaptation's
             name: {"updates": rows ``(ui, mse, *ffe, *dfe)``, "ffe", "dfe": the blocks it drives, "n_ffe", "anchor_taps":
             the taps held, "limit_violations": the taps found outside their limits (:func:`~linkelf.core.signal.dsp.adapt.tap_loop_violations`)}, Live CTLE loop's name: {"updates": rows (ui, metric, index), "ctle": its CTLE}, settled gain
@@ -758,10 +1376,44 @@ class TimeDomainEngine(Engine):
             block's linear view) or names a block the link does not hold, a clock recovery whose ``decision_delay_ui`` is given and is
             not the delay of the decisions it observes as the wiring gives it (the Rx FFEs' cursors before the observed block, and a
             sequence detector's ``depth``; any detector), a training schedule, a clock recovery's or a DFE's, on a lane
-            whose transmitter precodes; and what :meth:`Link.check <linkelf.blocks.link.Link.check>` refuses for the
-            run's mode.
+            whose transmitter precodes; a number of levels that is not a power of two on a link whose last block
+            decides, since the count takes each symbol as log2(L) Gray-coded bits (PAM3; refused before the first chunk; a link that ends before the decision runs); and what :meth:`Link.check <linkelf.blocks.link.Link.check>` refuses
+            for the run's mode.
         NotImplementedError
             A block that keeps part of a chunk's input back: partial consumption is not supported.
+
+        Warns
+        -----
+        :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning`
+            A block of the link holds sources in its ``noise`` that its process view does not draw (any block but a
+            :class:`~linkelf.blocks.noise.NoiseAdder`, a transmitter, a DAC, a sampler, an ADC, a VGA and, a
+            :class:`~linkelf.blocks.analog.Ctle`; a :class:`~linkelf.blocks.analog.TxDriver`'s ``noise``): that noise is not in
+            the result. Once per block, naming it; the same text is in ``provenance.warnings``. No value changes.
+        :class:`~linkelf.core.noise.jitter.JitterNotTakenWarning`
+            The configured link's profile gives a sheet's transmitter jitter (``sigma_RJ``, ``A_DD``) that reaches no block: the run
+            draws none of it. Raised only; ``provenance.warnings`` is as before. No value changes.
+        :class:`~linkelf.core.noise.streams.StreamRampWarning`
+            ``skip_ui`` is given shorter than the ramp-in of a shaped noise or jitter stream of the link: the count
+            holds UIs that stream gives less than its variance. Once per run, naming the block and the ramp; raised only,
+            ``provenance.warnings`` as before. The default ``skip_ui`` covers the ramp.
+        :class:`~linkelf.core.noise.jitter.UntrackedJitterWarning`
+            The link has no clock recovery and its transmitter, or a crosstalk path's, states jitter: it reaches the decision
+            untracked, its slow part counted in full. Once per transmitter, naming it and its inputs; raised only,
+            ``provenance.warnings`` as before. Not for a sheet's figure the transmitter holds, nor inside a compliance builder's own
+            runs, whose transmitter states the clause's stress, already tracked. A clock recovery on the link tracks it, its stated mode
+            through its design's transfer alone. No value changes.
+
+        Notes
+        -----
+        What a run drops or cannot hold is said in ``provenance.warnings`` (strings; read them there). Among them: a
+        transmitter's or an open-loop sampler's jitter clipped at its ``max_offset_ui``, with the UIs clipped and their
+        fraction; a pulse-mode transmitter given jitter defined on edges (a duty-cycle distortion, a driver's data-dependent
+        jitter); a network section whose cut drops a tail of more than 0.05 of its pulse's cursor in the sum of its UI-spaced
+        magnitudes; a ``Stimulus.seed``, which no run reads; a delay that the search may not have found; and,,
+        fewer than 32 samples per UI on a link that carries jitter, with what the grid costs (the same estimate is in
+        ``provenance.overrides`` at any number of samples per UI, :mod:`linkelf.core.analysis.sampling`). A block's ``noise``
+        that its process view does not draw (a :class:`~linkelf.blocks.analog.TxDriver`'s; a
+        :class:`~linkelf.blocks.analog.Ctle` draws its own) and a declaration nothing placed are warned of too.
 
         Examples
         --------
@@ -792,12 +1444,19 @@ class TimeDomainEngine(Engine):
         # after settling, so a held setting is what the section cascades. The tail
         link = link.with_sections(rules=options.section_rules)
         link.check("time_domain", mode)
+        absent = {k: v for k, v in link.feed_symbols.items() if v not in {a.name for a in link.aggressors}}
+        if absent and not _HELD_SYMBOLS.get():
+            raise LinkError("side chains carry the symbols of aggressors the link does not have: "
+                            + ", ".join(f"{k!r} those of {v!r}" for k, v in absent.items()))
         for n, el in link.blocks.items():
             if isinstance(el, Vga) and el.gain_input and not any(r.target == n for r in link.routes):
                 raise LinkError(f"VGA {n!r} has gain_input=True but no Live gain control routed to it")
             if (getattr(el, "taps_input", False) or getattr(el, "setting_input", False)) and \
                     not any(r.target == n for r in link.routes):
                 raise LinkError(f"{n!r} waits for a loop (taps_input or setting_input) but no Live adaptation is routed to it")
+        refused = _summer_place_refusal(link)                                 # an analog DFE reads its sampler
+        if refused:
+            raise LinkError(refused)
         loop = None
         unrouted = _unrouted_clocks(link)                                    # a loop that would not run, said
         known_said = _known_notes(link)
@@ -808,6 +1467,10 @@ class TimeDomainEngine(Engine):
             if link.blocks[n].trains:
                 _no_precoder(link, n)
         decoders = _decoders(link)
+        # an analog DFE at its system level takes its sampler's clock offsets and edge samples, and gives its clock recovery the
+        # edges read on its summer
+        summers = {n: link.through[i - 1] for i, n in enumerate(link.through)
+                   if i and isinstance(link.blocks[n], AnalogDfe) and link.blocks[n].reads_sampler}
         n_symbols = int(n_symbols)
         tb = next(el.timebase for el in link.blocks.values() if getattr(el, "timebase", None) is not None)
         first = link.blocks[link.through[0]]
@@ -816,6 +1479,11 @@ class TimeDomainEngine(Engine):
             nl = getattr(link.blocks[name], "n_levels", n_levels)
             if nl != n_levels:
                 raise LinkError(f"{name!r} has {nl} levels, the run {n_levels}")
+        if 1 << (int(n_levels).bit_length() - 1) != int(n_levels) and "symbols" in getattr(link.blocks[link.through[-1]], "observables", ()):
+            # the count's bits are Gray-coded, log2(L) to a symbol: refused before the run, not at the count
+            raise LinkError(f"the run has {n_levels} levels and its last block, {link.through[-1]!r}, decides: the count of errors takes "
+                            "a power of two (each symbol log2(L) Gray-coded bits); end the through path before the decision to "
+                            "run the waveform, or use 2, 4 or 8 levels")
         if chunk_size == "auto":
             n_chunk, choice = _auto_chunk_size(link), "auto"
         else:
@@ -824,7 +1492,8 @@ class TimeDomainEngine(Engine):
                 raise ValueError("chunk_size must be positive")
         # the receiver reads the link's polarity before the run, as it does in training, and corrects it: from the input
         # of its first digital stage on its DSP reads the signal negated where the link inverts; nothing changes where it does not
-        reach = int(max_delay_ui or min(1024, max(1, n_symbols // 4)))
+        wired_reach, wired_latency = _delay_reach_ui(link, n_symbols)        # the search follows the wiring
+        reach = int(max_delay_ui or wired_reach)
         unread = []
         try:
             polarity = _read_polarity(conf, link, max_delay_ui=reach, lead_ui=min(_decision_lead_ui(link), reach))
@@ -840,7 +1509,12 @@ class TimeDomainEngine(Engine):
         sources = [symbol_source_new(stimulus, n_levels, symbol_rngs[0])]
         sources += [symbol_source_new(stimulus, n_levels, symbol_rngs[1 + i], aggressor=True)
                     for i in range(len(link.aggressors))]
-        states = {n: link.loop(n).init_state(tb, el_rng[n]) for n in el_rng}
+        # a clock recovery in its locked or stated mode: its model at the lock, built before any block draws, so its
+        # copies of the transmitter's and the sampler's streams read what the run draws
+        locked, locked_said = ({}, []) if loop is None else _locked_clocks(conf, link, el_rng, stimulus, seed, tb, n_levels)
+        states = {n: (link.loop(n).locked_state(tb, el_rng[n], locked[n]) if n in locked else link.loop(n).init_state(tb, el_rng[n]))
+                  for n in el_rng}
+        ramp_ui, ramp_why = _stream_ramp_ui(link, states)       # a shaped stream's ramp-in, which the count waits
         # each block's step, found once: listing its stages builds objects, and this runs per chunk
         running = {n: link.blocks[n].runner()
                    for n in (*link.through, *(x for a in link.aggressors for x in a.blocks), *set(loops) - set(link.adapters),
@@ -849,7 +1523,9 @@ class TimeDomainEngine(Engine):
         feed_of: dict[str, list] = {}
         for key, chain in link.feeds.items():
             target, _, side = key.rpartition(".")
-            feed_of.setdefault(target, []).append((side, chain))
+            feed_of.setdefault(target, []).append((side, chain, link.feed_symbols.get(key)))
+        agg_at = {a.name: i for i, a in enumerate(link.aggressors)}
+        sent: dict[int, list] = {i: [] for i in range(len(link.aggressors))}     # each aggressor's last two chunks of symbols
         joins: dict[str, list[int]] = {}
         for i, a in enumerate(link.aggressors):
             joins.setdefault(a.join_before, []).append(i)
@@ -869,23 +1545,49 @@ class TimeDomainEngine(Engine):
             if p.point == "out" and p.name not in (*_SIGNAL, "updates"):
                 observed.setdefault(p.block, {})[p.name] = []
         rec_start: dict[str, int] = {}
+        grid_probe, grid_wave, grid_first = _grid_probe(link), [], []       # the sampler's input, for the grid note
         decisions, dec_start = [], None
         tx_symbols = []
 
         adc_log = {n: {"clipped": 0, "samples": 0} for n, el in link.blocks.items()
                    if isinstance(el, AdcQuantizer) and el.adc is not None}
         dac_log = {n: {"clipped": 0, "samples": 0} for n, el in link.blocks.items() if _has_dac(el)}
+        # jitter clipped at max_offset_ui, counted at each transmitter and each sampler with jitter of its own
+        clip_log = {n: {"clipped": 0, "ui": 0} for n, el in link.blocks.items()
+                    if (isinstance(el, PamTransmitter) and el.has_jitter and not el.disabled)
+                    or (isinstance(el, Sampler) and el.has_jitter and not el.timing_input)}
 
         def fed(name, chunk):
             """What the side chains into ``name`` give over the samples of ``chunk``: each runs first, its source stepped with the
             window it fills."""
             given = []
-            for side, chain in feed_of[name]:
-                x = Chunk(np.zeros(chunk.n), chunk.start, tb, "waveform", "")
+            for side, chain, of in feed_of[name]:
+                if of is None:
+                    x = Chunk(np.zeros(chunk.n), chunk.start, tb, "waveform", "")
+                else:                                                  # an aggressor's own symbols
+                    x = sent_symbols(of, chunk, f"{name}.{side}")
                 for m in chain:
                     x = step(m, x).out
                 given.append(SettingUpdate(side, x, chunk.start // tb.samples_per_ui, source=chain[-1]))
             return tuple(given)
+
+        def sent_symbols(of, chunk, key):
+            """The symbols aggressor ``of`` sends over the UI of ``chunk``, the input chunk of the block side chain ``key`` feeds."""
+            m = tb.samples_per_ui
+            if chunk.start % m or chunk.n % m:
+                raise LinkError(f"side chain {key!r} carries the symbols of {of!r}, so the block it feeds takes whole UI; its input "
+                                f"chunk holds samples {chunk.start} to {chunk.start + chunk.n} at {m} per UI")
+            u0, n = chunk.start // m, chunk.n // m
+            if of not in agg_at:                                         # the polarity reading's link: held still
+                return Chunk(np.zeros(n, dtype=int), u0, tb, "symbols", "")
+            held = sent[agg_at[of]]
+            first = held[0][0] if held else u0
+            have = np.concatenate([s for _, s in held]) if held else np.zeros(0, dtype=int)
+            if u0 < first or u0 + n > first + have.size:
+                raise LinkError(f"side chain {key!r} wants the symbols of {of!r} over UI {u0} to {u0 + n}, which its path sent "
+                                f"{'nowhere' if not held else f'over UI {first} to {first + have.size}'}: it feeds a block "
+                                "before the receiver's loop")
+            return Chunk(have[u0 - first: u0 - first + n], u0, tb, "symbols", "")
 
         def step(name, chunk, settings=()):
             if name == negate_at:                                        # the polarity corrected
@@ -901,6 +1603,10 @@ class TimeDomainEngine(Engine):
                 raise NotImplementedError(f"{name!r} kept input back (consumed {res.consumed} of {chunk.n}); "
                                           "partial consumption is not supported")
             states[name] = res.state
+            if name == grid_probe and res.out.n and res.out.kind == "waveform" and np.ndim(res.out.values) == 1 \
+                    and sum(map(len, grid_wave)) < _GRID_KEEP_UI * tb.samples_per_ui:
+                grid_first.append(res.out.start)
+                grid_wave.append(np.asarray(res.out.values))
             if name in rec and (res.out.n or name not in rec_start):
                 rec_start.setdefault(name, res.out.start)
                 rec[name].append(np.asarray(res.out.values))
@@ -910,9 +1616,28 @@ class TimeDomainEngine(Engine):
             if name in dac_log:
                 dac_log[name]["clipped"] += int(res.observables["dac_clipped"])
                 dac_log[name]["samples"] += chunk.n
+            if name in clip_log:
+                timing = res.observables.get("timing")                    # a sampler's offsets, one per UI it read
+                clip_log[name]["clipped"] += int(res.observables.get("jitter_clipped", res.observables.get("clipped", 0)))
+                clip_log[name]["ui"] += chunk.n if timing is None else int(np.size(timing[1]))
+                _keep_slips(clip_log[name], res)
             return res
 
         loop_log, pending = {}, {}
+
+        def sampler_gives(res) -> tuple:
+            """What an analog DFE takes of its sampler's step: the clock's offsets and the edge samples, the edges
+            negated where the receiver corrects the polarity, as its data samples are."""
+            if res is None:
+                return ()
+            out = ()
+            t = res.observables.get("timing")
+            if t is not None and np.size(t[1]):
+                out += (SettingUpdate("timing", t[1], t[0]),)
+            e = res.observables.get("edges")
+            if e is not None and np.size(e[1]):
+                out += (SettingUpdate("edges", -np.asarray(e[1]) if negate_at is not None else e[1], e[0]),)
+            return out
 
         def extend(lp, out):
             """What a loop has newly decided goes to its targets' next turn."""
@@ -943,6 +1668,8 @@ class TimeDomainEngine(Engine):
                         continue                                         # nothing new before the sampler
                     if name in decoders:
                         given += (_decisions(seen[decoders[name]], name),)
+                    if name in summers:
+                        given += sampler_gives(seen.get(summers[name]))
                     r = step(name, x, given)
                     x = r.out
                     moved = moved or x.n > 0
@@ -954,6 +1681,9 @@ class TimeDomainEngine(Engine):
                         timing = r.observables.get("timing")
                         for lp in loop["loops"]:
                             loop_log[lp["source"]]["clipped_ui"] += int(r.observables.get("clipped", 0))
+                            _keep_slips(loop_log[lp["source"]], r)        # a wrapping offset's slips
+                    if name in summers and summers[name] == loop["sampler"]:
+                        edges = r.observables.get("edges")                   # the edges read on its summer
                     if name == last and "symbols" in r.observables and r.out.n:
                         nonlocal_dec(r)
                 for lp in loop["loops"]:
@@ -996,6 +1726,8 @@ class TimeDomainEngine(Engine):
             agg_out = []
             for i, a in enumerate(link.aggressors):
                 sources[1 + i], s_a = symbol_source_read(sources[1 + i], n)
+                if link.feed_symbols:
+                    sent[i] = [*sent[i][-1:], (k0, s_a)]
                 blk = Chunk(s_a, k0, tb, "symbols", "")
                 for name in a.blocks:
                     blk = step(name, blk).out
@@ -1021,6 +1753,8 @@ class TimeDomainEngine(Engine):
                 given = (SettingUpdate("known", sym, k0),) if name in known_fed else ()
                 if name in decoders:                                   # the decisions of the block before it
                     given += (_decisions(decided, name),)
+                if name in summers:                                    # its sampler's clock and edges
+                    given += sampler_gives(decided)
                 res = step(name, blk, given)
                 decided = res
                 blk = res.out
@@ -1034,10 +1768,31 @@ class TimeDomainEngine(Engine):
         values = {"symbols": symbols,
                   "outputs": {nm: (rec_start.get(nm, 0), np.concatenate(v, axis=-1) if v else np.zeros(0))
                               for nm, v in rec.items()}}
-        warnings, notes = (list(placed.warnings) if placed is not None else []) + _unrealized_noise(link) + _shaper_notes(link), []
+        unrealized = _unrealized_noise(link)                 # a block's noise no process view draws: said here and raised
+        _warn_noise_not_taken(unrealized)
+        if not _SAID_BY_THE_CALLER.get():                    # a sheet's jitter on no block, raised only
+            warn_sheet_jitter(conf)
+            warn_untracked_jitter(conf)                       # a transmitter's jitter untracked: no clock recovery
+        warnings, notes = (list(placed.warnings) if placed is not None else []) + unrealized + _shaper_notes(link), []
         warnings += _precoding_note(link, decoders)
         warnings += unrouted + known_said + _unplaced_block_noise(link)        # what a run leaves out with no other word
+        warnings += _summer_notes(link)                                       # an analog DFE's taps past its tap DAC
         warnings += unread
+        warnings += _clipped_jitter_notes(link, clip_log) + _edge_jitter_notes(link) + _noise_between_samples_notes(link)       # dropped with no other word
+        for name, lg in clip_log.items():                                   # an open-loop sampler whose offset wraps
+            if "slips" in lg:
+                warnings += _slip_notes(name, _slip_rows(lg))
+        measured = (grid_first[0], np.concatenate(grid_wave), symbols) if grid_wave else None
+        grid_note, grid_warn = _grid_cost(link, n_levels, measured)                         # what the samples per UI cost
+        if grid_note is not None:
+            notes.append(grid_note)
+            if grid_warn:
+                warnings.append(f"{grid_note}: below {LOW_SAMPLES_PER_UI} samples per UI a link with jitter is coarse; run at "
+                                f"{LOW_SAMPLES_PER_UI} or more (TimeBase.samples_per_ui; a design profile's samples_per_ui) where the "
+                                "jitter's noise decides the result")
+        if stimulus.seed is not None:
+            warnings.append(f"Stimulus.seed ({stimulus.seed}) is not read: a run's symbols and noise come from run(seed=...), "
+                            f"here {int(seed)}; set that instead")
         if negate_at is not None:                                           # the polarity it corrected
             warnings.append(_polarity_said(polarity))
         if inputs:
@@ -1053,6 +1808,25 @@ class TimeDomainEngine(Engine):
                      f"threshold of {t.threshold:g}: {t.dropped_energy:.3g} of its energy dropped ({t.dropped_db:.1f} dB); "
                      "raise section_truncation_length_ui to keep the tail"
                      for n, t in sections.items() if t.limit_cut]
+        warnings += [f"{n}: the cut of its impulse response (a threshold of {t.threshold:g} of the peak"
+                     f"{f', a limit of {t.limit_ui:g} UI' if t.limit_cut else ''}) drops a tail whose UI-spaced samples sum to "
+                     f"{t.dropped_abs_sum:.3g} of its pulse's cursor in magnitude ({t.dropped_rms:.3g} RMS), above "
+                     f"{SECTION_TAIL_LIMIT:g}: ISI the run leaves out; give the profile a lower section_truncation_threshold to keep it"
+                     for n, t in sections.items() if t.dropped_abs_sum > SECTION_TAIL_LIMIT]
+        warnings += [f"{n}: its response has content above the threshold of {t.threshold:g} of the peak {t.late_ui:.0f} UI into "
+                     "its record (1 / f_step long), in the record's second half"
+                     + (f", {t.unfolded_samples} samples of it at the record's end that were not folded as a precursor wrapped "
+                        "from before time 0 (too long or too large for one, or not clear of the content before them), so the "
+                        "record is used as it is" if t.unfolded_samples else "")
+                     + ": an echo that long, a spur of a measured file, or a response the record does not hold. The FIR keeps "
+                     f"it as taps ({t.length_ui:.0f} UI); a higher section_truncation_threshold or a "
+                     "section_truncation_length_ui drops it, a finer frequency step gives a response room to end"
+                     for n, t in sections.items() if t.late_ui > 0 and link.blocks[n].wrapped_precursor == "fold"]
+        folds = {n: t for n, t in sections.items() if link.blocks[n].wrapped_precursor == "fold"}
+        warnings += [_section_dc_note(n, t, link.blocks[n]) for n, t in folds.items()
+                     if abs(t.dc_shortfall) > SECTION_DC_LIMIT or abs(t.dc_error) > SECTION_DC_LIMIT]
+        warnings += [_section_half_rate_note(n, t, link.blocks[n]) for n, t in folds.items()
+                     if t.half_rate_share > SECTION_HALF_RATE_LIMIT and t.peak_over_band > SECTION_RESONANCE_OVER_BAND]
         cornered = any(isinstance(el, SlowCorner) for el in link.blocks.values())           # the corner is on the link: a stated one runs
         warnings += [f"{n}: {_DC_NULL_NOTE}" for n, el in link.blocks.items() if isinstance(el, NetworkSection) and el.dc_null_omitted and not cornered]
         warnings += [f"{n}: {_DC_SHELF_NOTE}" for n, el in link.blocks.items()
@@ -1063,10 +1837,11 @@ class TimeDomainEngine(Engine):
             values["dac"] = dac_log
         if loop is not None:
             said, noted = _loop_warnings(link, loop["loops"])
-            warnings += said
+            warnings += said + locked_said
             notes += noted
         if loop is not None or settled:
             values["loops"] = dict(settled)
+        locks = {}
         warnings += [limit_warning(n, s["limit_violations"]) for n, s in settled.items() if s.get("limit_violations")]
         for lp in loop["loops"] if loop is not None else ():
             lg, src = loop_log[lp["source"]], lp["source"]
@@ -1076,6 +1851,14 @@ class TimeDomainEngine(Engine):
                 warnings += said
                 continue
             values["loops"][src] = {"updates": rows, "clipped_ui": lg["clipped_ui"]}
+            if "slips" in lg:                                                    # the sampler's offset wraps
+                values["loops"][src]["slips_ui"] = _slip_rows(lg)
+                warnings += _slip_notes(lp["targets"][0]["target"], values["loops"][src]["slips_ui"])
+            if isinstance(link.blocks.get(src), ClockRecovery) and rows.size:      # whether it locked, when, its slips
+                locks[src] = link.blocks[src].lock_report(rows, drift_ui=_loop_drift(link, lp, rows[:, 0]))
+                values["loops"][src]["lock"] = locks[src]
+            if src in locked:                                                    # its model at the lock
+                values["loops"][src]["locked"] = locked[src].report
             if lg["clipped_ui"]:
                 warnings.append(f"{lp['targets'][0]['target']}: the sampling offset reached max_offset_ui in {lg['clipped_ui']} UIs "
                                 "(clipped); give the sampler a larger max_offset_ui")
@@ -1083,18 +1866,57 @@ class TimeDomainEngine(Engine):
             dec = np.concatenate(decisions).astype(np.int64)
             levels = pam_levels(n_levels)
             rx = np.r_[np.zeros(dec_start), levels[dec]]                 # rx[j]: decision for UI j
-            max_delay = int(max_delay_ui or min(1024, max(1, rx.size // 4)))
+            # the search follows the wiring: to the latency the link's own delays imply where that is past the
+            # 1,024 UI (a quarter of the decisions at most) searched before, never past half the decisions
+            floor = min(1024, max(1, rx.size // 4))
+            max_delay = int(max_delay_ui or max(floor, min(wired_latency + _DELAY_MARGIN_UI, max(1, rx.size // 2))))
             # decisions lead the symbols where a sampler's phase is past the link's own delay: a negative latency, searched as far
             # as the phase allows; a delay of 0 or more is found as before
-            delay = symbol_delay(rx, levels[symbols.astype(np.int64)], max_delay,
-                                 min_delay=-min(_decision_lead_ui(link), max_delay))
-            skip = int(skip_ui if skip_ui is not None else max(1000, n_chunk))
+            sent_levels = levels[symbols.astype(np.int64)]
+            delay = symbol_delay(rx, sent_levels, max_delay, min_delay=-min(_decision_lead_ui(link), max_delay))
+            if max_delay_ui is None and wired_latency + _DELAY_MARGIN_UI > max(floor, rx.size // 2):
+                warnings.append(f"the link's own delays imply a latency of about {wired_latency} UI, and the delay search reached "
+                                f"{max_delay} UI (half the decisions): the delay found, {delay} UI, may not be the link's; run more "
+                                "symbols or give max_delay_ui")
+            if skip_ui is not None:
+                skip = int(skip_ui)
+                if skip < ramp_ui and not _SAID_BY_THE_CALLER.get():     # a stated skip shorter than a stream's ramp
+                    _warn.warn(f"skip_ui {skip} is shorter than the ramp-in of a shaped stream: {ramp_why}, so the count holds UIs "
+                               f"that stream gives less than its variance; skip {ramp_ui} UI or more, or leave skip_ui to its "
+                               "default, which covers it", StreamRampWarning, stacklevel=2)
+            else:
+                # the default skip does not follow the chunk size: 1,000 UI, or the link's settling the run can
+                # know (the FIRs' fill and then a training schedule, a clock recovery's lock or a slow corner), or a shaped
+                # stream's ramp-in, the larger, at most half the run
+                settle, why = _settling_ui(link, loop)
+                if ramp_ui > settle:
+                    settle, why = ramp_ui, [ramp_why]
+                if settle > max(_SKIP_FLOOR_UI, symbols.size // 2):
+                    half = max(_SKIP_FLOOR_UI, symbols.size // 2)
+                    warnings.append(f"the link's settling, {settle} UI ({why[0]}), is longer than half the run: the count starts at "
+                                    f"UI {half} and holds some of the settling; run more symbols or give skip_ui")
+                    settle = half
+                skip = max(_SKIP_FLOOR_UI, settle)
+                if skip > _SKIP_FLOOR_UI:
+                    notes.append(f"skip_ui {skip} by default: {why[0]}")
             first_k = max(skip, dec_start - delay)
             last_k = min(symbols.size, dec_start + dec.size - delay)
+            warnings += _counted_before_lock(locks, first_k, skip_ui)
             count = error_count_new()
+            clustering = None
             if last_k > first_k:
-                count = error_count_add(count, dec[first_k + delay - dec_start: last_k + delay - dec_start],
-                                        symbols[first_k:last_k].astype(np.int64), n_levels)
+                counted, sent = dec[first_k + delay - dec_start: last_k + delay - dec_start], symbols[first_k:last_k].astype(np.int64)
+                count = error_count_add(count, counted, sent, n_levels)
+                # how the errors cluster: their events and dispersion, for an interval that holds
+                clustering = error_clustering(counted, sent, span_ui=_feedback_span_ui(link))
+                # decisions that do not follow the symbols: the delay was not found, or the eye is closed
+                rho = alignment_correlation(rx, sent_levels, delay)
+                blind = 1.0 - 1.0 / n_levels
+                if abs(rho) < _WEAK_CORRELATION or count.ser >= _BLIND_SER_FRACTION * blind:
+                    warnings.append(f"the decisions barely follow the symbols sent: SER {count.ser:.3g} (decisions that follow none "
+                                    f"give {blind:.3g}), correlation {rho:.2g} at the delay found, {delay} UI, searched to {max_delay} "
+                                    f"UI (the link's own delays imply about {wired_latency} UI): either the delay was not found "
+                                    "(give max_delay_ui) or the eye is closed")
             else:
                 warnings.append("no decisions left to count after skip_ui")
             warnings += _training_notes(link, loop, delay, count.ser)
@@ -1103,13 +1925,15 @@ class TimeDomainEngine(Engine):
             warnings += _mirrored_note(dec, dec_start, symbols, levels, max_delay, -min(_decision_lead_ui(link), max_delay), skip, count)
             values.update(decisions=(dec_start, dec), delay_ui=delay, errors=count, ser=count.ser, ber=count.ber,
                           counted_from_ui=first_k)
+            if clustering is not None:
+                values["error_clustering"] = clustering
         if edits:
             warnings.append(f"the link was edited, so this run makes no compliance claim: {'; '.join(edits)}")
         values["seconds"] = time.perf_counter() - t0
         prec = conf.record  # copied into the result; nothing here reads it to decide
         prov = Provenance(engine="time_domain", profiles=prec.names, seeds=(int(seed),), mode=mode,
                           chunk_ui=n_chunk, chunk_choice=choice, exact=True,
-                          limiting_loop="; ".join(f"{lp['source']} (update {link.loop(lp['source']).update_ui} "
+                          limiting_loop="; ".join(f"{lp['source']} (update {_update_ui(link.loop(lp['source']))} "
                                                   f"UI, latency {link.loop(lp['source']).latency_ui} UI)"
                                                   for lp in loop["loops"]) if loop is not None else None,
                           validated_against=VALIDATED_AGAINST,

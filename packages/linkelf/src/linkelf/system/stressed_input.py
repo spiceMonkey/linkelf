@@ -52,7 +52,7 @@ module's high-loss test channel), with each sinusoidal jitter case of Table 162-
 PRBS31Q into the receiver under test (blocks after the test point, given by the caller; :func:`example_receiver` builds one of
 LinkElf's), at the signaling rate range's two ends and its nominal rate (Tables 120G-7 and 120G-9), each run counted for its bit
 errors and judged against 120G.1.1's BER (less than 1e-5) by the Clopper-Pearson interval at the profile's confidence
-(:func:`~linkelf.system.stressed_rx.ber_check`). The parts of the jitter tolerance test are reused: the case's sinusoid on the
+(:func:`~linkelf.system.stressed_rx.ber_check`), widened by the run's own dispersion where a DFE makes errors in bursts (``values["error_clustering"]`` of the time-domain run). The parts of the jitter tolerance test are reused: the case's sinusoid on the
 generator's edges (:func:`~linkelf.system.rx_jitter_tolerance.case_transmitter`), its run length rule (at least ``min_periods``
 whole periods of the case's jitter, :data:`~linkelf.system.rx_jitter_tolerance.DELAY_MARGIN_UI` for the link's delay) and its
 overall verdict. A run's verdict is ``"pass"`` only when the interval proves the BER under the limit and the run spans the case's
@@ -78,6 +78,7 @@ from typing import Mapping, NamedTuple
 
 import numpy as np
 
+from linkelf.blocks.clock.base import _require_live
 from linkelf.blocks.link import Link
 from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.analysis import eye_opening as E
@@ -85,6 +86,7 @@ from linkelf.core.operators.filters import bessel_thomson_zpk, zpk_response
 from linkelf.core.signal.sources.stimulus import edge_filter
 from linkelf.core.signal.sources.symbols import prbs31q
 from linkelf.core.types import Stimulus, TimeBase
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.objective import Check
 from linkelf.profiles.base import Profile, ProfileConflict
@@ -302,6 +304,7 @@ def checks_met(checks, *, near_end_required: bool = True) -> bool:
     return all(c.passed for c in checks if near_end_required or not c.quantity.startswith("near_end_"))
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def calibrate_stressed_input(profile, *, mode: str | None = None, loss_case: str | None = None, crosstalk: Link | None = None,
                              equalizations: Mapping | None = None, rj_bracket_ui=(0.0, 0.06), periods: int = 4,
                              settle_periods: int = 2, seed: int = 0, engine=None, timebase: TimeBase | None = None,
@@ -347,7 +350,7 @@ def calibrate_stressed_input(profile, *, mode: str | None = None, loss_case: str
         equalization is adjusted to minimize VEC, so that the eye meets the conditions the same sentence lists). Two readings:
         ``"least_far_end_vec_meeting_all"`` (the default): the minimization subject to those conditions; the
         equalizations are calibrated in order of their VEC at the initial random jitter, the first whose calibration meets every check
-        taken (none meeting them: the first's, reported not met). ``"least_far_end_vec"`` (the reading, kept as a keyword):
+        taken (none meeting them: the first's, reported not met). ``"least_far_end_vec"`` (kept as a keyword):
         the one with the least VEC at the initial random jitter, then calibrated, its checks reported whatever they find. Neither
         loosens a condition; they differ where the least-VEC equalization fails a check another meets (the host's short mode with
         The generator edge: a pre-shoot of 0.1 failed the near end, one of 0.05 met it).
@@ -848,10 +851,12 @@ def stressed_input_link(calibration: StressedInputCalibration, case, receiver: L
     Raises
     ------
     LinkError
-        A receiver that holds a name of the test system's blocks.
+        A receiver that holds a name of the test system's blocks; a receiver whose clock recovery is not live (a
+        locked or stated loop has no slew limit or slip, which the test exists to find).
     """
     from linkelf.blocks.link import LinkError
 
+    _require_live(receiver, "a stressed input test")
     gen = stressed_input_generator(calibration, case)
     ch = stressed_input_channel(calibration)
     blocks = {gen.name: gen}
@@ -865,7 +870,7 @@ def stressed_input_link(calibration: StressedInputCalibration, case, receiver: L
     rx = _with_rate(receiver, rate_ppm)
     blocks.update(rx.blocks)
     return Link(blocks=blocks, through=tuple(through + list(rx.through)), aggressors=[], routes=list(rx.routes),
-                adapters=dict(rx.adapters), feeds=dict(rx.feeds))
+                adapters=dict(rx.adapters), feeds=dict(rx.feeds), feed_symbols=dict(rx.feed_symbols))
 
 
 def stressed_input_symbols(profile, case, *, settle_ui: int, n_symbols: int | None = None,
@@ -961,7 +966,8 @@ class StressedInputCaseRun:
     """One run of the test: ``key`` (the host's mode or the module's loss case), ``case`` (the :class:`JitterCase`), ``rate_ppm``;
     ``verdict`` (``"pass"``, ``"fail"``, ``"not proven"`` or ``"not run"``) and ``why`` (a run not made: the calibration's failed
     checks); ``checks`` (the BER against 120G.1.1, with whether the interval proves it, and the jitter's periods counted); ``bits``,
-    ``bit_errors``, ``ber`` (as counted), ``ber_interval`` (the Clopper-Pearson bounds, each side at the confidence),
+    ``bit_errors``, ``ber`` (as counted), ``ber_interval`` (the Clopper-Pearson bounds, each side at the confidence, widened by the
+    run's own dispersion where its errors come in bursts),
     ``bits_needed`` (by an error-free run); ``counted_symbols``, ``periods_counted``, ``n_symbols``, ``settle_ui``; ``estimate``
     (:func:`tail_estimate` where the run is not a pass, or None); ``seconds``; ``link`` (the configured test link, when kept)."""
 
@@ -1060,7 +1066,8 @@ def example_receiver(calibration: StressedInputCalibration, *, channel=(), ctle_
         A detector with no lock point on the signal.
     """
     from linkelf.blocks.analog import Ctle, CtleStage
-    from linkelf.blocks.receiver import ClockRecovery, DecisionFeedback, Sampler
+    from linkelf.blocks.clock import DigitalCdr
+    from linkelf.blocks.receiver import DecisionFeedback, Sampler
     from linkelf.core.operators.distributions import pam_levels
     from linkelf.core.signal.dsp.cdr import loop_gains, mm_lock_point
     from linkelf.engines.timedomain.s_curve import measure_s_curve
@@ -1107,7 +1114,7 @@ def example_receiver(calibration: StressedInputCalibration, *, channel=(), ctle_
     blocks.update({ctle.name: ctle, sampler.name: sampler, dfe.name: dfe})
     through = tuple(b.name for b in channel) + tuple(b.name for b in noise) + (ctle.name, sampler.name, dfe.name)
     kp, ki = loop_gains(float(bandwidth_hz), 1.0 / tb.ui_s, int(update_ui), damping=float(damping))
-    cdr = ClockRecovery(f"{name} cdr", tb, kp=kp, ki=ki, detector="mm", update_ui=int(update_ui), latency_ui=int(latency_ui), n_levels=4,
+    cdr = DigitalCdr(f"{name} cdr", tb, kp=kp, ki=ki, detector="mm", update_ui=int(update_ui), latency_ui=int(latency_ui), n_levels=4,
                         observe=dfe.name)
     blocks[cdr.name] = cdr
     out = Link(blocks=blocks, through=through, aggressors=[])
@@ -1124,6 +1131,7 @@ def example_receiver(calibration: StressedInputCalibration, *, channel=(), ctle_
     return out
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_stressed_input(profile, calibrations, receiver, *, cases=None, rates_ppm=None, n_symbols: int | None = None,
                        settle_ui: int = 20000, max_symbols: int | None = None, seed: int = 0, engine=None, profiles=(),
                        keep_links: bool = False) -> StressedInputRun:
@@ -1171,7 +1179,7 @@ def run_stressed_input(profile, calibrations, receiver, *, cases=None, rates_ppm
     TypeError
         A calibration that is not a :class:`StressedInputCalibration`; a receiver that is not a link.
     """
-    from linkelf.core.analysis.measure import binomial_interval
+    from linkelf.core.analysis.measure import clustered_interval, count_dispersion
     from linkelf.engines.timedomain.engine import TimeDomainEngine
     from linkelf.engines.timedomain.objective import decided_and_sent
     from linkelf.system.rx_jitter_tolerance import _overall
@@ -1222,14 +1230,16 @@ def run_stressed_input(profile, calibrations, receiver, *, cases=None, rates_ppm
                 bits, errs = int(count.n_bits), int(count.bit_errors)
                 if bits < 1:
                     raise ValueError(f"{unit}: the run counted no bits: give more n_symbols")
-                chk, bits_needed = ber_check(errs, bits, t.ber_max, confidence=t.confidence, source=p.parameters["ber_max"].source)
+                spread = count_dispersion(res.values)            # errors in bursts prove less than their number
+                chk, bits_needed = ber_check(errs, bits, t.ber_max, confidence=t.confidence, source=p.parameters["ber_max"].source,
+                                             dispersion=spread)
                 periods = float(sent.size) * c.f_hz / baud
                 enough = periods >= t.min_periods
                 pchk = Check("jitter_periods_counted", "min", t.min_periods, periods, periods - t.min_periods, bool(enough), t.source)
                 verdict = ("pass" if chk.passed else "fail") if chk.proven else "not proven"
                 if verdict == "pass" and not enough:
                     verdict = "not proven"                 # a pass needs every phase of the jitter seen
-                interval = binomial_interval(errs, bits, confidence=2.0 * t.confidence - 1.0)
+                interval = clustered_interval(errs, bits, spread, confidence=2.0 * t.confidence - 1.0)
                 est = None
                 if verdict != "pass":
                     try:

@@ -41,6 +41,7 @@ from linkelf.core.analysis import eye_opening as E
 from linkelf.core.signal.analog.channel import board_s2p
 from linkelf.core.signal.sources.symbols import prbs31q
 from linkelf.core.types import Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.objective import Check
 from linkelf.engines.timedomain.symbols import pattern_period
@@ -126,6 +127,7 @@ class _Capture:
         self.y, self.symbols, self.m, self.provenance = y, symbols, m, provenance
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def capture_pattern(engine, conf: ConfiguredLink, *, periods: int, settle_periods: int, seed: int, stimulus=None) -> _Capture:
     """A run of a configured link on PRBS13Q (802.3's registers) for ``settle_periods + periods`` repetitions, the last ``periods``
     kept at the last block (whole repetitions, any sample first: the measurement aligns them)."""
@@ -180,6 +182,7 @@ class EyeOpeningRun(Result):
         return self.values["verdict"]
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_eye_opening(tx: Link, profile, *, test_point: str | None = None, mode: str | None = None, tx_profiles=(), engine=None,
                     periods: int = 8, settle_periods: int = 2, seed: int = 0, instrument_noise_v: float = 0.0, gains=None,
                     crosstalk=None) -> EyeOpeningRun:

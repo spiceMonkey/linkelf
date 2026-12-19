@@ -223,7 +223,7 @@ def _write_data(folder: Path, name: str, a: np.ndarray) -> dict:
     if np.iscomplexobj(a):
         path = folder / f"{name}.json"
         path.write_text(json.dumps({"re": [repr(float(v)) for v in a.real.ravel()], "im": [repr(float(v)) for v in a.imag.ravel()],
-                                    "shape": list(a.shape)}), encoding="ascii")
+                                    "shape": list(a.shape)}), encoding="ascii", newline="\n")
         mime = "application/json"
     else:
         path = folder / f"{name}.csv"
@@ -234,7 +234,7 @@ def _write_data(folder: Path, name: str, a: np.ndarray) -> dict:
         kind = a.dtype.kind
         for r in rows:
             w.writerow([repr(float(v)) if kind == "f" else repr(int(v)) if kind in "iu" else repr(bool(v)) for v in r])
-        path.write_text(buf.getvalue(), encoding="ascii")
+        path.write_text(buf.getvalue(), encoding="ascii", newline="\n")             # the same bytes on every platform
         mime = "text/csv"
     return {**entry, "kept": True, "file": f"data/{path.name}", "mimeType": mime}
 
@@ -276,9 +276,10 @@ def _provenance(ctx, result, record: dict) -> dict:
             "seeds": seeds, "workers": ctx.workers, "job": rec["job"]}
 
 
-def write(ctx, result, said, record: dict, link=None, profile=None, *, ber=None) -> dict:
+def write(ctx, result, said, record: dict, link=None, profile=None, *, ber=None, standing=None) -> dict:
     """Write a finished run's result in its job's folder (module notes) and give its summary; ``ber``, where the snippet gave one, the
-    walk's bit error ratio of a linear link of two levels (:func:`~linkelf.system.link_analysis.walk_ber`)."""
+    walk's bit error ratio of a linear link (:func:`~linkelf.system.link_analysis.walk_ber`), and ``standing`` its
+    receiver sensitivity against a TDEC profile's limit (:func:`~linkelf.system.tdec.judge_sensitivity`)."""
     from linkelf.blocks.spec import encode
     from linkelf.mcp_server import plots
 
@@ -290,19 +291,20 @@ def write(ctx, result, said, record: dict, link=None, profile=None, *, ber=None)
     settings_note = None
     if settings:
         try:
-            (folder / "settings.json").write_text(json.dumps(encode(dict(settings)), allow_nan=False), encoding="ascii")
+            (folder / "settings.json").write_text(json.dumps(encode(dict(settings)), allow_nan=False), encoding="ascii", newline="\n")
         except (TypeError, ValueError) as e:
             settings_note = f"its settings have no exact form to keep ({e}): settings_from cannot take this job"
     (folder / "data").mkdir(exist_ok=True)
     data = [_write_data(folder / "data", _safe(name), a) for name, a in data_arrays(result).items()]
     budget = dict(getattr(result, "budget", None) or {})
     if budget:
-        (folder / "data" / "budget.json").write_text(json.dumps({k: plain(v) for k, v in budget.items()}), encoding="ascii")
+        (folder / "data" / "budget.json").write_text(json.dumps({k: plain(v) for k, v in budget.items()}), encoding="ascii",
+                                                     newline="\n")
         data.append({"name": "budget", "shape": [len(budget)], "dtype": "float64", "kept": True, "file": "data/budget.json",
                      "mimeType": "application/json"})
     for d in data:
         d["uri"] = f"linkelf://job/{ctx.record['job']}/data/{d['name']}" if d.get("kept") else None
-    view = result_view(result, p, link=link, profile=profile, walk_ber=ber)
+    view = result_view(result, p, link=link, profile=profile, walk_ber=ber, standing=standing)
     ctx.phase("drawing the plots")
     drawn, plot_note = plots.draw(folder, result, p, link=link, profile=profile)
     summary = {"format": SUMMARY_FORMAT, "job": ctx.record["job"], "analysis": p["analysis"], "engine": p["engine"], "state": "finished",
@@ -313,7 +315,8 @@ def write(ctx, result, said, record: dict, link=None, profile=None, *, ber=None)
                "snippet": ctx.record["snippet"], "data": data, "plots": drawn,
                "notes_on_data": [n for n in (settings_note, plot_note) if n], "digest": digest, "written_at": time.time()}
     summary["text"] = result_text(summary)
-    (folder / "result.json").write_text(json.dumps(summary, ensure_ascii=True, allow_nan=False, indent=1), encoding="ascii")
+    (folder / "result.json").write_text(json.dumps(summary, ensure_ascii=True, allow_nan=False, indent=1), encoding="ascii",
+                                        newline="\n")
     return summary
 
 

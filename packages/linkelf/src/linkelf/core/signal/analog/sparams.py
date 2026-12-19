@@ -21,7 +21,7 @@ import numpy as np
 from linkelf.core.operators.filters import tukey_response
 
 __all__ = ["S2p", "cascade_s2p", "through_s2p", "series_element_s2p", "shunt_element_s2p", "series_impedance_s2p",
-           "shunt_admittance_s2p", "line_propagation_per_mm", "tline_s2p", "package_s2p", "resistive_termination_s2p", "MixedS4p",
+           "shunt_admittance_s2p", "line_propagation_per_mm", "tline_s2p", "rlgc_line_s2p", "package_s2p", "resistive_termination_s2p", "MixedS4p",
            "mixed_s4p", "decoupled_mixed", "through_mixed", "cascade_mixed", "mode_matrix", "lin_interp",
            "unwrapped_phase_rad", "group_delay_s", "interp_magnitude", "interp_phase", "taper_and_pad", "LF_REPAIR_POINTS"]
 
@@ -276,6 +276,84 @@ def tline_s2p(f_hz, z_c_ohm, z_0_ohm, gamma_coeffs_per_mm, tau_ns_per_mm, length
         e = np.exp(-length_mm * line_propagation_per_mm(f_hz, gamma_coeffs_per_mm, tau_ns_per_mm))
         ring = 1 - (rho * e) ** 2
         return _reciprocal(rho * (1 - e**2) / ring, (1 - rho**2) * e / ring)
+
+
+def _sinh_over(x):
+    """sinh(x) / x, 1 at 0, on complex x: even in x, so the square root's branch does not matter."""
+    x = np.asarray(x, dtype=complex)
+    small = np.abs(x) < 1e-4
+    with np.errstate(all="ignore"):
+        out = np.sinh(x) / np.where(small, 1.0, x)
+    return np.where(small, 1.0 + x * x / 6.0, out)
+
+
+def rlgc_line_s2p(f_hz, length_mm, r_dc_ohm_per_mm, l_h_per_mm, c_f_per_mm, z_ref_ohm, *, skin_corner_hz=None,
+                  tan_delta=0.0):
+    """A uniform line from its per-length series impedance and shunt admittance, exact at every frequency (its ABCD matrix).
+
+    The causal law: Z'(f) = R_dc sqrt(1 + j f / f_d) + j 2 pi f L and Y'(f) = 2 pi f C (tan_delta + j), per mm, with f_d the
+    corner where the skin effect starts (None: R_dc at every frequency). The ABCD matrix of a length l is A = D = cosh(gamma l),
+    B = Z' l sinh(gamma l) / (gamma l), C = Y' l sinh(gamma l) / (gamma l), gamma = sqrt(Z' Y'); each an even function of gamma
+    l, so the square root's branch does not matter and DC is the line's resistance in series (gamma l = 0). No closed-form
+    characteristic impedance is taken: a thin line's rises towards DC (its RC regime), which the matrix keeps.
+
+    Parameters
+    ----------
+    f_hz : array_like
+    length_mm : float
+        0 is a through.
+    r_dc_ohm_per_mm, l_h_per_mm, c_f_per_mm : float
+        The series resistance at DC, the inductance at high frequency (L infinity), and the capacitance, per mm.
+    z_ref_ohm : float
+        The reference impedance the S-parameters are in.
+    skin_corner_hz : float, optional, keyword only
+        f_d of the law; None: no skin effect.
+    tan_delta : float, default 0, keyword only
+        The dielectric's loss tangent.
+
+    Returns
+    -------
+    S2p
+        S11 = (A + B / Z - C Z - D) / den, S22 = (-A + B / Z - C Z + D) / den, S21 = S12 = 2 / den, den = A + B / Z + C Z + D,
+        Z the reference.
+
+    Raises
+    ------
+    ValueError
+        A length or a per-length value below 0, a reference or a skin corner not above 0.
+
+    Examples
+    --------
+    A lossless line matched to its reference is a delay of l sqrt(L C):
+
+    >>> l, c = 0.3e-9, 0.12e-12                        # per mm: Z0 = 50 ohm, 6 ps/mm
+    >>> s = rlgc_line_s2p([10e9], 2.0, 0.0, l, c, 50.0)
+    >>> round(float(abs(s.s11[0])), 12), round(float(abs(s.s21[0])), 12), round(float(-np.angle(s.s21[0]) / (2 * np.pi * 10e9) * 1e12), 6)
+    (0.0, 1.0, 12.0)
+    >>> s = rlgc_line_s2p([0.0], 0.5, 5.15, 0.324e-9, 137e-15, 50.0, skin_corner_hz=4.91e9)
+    >>> round(float(s.s21[0].real), 6)                 # its DC resistance in series: 100 / (100 + 2.575)
+    0.974896
+    """
+    f = np.asarray(f_hz, dtype=float)
+    for name, v in (("length_mm", length_mm), ("r_dc_ohm_per_mm", r_dc_ohm_per_mm), ("l_h_per_mm", l_h_per_mm),
+                    ("c_f_per_mm", c_f_per_mm), ("tan_delta", tan_delta)):
+        if not (np.isfinite(v) and v >= 0):
+            raise ValueError(f"{name} must be finite and 0 or more, not {v!r}")
+    if not z_ref_ohm > 0:
+        raise ValueError(f"the reference must be above 0, not {z_ref_ohm!r}")
+    if skin_corner_hz is not None and not skin_corner_hz > 0:
+        raise ValueError(f"the skin corner must be above 0 (None for none), not {skin_corner_hz!r}")
+    w = 2 * np.pi * f
+    r = r_dc_ohm_per_mm * (np.ones_like(f, dtype=complex) if skin_corner_hz is None else np.sqrt(1 + 1j * f / skin_corner_hz))
+    z = (r + 1j * w * l_h_per_mm) * length_mm
+    y = (w * c_f_per_mm * (tan_delta + 1j)) * length_mm
+    gl = np.sqrt(z * y)
+    a = np.cosh(gl)
+    k = _sinh_over(gl)
+    b, c = z * k, y * k
+    zr = float(z_ref_ohm)
+    den = a + b / zr + c * zr + a
+    return S2p((b / zr - c * zr) / den, 2 / den, 2 / den, (b / zr - c * zr) / den)
 
 
 def package_s2p(f_hz, length_mm, c_pad_f, c_ball_f, z_pkg_ohm, z_ref_ohm, gamma_coeffs_per_mm, tau_ns_per_mm,

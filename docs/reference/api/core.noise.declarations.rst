@@ -19,6 +19,7 @@ linkelf.core.noise.declarations
    NoiseDeclaration
    Transfer
    BlockNoise
+   OwnNoise
    NoiseSet
    DensityResult
    density

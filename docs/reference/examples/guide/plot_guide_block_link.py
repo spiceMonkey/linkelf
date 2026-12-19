@@ -38,6 +38,8 @@ noise = NoiseAdder("rx_noise", (NoiseSource.voltage("rx_thermal", f_hz=[0.0, 1 /
 delay = trace.length_mm * trace.tau_ns_per_mm * 1e-9                         # the trace's delay, 1.45 ns
 link = Link.chain(tx, trace, ctle, noise, Sampler("sampler", tb, phase_samples=float(tx.delay_samples + round(delay / tb.dt_s) + M)),
                   DecisionFeedback("dfe", pam_levels(4), tb))
+# No clock recovery follows this transmitter's jitter, so each run says so with an UntrackedJitterWarning: the run counts all
+# of the jitter, its slow part too, as a receiver without a clock recovery would see it.
 PAM4 = design_profile("pam4", values={"n_levels": 4})
 conf = configure(link, PAM4)
 stat, td = StatisticalEngine(), TimeDomainEngine()

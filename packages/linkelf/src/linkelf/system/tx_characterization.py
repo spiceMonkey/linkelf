@@ -81,6 +81,7 @@ from linkelf.core.analysis.optical.tdecq import capture as align_capture
 from linkelf.core.operators.filters import bessel_thomson_zpk
 from linkelf.core.signal.sources.symbols import prbs9q
 from linkelf.core.types import Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.symbols import pattern_period
 from linkelf.profiles.base import Profile, ProfileConflict
@@ -318,6 +319,22 @@ def observation_link(tx: Link, profile) -> Link:
     obs = RationalFilter(OBSERVATION_BLOCK, bessel_thomson_zpk(float(bw) * 1e9 / _BT4_3DB, 4), tb)
     return dataclasses.replace(tx, blocks={**tx.blocks, OBSERVATION_BLOCK: obs}, through=tuple(tx.through) + (OBSERVATION_BLOCK,),
                                aggressors=list(tx.aggressors), routes=list(tx.routes))
+
+
+def _pulse_mode_note(tx: Link) -> list[str]:
+    """A warning for a transmitter in ``jitter_mode="pulse"`` with jitter: the characterization reads jitter on
+    edges, and pulse mode moves whole pulses, an edge by (a_k tau_k - a_(k-1) tau_(k-1)) / (a_k - a_(k-1)) for the levels a and
+    offsets tau either side of it, so the measured J_RMS, J3u/J4u and EOJ are not the values given to the block."""
+    out = []
+    for n in tx.through:
+        el = tx.blocks[n]
+        if isinstance(el, PamTransmitter) and not el.bypass and el.has_jitter and el.jitter_mode == "pulse":
+            out.append(f"{n}: its jitter is in jitter_mode='pulse', which moves each symbol's whole pulse, and the jitter measured "
+                       "here is read on edges: an edge moves by (a_k tau_k - a_(k-1) tau_(k-1)) / (a_k - a_(k-1)), so a white random "
+                       "jitter reads 0.707 of its value on NRZ (on PAM4 0.71 to 1.58 by transition), and an even-odd jitter reads "
+                       "twice its value on transitions between adjacent outer levels and 0 between the outer two; "
+                       "use jitter_mode='edge' for a transmitter whose stated jitter is what a scope reads on its edges")
+    return out
 
 
 def _transmitter(tx: Link) -> str:
@@ -1143,6 +1160,7 @@ def _clock_offset(link: Link) -> int:
     return int(np.argmax(np.abs(np.asarray(found[0].ffe_taps, dtype=float))))
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _captures_of(engine, conf: ConfiguredLink, pattern: str, p: Profile, periods: int, settle: int, n: int, seed: int,
                  baud: float) -> tuple[list, list, object]:
     stim = pattern_stimulus(pattern)
@@ -1269,6 +1287,7 @@ def run_tx_characterization(tx: Link, profile, *, tx_profiles=(), engine=None, s
     conf = configure(observation_link(tx, p), *tx_profiles)
     links = {"measured": conf}
     caps, warnings, prov = _captures_of(engine, conf, fit_pattern, p, periods, settle, n_caps, seed, baud)
+    warnings = _pulse_mode_note(tx) + warnings
     jitter = {}
     for pat in extra:
         jitter[pat], w, _ = _captures_of(engine, conf, pat, p, periods, settle, n_caps, seed, baud)

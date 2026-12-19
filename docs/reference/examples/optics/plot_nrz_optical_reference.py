@@ -1,78 +1,80 @@
 """
-The optical NRZ reference link at 64 GBd, in both engines
-=========================================================
+The optical NRZ reference link at 64 GBd, in the time domain
+============================================================
 
 The optical NRZ reference design (:func:`~linkelf.profiles.nrz_reference.nrz_optical_reference_profile`): NRZ
 at 64 GBd from an EML at 1310 nm (5 dB extinction, +2 dBm OMA, a chirp factor of 1) over 10 km of single-mode fiber at its worst-case
 dispersion for that chirp, a 50 GHz photodiode and a 45 GHz TIA, AC coupling, then the electrical NRZ reference link's receiver: the
 CTLE of IEEE 802.3 Equation (93A-22) with its poles at this rate, a 14-tap DFE and a bang-bang clock recovery. Every optical value is
-the design's own, and its transmitter's jitter moves the driver's edges; it is judged against a bit error ratio of
-1e-12 only.
+the design's own, and its transmitter's jitter moves the driver's edges; it is judged against a bit error ratio of 1e-12 only.
 
-:func:`~linkelf.system.build.build_link` builds the link its profile describes, and
+The EML's curve and the photodiode's square law are not linear, so the link runs in the time-domain engine (the statistical engine
+refuses it, naming those blocks). :func:`~linkelf.system.build.build_link` builds the link its profile describes, and
 :func:`~linkelf.system.link_analysis.optical_sensitivity` runs it (:func:`~linkelf.system.run.run_system`: the profile's search of the
-CTLE on the statistical engine's pattern path, the DFE fitted to a pattern pass, the loop set at its lock) and reports the bit error
-ratio, the worst margin at the target, the loop, and the received power at which the link meets the target. To build near a minute the example narrows the search to three of the
-CTLE's settings about where the full search lands (6.24 to 8.17 dB of peaking, g_DC -8 to -10 dB). The time domain then counts a closed-loop run at the settings found.
+CTLE by counted errors at a stressed point, the DFE fitted to a noiseless time-domain pass, the loop set at the lock of its measured
+S-curve), counts the design point with the loop closed, and reads the target, which no count reaches, by extrapolation: the received
+power at which the count reads 1e-3, 3e-4 and 1e-4, and the straight line of the Q factor against the received power through those
+counted points, extended to 1e-12. To build in about two minutes the example narrows the search to the setting the full search keeps
+(no peaking, g_DC 0 dB), which then holds no ranking: the full search counts all 13.
 
-Left: each level's PDF at the decision from the pattern path at the design's operating point (a mixture over the symbol patterns,
-each with its own shot noise, RIN and the TIA's noise), over the time domain's slicer input. Right: the pattern path's bit error ratio
-against the received average power, from the search for the power at the target.
+Left: the three counted points with their 99 % intervals, as Q against the received power, and the line through them extended to the
+target's Q (an extrapolation); the margin's interval is the line's from those counts, the line's own bend at high power not in it. Right: the same as bit error ratios against the received average power, with the design point's count.
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.special import ndtr, ndtri
 
-from linkelf.engines.base import NoSearch
-from linkelf.engines.statistical.engine import StatisticalEngine
-from linkelf.engines.timedomain import TimeDomainEngine
+from linkelf.engines.statistical import StatisticalEngine
 from linkelf.profiles.design import design_profile
 from linkelf.profiles.nrz_reference import nrz_optical_reference_profile
-from linkelf.system import build_link, configure, optical_sensitivity, run_system
+from linkelf.system import build_link, configure, optical_sensitivity
 from linkelf.viz.theme import PALETTE, REFERENCE_COLOR, style
 
 profile = nrz_optical_reference_profile()
-narrow = profile.apply(design_profile("narrow search", limits={"g_DC": (-10.0, -8.0)}))
+narrow = profile.apply(design_profile("narrow search", limits={"g_DC": (0.0, 0.0)}))
 conf = configure(build_link(narrow), narrow)
-stat = optical_sensitivity(conf, StatisticalEngine())
-v = stat.values
-s = v["sensitivity"]
-ctle = conf.link.blocks["ctle"].with_setting(dc_gain_db=stat.search["ctle_db"])      # the setting found: its peaking, g_DC beside
-print(f"CTLE {ctle.peaking_db:.2f} dB of peaking (g_DC {stat.search['ctle_db']:g} dB); bit error ratio {v['ber']:.3g} "
-      f"({stat.verdict} at {stat.target:g}), slicer margin {v['margin_db']:.2f} dB (the worst side)")
-print(f"loop: lock {v['clock'].lock_ui:+.4f} UI, random jitter {v['clock'].jitter_ui[0]:.4f} UI RMS")
-print(f"received {v['power']['rx_avg_dbm']:.2f} dBm (OMA {v['power']['rx_oma_dbm']:.2f} dBm); the target at "
-      f"{s['rx_power_at_target_dbm']:.2f} dBm, a margin of {s['power_margin_db']:.2f} dB")
+try:
+    StatisticalEngine().run(conf)
+except NotImplementedError as refused:
+    print("statistical engine:", str(refused)[:150], "...")
 
-# %%
-# The time domain at the settings found: a closed-loop run of PRBS31 after the loop and the AC coupling have settled.
-td = run_system(conf, TimeDomainEngine(), optimizer=NoSearch(stat.settings), n_symbols=300_000)
-t = td.values
-print(f"time domain: {t['bit_errors']} errors in {t['n_bits']} bits ({td.verdict}), lock {t['lock_ui']:+.4f} UI, "
-      f"wander {t['wander_ui']:.4f} UI RMS")
+run = optical_sensitivity(conf)                     # the time domain by default
+v = run.values
+s = v["sensitivity"]
+e = v["extrapolation"]
+print(f"CTLE g_DC {run.search['ctle_db']:g} dB; design point: {v['statement']}")
+print(f"loop: lock {v['lock_ui']:+.4f} UI, wander {v['wander_ui']:.4f} UI RMS; COM-style margin (the slicer's, at 1e-4, from the "
+      f"samples) {v['margin_db']:.2f} dB")
+lo, hi = s["power_margin_interval_db"]
+print(f"{e['method']}: the target at {s['rx_power_at_target_dbm']:.2f} dBm received (OMA {s['rx_oma_at_target_dbm']:.2f} dBm), "
+      f"a power margin of {s['power_margin_db']:.2f} dB ({lo:.2f} to {hi:.2f} dB from the counts; {run.verdict})")
 
 with style():
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(10, 4.0))
-    for j, q in enumerate(v["patterns"].pdfs):
-        dens = q.y / q.y.sum() / q.bin_v
-        keep = dens > 1e-9 * dens.max()
-        ax.semilogy(q.x_v[keep] * 1e3, dens[keep], color=PALETTE[j], lw=1.4, label=f"level {j}, pattern path")
-        x = t["eye"]["low_v" if j == 0 else "high_v"]
-        h, e = np.histogram(x, bins=80)
-        c = (e[:-1] + e[1:]) / 2
-        ax.semilogy(c[h > 0] * 1e3, (h / h.sum() / (e[1] - e[0]))[h > 0], ".", color=PALETTE[j], ms=3)
-    ax.axvline(float(v["thresholds_v"][0]) * 1e3, color=REFERENCE_COLOR, lw=0.8, ls=":")
-    ax.set(xlabel="slicer input (mV)", ylabel="density (1/V)", title="each level: patterns (lines), time domain (dots)",
-           ylim=(1e-6, None))
+    avg = v["power"]["rx_avg_dbm"]
+    pts = np.array([(x, k, n) for x, k, n, _ in e["points"]], dtype=float)
+    p_dbm = avg + pts[:, 0]
+    ber = pts[:, 1] / pts[:, 2]
+    lo, hi = np.array([interval for *_, interval in e["points"]]).T              # each count's own 99 % interval
+    q = -ndtri(ber)
+    line = e["line"]
+    x = np.linspace(pts[:, 0].min() - 0.5, max(0.5, line["x_db"] + 0.5), 200)
+    q_line = line["slope_per_unit_power"] * 10 ** (x / 10) + line["intercept"]
+    ax.errorbar(p_dbm, q, yerr=[q - (-ndtri(hi)), (-ndtri(lo)) - q], fmt="o", color=PALETTE[0], ms=5, capsize=3,
+                label="counted (99 %)")
+    ax.plot(avg + x, q_line, color=PALETTE[1], lw=1.2, ls="--", label="extrapolation")
+    ax.axhline(-ndtri(run.target), color=REFERENCE_COLOR, lw=0.8, ls=":")
+    ax.axvline(s["rx_power_at_target_dbm"], color=PALETTE[1], lw=0.8, ls=":")
+    ax.set(xlabel="received average power (dBm)", ylabel="Q factor", title="Q against the received power")
     ax.legend(fontsize=7)
-    tr = np.array(sorted(s["trials"]))
-    p_dbm = v["power"]["rx_avg_dbm"] + tr[:, 0]
-    bx.semilogy(p_dbm, np.maximum(tr[:, 1], 1e-60), "o-", color=PALETTE[0], lw=1.2, ms=4)
-    bx.axhline(stat.target, color=REFERENCE_COLOR, lw=0.8, ls=":")
-    bx.axvline(s["rx_power_at_target_dbm"], color=PALETTE[1], lw=1.0, ls="--",
-               label=f"target at {s['rx_power_at_target_dbm']:.2f} dBm")
-    bx.axvline(v["power"]["rx_avg_dbm"], color=PALETTE[2], lw=1.0, label=f"design {v['power']['rx_avg_dbm']:.2f} dBm")
-    bx.set(xlabel="received average power (dBm)", ylabel="bit error ratio", title="the pattern path against the received power")
+    bx.errorbar(p_dbm, ber, yerr=[ber - lo, hi - ber], fmt="o", color=PALETTE[0], ms=5, capsize=3, label="counted (99 %)")
+    bx.semilogy(avg + x, ndtr(-q_line), color=PALETTE[1], lw=1.2, ls="--", label="extrapolation")
+    bx.errorbar([avg], [max(v["interval"][1], 1e-12)], yerr=[[0.0], [0.0]], uplims=True, fmt="v", color=PALETTE[2], ms=6,
+                label=f"design point: {v['bit_errors']} errors in {v['n_bits']:,} bits")
+    bx.axhline(run.target, color=REFERENCE_COLOR, lw=0.8, ls=":")
+    bx.set(xlabel="received average power (dBm)", ylabel="bit error ratio", title="counted points and the line to the target",
+           ylim=(1e-14, 1e-2))
     bx.legend(fontsize=7)
     fig.tight_layout()
     plt.show()

@@ -1,0 +1,110 @@
+{
+ "about": "Illustrative clock components for the PLL and clock-path models (linkelf.core.noise.pll, .clock_distribution, .supply): a reference crystal oscillator, an LC VCO at a 53.125 GBd link's half-rate clock, a CML and a CMOS clock-buffer stage, a switching regulator's output and two linear regulators' PSRR. Each value is marked R (read from its source, then scaled where the entry says) or I (an interpolation, an extrapolation, a derivation or an assumption, with its rule). Illustrative: not one design's values, not a vendor's guarantee. Read by linkelf.profiles.clock_components.",
+ "status": "illustrative",
+ "sources": {
+  "ax7": "Abracon LLC, AX7 ClearClock 5x7 mm crystal oscillator, datasheet (revised 2018-06-06), table of typical phase noise and jitter: 156.25 MHz, LVPECL output, 3.3 V, 25 C",
+  "hu2017": "Y. Hu, T. Siriburanon, R. B. Staszewski, 'A 30-GHz class-F23 oscillator in 28nm CMOS using harmonic extraction and achieving 120 kHz 1/f^3 corner', ESSCIRC 2017, pp. 87-90, DOI 10.1109/ESSCIRC.2017.8094532: Table I and text, free-running, at 27.3 GHz",
+  "lmx1204": "Texas Instruments, LMX1204 datasheet SNAS800B (revised 2024-02), electrical characteristics: buffer-mode noise floor at 6 GHz",
+  "snai2022": "M. C. Snai, B. Razavi, 'Optimal distribution of high-speed clocks on transceiver chips', IEEE ISCAS 2022: a CML clock driver's swing at 20 GHz in 28 nm CMOS (simulation)",
+  "casper2009": "B. Casper, F. O'Mahony, 'Clocking analysis, implementation and measurement techniques for high-speed data links: a tutorial', IEEE Trans. Circuits Syst. I 56(1), pp. 17-39, 2009, DOI 10.1109/TCSI.2008.931647: section V-B, a CMOS buffer's delay against its supply and a CML stage's",
+  "tps62913": "Texas Instruments, TPS6291x datasheet SLVSFP4B (revised 2021-03): output ripple and noise at 2.2 MHz switching, 12 V to 3.3 V, 1 A, first L-C filter only",
+  "tps7a94": "Texas Instruments, TPS7A94 datasheet SBVS336C (revised 2023-06), features list: PSRR",
+  "koh2026": "D. W. Koh, C. Yoon, J. H. Park, S. H. Lee, Y. Lim, 'A fully integrated gate-pole-dominant low-dropout regulator with loop-gain booster', Electronics 15(9), 1825, 2026, DOI 10.3390/electronics15091825: measured PSRR at 200 mA, 40 nm CMOS"
+ },
+ "reference_oscillators": {
+  "xo_156p25mhz": {
+   "carrier_hz": 156250000.0,
+   "point": "reference",
+   "source": "ax7",
+   "points": [
+    [100.0, -98.0, "R"],
+    [1000.0, -121.0, "R"],
+    [10000.0, -132.0, "R"],
+    [100000.0, -141.0, "R"],
+    [1000000.0, -150.0, "R"],
+    [10000000.0, -159.0, "R"],
+    [20000000.0, -159.0, "R"]
+   ],
+   "stated_rms_s": [1.23e-13, 12000.0, 20000000.0, "R: the table's RMS jitter over 12 kHz to 20 MHz"],
+   "note": "Below 100 Hz and above 20 MHz the profile holds its end levels (the package's flat rule)."
+  }
+ },
+ "oscillators": {
+  "lc_vco_26p5625ghz": {
+   "carrier_hz": 26562500000.0,
+   "point": "oscillator",
+   "source": "hu2017",
+   "measured_carrier_hz": 27300000000.0,
+   "scaling": "every level read at 27.3 GHz moved to 26.5625 GHz by 20 log10(26.5625 / 27.3) = -0.24 dB (the same tank's phase at another carrier, the time jitter unchanged); I",
+   "points": [
+    [10000.0, -55.10, "I", "extrapolated: the 1/f^2 line through the 1 MHz and 10 MHz points plus 10 log10(1 + f_c / f) with the stated 1/f^3 corner f_c = 120 kHz"],
+    [100000.0, -83.04, "R"],
+    [1000000.0, -106.24, "R"],
+    [10000000.0, -126.24, "R"],
+    [100000000.0, -146.24, "I", "the 1/f^2 line continued a decade"],
+    [1000000000.0, -161.0, "I", "an additive floor taken at the order of lmx1204's buffer-mode floor; held beyond"]
+   ],
+   "flicker_corner_hz": [120000.0, "R"],
+   "pushing_hz_per_v": [30000000.0, "R: supply pushing at 27.3 GHz, taken unchanged at 26.5625 GHz (I)"],
+   "note": "A free-running LC oscillator with a 14 % tuning range at 27.3 to 31.2 GHz; its 27.3 GHz readings stand for a 26.5625 GHz VCO."
+  }
+ },
+ "clock_stages": {
+  "cml": {
+   "logic": "cml",
+   "swing_v": [0.4, "R", "snai2022"],
+   "rise_s": [1.111e-11, "I", "a clock near its stages' bandwidth is close to a sine: its 10-90 % time is asin(0.8) / pi = 0.295 of the period, 11.1 ps at 26.5625 GHz"],
+   "floor_dbc_hz": [-161.0, "R", "lmx1204", "a discrete buffer's white floor, taken as an on-chip CML stage's order of magnitude (I); a white floor in dBc/Hz holds at another carrier for the same swing and noise"],
+   "delay_per_v_s": [0.0, "R", "casper2009", "with resistor loads a CML stage's delay is to first order independent of its supply; no number is given"],
+   "rise_fall_mismatch_s": [0.0, "I", "none cited"],
+   "edge_shape": ["sine", "I", "the edge taken as its clock's sine, the rule of rise_s: its slope at the crossing asin(0.8) swing / t_r, pi f swing"]
+  },
+  "cmos": {
+   "logic": "cmos",
+   "swing_v": [0.75, "I", "rail to rail on an assumed 0.75 V core supply"],
+   "rise_s": [1.111e-11, "I", "as the CML stage: a sine's 10-90 % time at 26.5625 GHz"],
+   "noise_v": [0.000644, "I", "sqrt(k T / C) at 300 K on an assumed 10 fF node"],
+   "delay_per_v_s": [-2.667e-11, "I", "casper2009's rule, the delay changes 1 % per 1 % of supply, on its 20 ps buffer at the assumed 0.75 V: -20 ps / 0.75 V (a higher supply is faster)"],
+   "rise_fall_mismatch_s": [0.0, "I", "none cited"],
+   "edge_shape": ["sine", "I", "as the CML stage: the edge taken as its clock's sine, the rule of rise_s"]
+  }
+ },
+ "supplies": {
+  "buck_2p2mhz": {
+   "source": "tps62913",
+   "psd_v2_hz": [
+    [100.0, 2.859e-15, "I", "16.9 uV RMS over 100 Hz to 100 kHz (R) taken as white: 53.5 nV/rtHz; held below"],
+    [100000.0, 2.859e-15, "I", "the same, to the top of the band the datasheet states"],
+    [1000000.0, 2.859e-19, "I", "beyond the stated band, which gives no value: a second-order output filter's roll-off, -40 dB a decade from 100 kHz"],
+    [10000000.0, 2.859e-23, "I", "the same roll-off"],
+    [100000000.0, 2.859e-27, "I", "the same roll-off"],
+    [1000000000.0, 2.859e-31, "I", "the same roll-off; held beyond, far below every other term"]
+   ],
+   "tones": [
+    [0.000396, 2200000.0, 0.0, "I", "280 uV RMS ripple at the 2.2 MHz switching frequency (R) taken as one sine, peak sqrt(2) times; its harmonics left out"]
+   ]
+  }
+ },
+ "regulators": {
+  "board_ldo": {
+   "source": "tps7a94",
+   "psrr_db": [
+    [100.0, 102.0, "R"],
+    [1000.0, 110.0, "R"],
+    [10000.0, 95.0, "R"],
+    [100000.0, 78.0, "R"],
+    [1000000.0, 50.0, "R"]
+   ],
+   "note": "Above 1 MHz the datasheet gives plots only; the package holds 50 dB beyond, which overstates the rejection there."
+  },
+  "on_chip_ldo": {
+   "source": "koh2026",
+   "psrr_db": [
+    [100000.0, 78.0, "R"],
+    [1000000.0, 72.0, "R"],
+    [10000000.0, 40.0, "R"]
+   ],
+   "note": "Measured as better than these values (lower bounds of the rejection). Above 10 MHz none is reported; the package holds 40 dB beyond, which overstates the rejection there."
+  }
+ }
+}

@@ -35,6 +35,17 @@ L = ``latency_ui``. So the taps at a symbol depend on its absolute index and not
 slicer's level. The FFE is the MMSE solution for white noise at its input, with the cursor at the output exactly on the slicer's
 outer level.
 
+**The solve on the hardware**. It drives any block of the equalizer contract
+(:class:`~linkelf.blocks.equalizer.TapEqualizer`) by its role, an Rx FFE and a DFE; a Tx FFE's taps come from its design's solve,
+so a route to one is refused. Fixed by solve, with ``solve_on="hardware"`` (the default), solves the same MMSE on what each tap of
+the blocks it drives does at the decision, their bases (:meth:`~linkelf.blocks.equalizer.TapEqualizer.tap_basis`,
+:mod:`~linkelf.core.signal.dsp.basis`), as a hardware loop converges on what its hardware does; ``"ideal"`` solves on the ideal
+FIR and feedback. The DSP blocks have the ideal basis, on which the solve is the solve as it was, to the bit; an
+:doc:`AnalogFfe <analog_ffe>` in the continuous-time path before the sampler has its delay line's, and its
+``"carried"`` noise is the noise at its input: the link's with it taken out, over as many UI lags as its basis's noise rows reach. The
+blocks take the taps asked and apply those their hardware realizes (:meth:`~linkelf.blocks.equalizer.TapEqualizer.realized_taps`).
+Live loops read no basis.
+
 **Tap limits in the solve**. The solve is a plain MMSE, a receiver's own algorithm. The taps are then checked against
 the limits, ``ffe_limits`` and ``dfe_limits`` and the profile's (:func:`~linkelf.profiles.design.tap_limits_from_profile`), any
 violation is reported and the taps stay as solved, so the result is visible. ``solve_limits="constrained"`` puts the limits inside
@@ -228,7 +239,22 @@ Knobs
      - V²
      - ``None``
      - UI lags 0, 1, ..., at least one per FFE tap, or ``"carried"``
-     - Fixed by solve: the noise at the FFE's input, in place of ``noise_var_v2``. ``"carried"``: :func:`~linkelf.blocks.paths.noise_autocorrelation` of the link.
+     - Fixed by solve: the noise at the FFE's input, in place of ``noise_var_v2``. ``"carried"``: :func:`~linkelf.blocks.paths.noise_autocorrelation` of the link (for an FFE before the sampler, of the link with it taken out).
+   * - ``solve_on``
+     - —
+     - ``'hardware'``
+     - ``"hardware"``, ``"ideal"``
+     - Fixed by solve: on the driven blocks' bases, or on the ideal FIR and feedback.
+   * - ``ffe_basis``
+     - —
+     - ``None``
+     - set by ``bind``
+     - The driven FFE's basis for Fixed by solve on the hardware; None, the ideal basis.
+   * - ``dfe_basis``
+     - —
+     - ``None``
+     - set by ``bind``
+     - The driven DFE's basis, the same way.
    * - ``ffe_taps``
      - —
      - ``None``
@@ -344,7 +370,7 @@ it decides on the blocks. The whole run is one update interval, and its state ca
    * - ``ffe_limits``, ``dfe_limits``, ``solve_limits``
      - Limits on the taps, and what they do in a solve.
      - Left out: a sheet's search reads the sheet's tap limits, and solves by the sequential clip.
-   * - ``pulse_v``, ``noise_var_v2``, ``noise_autocorr_v2``
+   * - ``pulse_v``, ``noise_var_v2``, ``noise_autocorr_v2``, ``solve_on``, ``ffe_basis``, ``dfe_basis``
      - The solve.
      - Left out: a sheet's search computes the pulse and the noise.
    * - ``update_ui``, ``latency_ui``, ``start_ui``, ``freeze_ui``, ``anchor_taps``, ``anchor_ui``, ``error``, ``known_delay_ui``

@@ -1,4 +1,4 @@
-"""Fiber: single-mode fiber (loss and chromatic dispersion) and polarization-maintaining fiber.
+"""Fiber: single-mode fiber (loss, chromatic dispersion and polarization mode dispersion) and polarization-maintaining fiber.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from linkelf.blocks.stages import Filter, TransferCurve
 from linkelf.core.signal.optical.fiber import (fiber_fir, fiber_spread_s, smf_dispersion_ps_per_nm_km,
                                                smf_dispersion_slope_ps_per_nm2_km)
 from linkelf.core.signal.optical.field import SPEED_OF_LIGHT_M_S
+from linkelf.core.signal.optical.pmd import draw_pmd_vectors, linear_pmd_vector, mean_dgd_s, pmd_fir, pmd_jones
 from linkelf.core.signal.optical.polarization import pm_crosstalk_fraction, pm_fiber_jones, rotation_jones
 from linkelf.core.types import Chunk, SettingUpdate, TimeBase
 from linkelf.blocks.optical.common import (_OpticalPower, _PowerReport, _apply_2x2, _check_grid, _field_chunk,
@@ -25,7 +26,8 @@ __all__ = ["SingleModeFiber", "PmFiber"]
 
 @dataclass
 class SingleModeFiber(_OpticalPower, Block):
-    """A length of single-mode fiber: loss and chromatic dispersion on the field, a complex filter carried across chunks.
+    """A length of single-mode fiber: loss, chromatic dispersion and, on request, polarization mode dispersion (PMD) on the field, a
+    complex filter carried across chunks.
 
     H(f) = 10^(-a L / 20) exp(-j (beta2 / 2) L w^2 - j (beta3 / 6) L w^3) (:func:`~linkelf.core.signal.optical.fiber.fiber_transfer`),
     run as the FIR of :func:`~linkelf.core.signal.optical.fiber.fiber_fir`: ``n_taps`` complex taps, centred, so the output is delayed by
@@ -36,6 +38,16 @@ class SingleModeFiber(_OpticalPower, Block):
 
     The fiber takes its wavelength from the carrier of the chunks unless it is given, and its dispersion from D and S when
     given, or else from the zero-dispersion wavelength and slope (:func:`~linkelf.core.signal.optical.fiber.smf_dispersion_ps_per_nm_km`).
+
+    **PMD** (:mod:`linkelf.core.signal.optical.pmd`), off by default. ``dgd_ps`` states one differential group delay between two linear
+    principal states, the slow one at ``launch_angle_deg`` to the light's x: at 45 degrees the power splits in half, the worst case.
+    ``pmd_ps_per_sqrt_km`` gives the fiber's PMD coefficient instead: the mean DGD is the coefficient times the root of the length, and
+    each run draws its own fiber from the block's generator, its DGD Maxwellian and its states in any direction, first order with one
+    of ``pmd_sections`` and with the higher orders in more. A fiber's PMD drifts over minutes to hours, so it stands still in a run:
+    run several seeds for its spread, or state the DGD an allowance is written for. Either runs as four FIRs after the dispersion's,
+    centred, which add their own delay (:meth:`delay_samples_at`), and makes the block polarization-dependent, so
+    :func:`~linkelf.system.config.configure` gives the link two components. ``output_rotation_deg`` turns the light at the output, for a
+    part that takes one polarization only.
 
     Parameters
     ----------
@@ -60,11 +72,22 @@ class SingleModeFiber(_OpticalPower, Block):
         the response's length, :func:`~linkelf.core.signal.optical.fiber.fiber_spread_s` in samples, and at least 256.
     fir_design : {"window", "periodic"}, default "window"
         As :func:`~linkelf.core.signal.optical.fiber.fiber_fir`.
+    dgd_ps : float, optional
+        A stated DGD, ps, whatever the length. None or 0: none.
+    launch_angle_deg : float, default 45
+        With ``dgd_ps``: the slow principal state's angle to x. The slow state takes cos^2 of it of the power.
+    pmd_ps_per_sqrt_km : float, default 0
+        The PMD coefficient, ps per root km; 0: none. Not with ``dgd_ps``.
+    pmd_sections : int, default 1
+        With the coefficient: the sections the fiber is drawn as.
+    output_rotation_deg : float, default 0
+        The angle both polarizations are turned by at the output.
 
     Notes
     -----
-    Not modelled: PMD (about 0.3 ps over 10 km against a 9.4 ps symbol at 106 GBd), fiber
-    nonlinearity, reflections.
+    Not modelled: the birefringence's own rotation but for ``output_rotation_deg`` (the light leaves in its launched polarization at the
+    carrier, as through an ideal polarization controller), a PMD that drifts during a run, polarization-dependent loss, fiber
+    nonlinearity, reflections (:class:`~linkelf.blocks.optical.Reflections`).
 
     Examples
     --------
@@ -74,6 +97,11 @@ class SingleModeFiber(_OpticalPower, Block):
     (-3.958, 1024, 512)
     >>> round(float(20 * np.log10(abs(smf.linear([0.0]).h[0]))), 6)
     -3.5
+    >>> split = SingleModeFiber("smf", tb, length_m=500.0, dgd_ps=2.24)
+    >>> split.polarization_dependent, round(split.mean_dgd_ps, 3)
+    (True, 2.24)
+    >>> round(SingleModeFiber("smf", tb, length_m=2e3, pmd_ps_per_sqrt_km=0.1).mean_dgd_ps, 4)
+    0.1414
     """
 
     name: str
@@ -87,7 +115,14 @@ class SingleModeFiber(_OpticalPower, Block):
     wavelength_nm: float | None = None
     n_taps: int | None = None
     fir_design: str = "window"
-    KNOBS = (Knob("length_m", "value", "m"), Knob("attenuation_db_per_km", "value", "dB/km"))
+    dgd_ps: float | None = None
+    launch_angle_deg: float = 45.0
+    pmd_ps_per_sqrt_km: float = 0.0
+    pmd_sections: int = 1
+    output_rotation_deg: float = 0.0
+    KNOBS = (Knob("length_m", "value", "m"), Knob("attenuation_db_per_km", "value", "dB/km"), Knob("dgd_ps", "value", "ps"),
+             Knob("launch_angle_deg", "value", "deg"), Knob("pmd_ps_per_sqrt_km", "value", "ps/sqrt(km)"),
+             Knob("output_rotation_deg", "value", "deg"))
     input_kinds = frozenset({"field"})
     output_kind = "field"
     input_domain = "field"
@@ -100,7 +135,42 @@ class SingleModeFiber(_OpticalPower, Block):
             raise ValueError(f"{self.name}: n_taps must be at least 1")
         if self.fir_design not in ("window", "periodic"):
             raise ValueError(f'{self.name}: fir_design must be "window" or "periodic"')
-        self.views = frozenset({"linear", "process"} if self.wavelength_nm is not None else {"process"})
+        if (self.dgd_ps is not None and not 0 <= self.dgd_ps < np.inf) or not 0 <= self.pmd_ps_per_sqrt_km < np.inf:
+            raise ValueError(f"{self.name}: dgd_ps and pmd_ps_per_sqrt_km are 0 or more")
+        if self.dgd_ps and self.pmd_ps_per_sqrt_km:
+            raise ValueError(f"{self.name}: give a stated DGD (dgd_ps) or a PMD coefficient (pmd_ps_per_sqrt_km), not both")
+        if int(self.pmd_sections) != self.pmd_sections or self.pmd_sections < 1:
+            raise ValueError(f"{self.name}: pmd_sections is a whole number, 1 or more")
+        self.views = frozenset({"linear", "process"} if self.wavelength_nm is not None and not self.polarization_dependent else {"process"})
+
+    @property
+    def mean_dgd_ps(self) -> float:
+        """The DGD stated, or the mean of the drawn one, ps."""
+        return float(self.dgd_ps) if self.dgd_ps else mean_dgd_s(self.pmd_ps_per_sqrt_km, self.length_m) * 1e12
+
+    @property
+    def polarization_dependent(self) -> bool:
+        """Whether it treats the two polarization components differently: with PMD, or a rotation at its output."""
+        return self.mean_dgd_ps > 0 or self.output_rotation_deg != 0
+
+    def _pmd_reach_s(self) -> float:
+        """The longest delay its PMD's FIRs keep whole: half a stated DGD; five means of a drawn one, which its DGD passes with a
+        probability of about 1e-13."""
+        return self.mean_dgd_ps * 1e-12 * (0.5 if self.dgd_ps else 2.5)
+
+    def _pmd_vectors(self, rng) -> np.ndarray:
+        """The PMD vectors of a run (:mod:`linkelf.core.signal.optical.pmd`): the stated one, or the run's draw."""
+        if self.dgd_ps:
+            return linear_pmd_vector(self.dgd_ps * 1e-12, np.deg2rad(self.launch_angle_deg))
+        if rng is None:
+            raise ValueError(f"{self.name}: a drawn PMD comes from the run's generator; start from init_state")
+        return draw_pmd_vectors(self.mean_dgd_ps * 1e-12, rng, int(self.pmd_sections))
+
+    def jones_matrix(self, f_hz=0.0, vectors_s=None) -> np.ndarray:
+        """Its Jones matrix at offsets ``f_hz`` from the carrier, the loss and the chromatic dispersion left out: the PMD's with
+        ``vectors_s``, a run's draw (the state's ``"pmd_vectors_s"``; default the stated DGD's), and the output's rotation."""
+        v = (self._pmd_vectors(None) if self.mean_dgd_ps > 0 else np.zeros((1, 3))) if vectors_s is None else vectors_s
+        return rotation_jones(np.deg2rad(self.output_rotation_deg)) @ pmd_jones(f_hz, v)
 
     def dispersion_at(self, wavelength_m: float) -> tuple[float, float]:
         """D and S at a wavelength, ps/(nm km) and ps/(nm^2 km)."""
@@ -125,11 +195,14 @@ class SingleModeFiber(_OpticalPower, Block):
         return max(256, 1 << max(0, int(np.ceil(np.log2(4 * spread)))))          # a spread below a quarter sample: 256
 
     def delay_samples_at(self, wavelength_m: float) -> int:
-        """The delay the FIR adds at a carrier wavelength, ``n_taps // 2`` samples."""
-        return self.n_taps_at(wavelength_m) // 2
+        """The delay the FIRs add at a carrier wavelength: ``n_taps // 2`` samples, and the PMD's centre where it has one."""
+        return self.n_taps_at(wavelength_m) // 2 + self._pmd_delay_samples()
+
+    def _pmd_delay_samples(self) -> int:
+        return pmd_fir(1 / self.timebase.dt_s, np.zeros((1, 3)), self._pmd_reach_s()).delay_samples if self.mean_dgd_ps > 0 else 0
 
     def fir_at(self, wavelength_m: float):
-        """The FIR at a carrier wavelength (:func:`~linkelf.core.signal.optical.fiber.fiber_fir`)."""
+        """The loss and dispersion's FIR at a carrier wavelength (:func:`~linkelf.core.signal.optical.fiber.fiber_fir`)."""
         return fiber_fir(1 / self.timebase.dt_s, self.n_taps_at(wavelength_m), self.length_m, wavelength_m,
                          attenuation_db_per_km=self.attenuation_db_per_km, design=self.fir_design, **self._beta_args(wavelength_m))
 
@@ -139,9 +212,13 @@ class SingleModeFiber(_OpticalPower, Block):
         return None if self.wavelength_nm is None else self.fir_at(self.wavelength_nm * 1e-9).taps
 
     def stages(self) -> tuple:
-        return Filter("dispersion", self.forward, h=self._h if self.wavelength_nm is not None else None), TransferCurve.linear()
+        scalar = self.wavelength_nm is not None and not self.polarization_dependent
+        return Filter("dispersion", self.forward, h=self._h if scalar else None), TransferCurve.linear()
 
     def _linear(self, f_hz) -> LinearView:
+        if self.polarization_dependent:
+            raise NotImplementedError(f"{self.name} maps two polarization components by a Jones matrix, which one response does not hold: "
+                                      "read jones_matrix, or run it in the time domain")
         if self.wavelength_nm is None:
             raise NotImplementedError(f"{self.name} takes its wavelength from the carrier: give wavelength_nm for its linear view")
         f_hz = np.asarray(f_hz, dtype=float)
@@ -153,28 +230,53 @@ class SingleModeFiber(_OpticalPower, Block):
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         _check_grid(self.name, self.timebase, timebase)
-        return None
+        return {"pmd_vectors_s": self._pmd_vectors(rng)} if self.mean_dgd_ps > 0 else None
+
+    def _polarized(self, y, state) -> np.ndarray:
+        """The PMD's FIRs and the output's rotation on the two components, the last inputs kept in ``state``."""
+        if "pmd_vectors_s" in state:
+            if "pmd_taps" not in state:
+                state["pmd_taps"] = pmd_fir(1 / self.timebase.dt_s, state["pmd_vectors_s"], self._pmd_reach_s()).taps
+                state["pmd_history"] = np.zeros((2, state["pmd_taps"].shape[-1] - 1), dtype=complex)
+            h, full = state["pmd_taps"], np.concatenate([state["pmd_history"], y], axis=-1)
+            if y.shape[-1]:
+                through = [[signal.oaconvolve(full[j], h[i, j], mode="valid") for j in range(2)] for i in range(2)]
+                y = np.stack([through[0][0] + through[0][1], through[1][0] + through[1][1]])
+            state["pmd_history"] = full[:, full.shape[-1] - (h.shape[-1] - 1):]
+        if self.output_rotation_deg != 0:
+            y = _apply_2x2(rotation_jones(np.deg2rad(self.output_rotation_deg)).astype(complex), y)
+        return y
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
         x = _field_chunk(self.name, chunk).values
-        if state is None:
+        polarized = self.polarization_dependent
+        if polarized and np.ndim(x) != 2:
+            raise ValueError(f"{self.name}: a fiber with PMD or a rotation needs two polarization components; configure gives the link two")
+        if state is None or "taps" not in state:
             if self.wavelength_nm is not None and not np.isclose(chunk.carrier_hz * self.wavelength_nm * 1e-9, SPEED_OF_LIGHT_M_S,
                                                                  rtol=1e-9, atol=0):
                 raise ValueError(f"{self.name} is built for {self.wavelength_nm:g} nm, and the carrier is at "
                                  f"{SPEED_OF_LIGHT_M_S / chunk.carrier_hz * 1e9:g} nm")
             taps = self.fir_at(SPEED_OF_LIGHT_M_S / chunk.carrier_hz).taps
-            state = {"carrier_hz": chunk.carrier_hz, "taps": taps,
+            if state is None and self.mean_dgd_ps > 0:
+                state = {"pmd_vectors_s": self._pmd_vectors(None)}
+            state = {**(state or {}), "carrier_hz": chunk.carrier_hz, "taps": taps,
                      "history": np.zeros((*np.shape(x)[:-1], taps.size - 1), dtype=complex)}
         elif chunk.carrier_hz != state["carrier_hz"]:
             raise ValueError(f"{self.name}: the carrier moved from {state['carrier_hz']:g} Hz to {chunk.carrier_hz:g} Hz")
         taps = state["taps"]
         if taps.size == 1:
             y = x * taps[0]
+            if polarized:
+                state = dict(state)
+                y = self._polarized(y, state)
             return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=chunk.n, observables=_PowerReport(y))
         full = np.concatenate([state["history"], x], axis=-1)
         kernel = taps if full.ndim == 1 else taps[None, :]
         y = signal.oaconvolve(full, kernel, mode="valid", axes=-1) if chunk.n else np.zeros_like(x)
         state = {**state, "history": full[..., full.shape[-1] - (taps.size - 1):]}
+        if polarized:
+            y = self._polarized(y, state)
         return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=chunk.n, observables=_PowerReport(y))
 
 

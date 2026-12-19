@@ -37,8 +37,9 @@ h_ctf = zpk_response(f, ctle)
 
 
 def link():
-    return Link.chain(PamTransmitter("tx", tb), ConvolutionFIR("channel", np.r_[np.zeros(3), 0.0], tb),
-                      RationalFilter("ctle", [ctle], tb), Sampler("sampler", tb, phase_samples=8),
+    tx = PamTransmitter("tx", tb)
+    return Link.chain(tx, ConvolutionFIR("channel", np.r_[np.zeros(3), 0.0], tb),
+                      RationalFilter("ctle", [ctle], tb), Sampler("sampler", tb, phase_samples=8 + tx.delay_samples),
                       DecisionFeedback("dfe", pam_levels(4), tb))
 
 

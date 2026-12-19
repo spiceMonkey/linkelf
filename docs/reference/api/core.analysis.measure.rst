@@ -13,8 +13,13 @@ linkelf.core.analysis.measure
    error_count_new
    error_count_add
    binomial_interval
+   ErrorClustering
+   error_clustering
+   clustered_interval
+   count_dispersion
    pam_ser_awgn
    symbol_delay
+   alignment_correlation
    EyeHistogram
    eye_histogram_new
    eye_histogram_add

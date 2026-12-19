@@ -3,7 +3,7 @@ An MLSE receiver in closed loop: its clock recovery on the sequence detector's d
 ========================================================================================
 
 A sequence detector (:class:`~linkelf.blocks.receiver.MlseDetector`, Viterbi on 1 + b1 D) decides each symbol ``depth`` UI after its
-input. A clock recovery loop (:class:`~linkelf.blocks.receiver.ClockRecovery`) on its decisions is handed each decision with its own
+input. A clock recovery loop (:class:`~linkelf.blocks.clock.digital.DigitalCdr`) on its decisions is handed each decision with its own
 input, at the UI the decision is made, and the input less the target's post-cursor
 (:func:`~linkelf.core.signal.dsp.cdr.mlse_observer_chunk`): the Mueller-Muller detector reads the target's error as it reads a DFE's
 slicer input, so the loop locks where the DFE receiver's loop does, and the depth is a decision delay in the loop, which the engines
@@ -18,7 +18,7 @@ bandwidth the delay raises the peaking from 1.26 to 1.48 dB, and the MLSE loop f
 import matplotlib.pyplot as plt
 import numpy as np
 
-from linkelf.blocks import ClockRecovery, ConvolutionFIR, DecisionFeedback, Link, MlseDetector, PamTransmitter, Sampler
+from linkelf.blocks import DigitalCdr, ConvolutionFIR, DecisionFeedback, Link, MlseDetector, PamTransmitter, Sampler
 from linkelf.core.noise.jitter import PeriodicJitter
 from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.signal.dsp.cdr import jitter_transfer, loop_gains, mm_lock_point, mm_pd_gain
@@ -46,7 +46,7 @@ def receiver(kind, phase0=0.0, sj=None):
     det = (DecisionFeedback("det", levels, TB, taps=(b1,)) if kind == "DFE" else
            MlseDetector("det", levels, TB, taps=(b1,), depth=DEPTH))
     link = Link.chain(tx, ConvolutionFIR("channel", h, TB), Sampler("sampler", TB, phase_samples=peak + tx.delay_samples, timing_input=True), det)
-    link.blocks["cdr"] = ClockRecovery("cdr", TB, kp=kp, ki=ki, update_ui=16, latency_ui=1, n_levels=4, phase0_ui=phase0,
+    link.blocks["cdr"] = DigitalCdr("cdr", TB, kp=kp, ki=ki, update_ui=16, latency_ui=1, n_levels=4, phase0_ui=phase0,
                                        pd_gain=mm_pd_gain(pulse, peak + lock_ui * M, M, 4))
     return link.add_route("cdr", "sampler", "timing", 1)
 

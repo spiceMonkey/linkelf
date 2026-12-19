@@ -23,6 +23,9 @@ linkelf.blocks.optical
    MicroRing
    LumpedElectrode
    TravellingWaveElectrode
+   DepletionMachZehnder
+   FrontEndDoubleCountWarning
+   RingFilter
 
 Methods
 -------
@@ -33,6 +36,7 @@ Methods
    SingleModeFiber.fir_at
    SingleModeFiber.n_taps_at
    SingleModeFiber.dispersion_at
+   SingleModeFiber.jones_matrix
    Coupler.jones_matrix
    Reflections.delays_samples
    Reflections.phases_rad
@@ -58,7 +62,11 @@ Methods
    TravellingWaveElectrode.termination_impedance
    TravellingWaveElectrode.termination_reflection
    TravellingWaveElectrode.line_two_port
+   TravellingWaveElectrode.line_impedance
+   Photodetector.analog_transit
    Photodetector.noise_declarations
+   Photodetector.output_circuit
+   Photodetector.response
    Photodetector.square_law
    SingleModeFiber.delay_samples_at
    MachZehnder.transmission
@@ -66,3 +74,12 @@ Methods
    Eml.noise_declarations
    Eml.transmission
    Eml.at_corner
+   DepletionMachZehnder.transmission
+   DepletionMachZehnder.junction_voltages
+   MicroRing.shift_slope_at
+   MicroRing.loss_at
+   MicroRing.thermal_shift_hz_per_w
+   RingFilter.detuning
+   RingFilter.rates
+   RingFilter.transmission
+   RingFilter.isolation_db

@@ -10,8 +10,8 @@ search would choose is read from its block. A block is known to it only by its s
   prewarped): then the block's own, what the time domain runs;
 - a **Source** becomes a noise spectrum or a jitter level, carried to the decision through the Filters after it; the sources of a
   :class:`~linkelf.blocks.noise.NoiseAdder` that correlates them join as one spectrum, as the time domain draws them;
-- a **TransferCurve** must be linear: a link with any other curve is taken by its patterns (:mod:`~linkelf.engines.statistical.patterns`),
-  which :class:`~linkelf.engines.statistical.engine.StatisticalEngine` chooses, and a walk refuses it;
+- a **TransferCurve** must be linear: a pulse does not describe a link with any other curve, so a walk refuses it, as
+  :class:`~linkelf.engines.statistical.engine.StatisticalEngine` does, naming the time-domain engine, which runs such a link;
 - the **Decision** stages read the pulse at the sampling instant, take the Rx FFE and the DFE as their blocks hold them, and only
   here build the PDF, from which the figure is read.
 
@@ -82,12 +82,18 @@ five); with fewer (NRZ, or no Tx FFE) the error is a fixed one per output, anywh
 say so. The steps themselves and a DAC's clipping are not on a pulse: the walk says when the transmit DSP's outputs reach past the
 full scale.
 
+Interleaved lanes that differ (an ADC's gains and offsets, its sampler's timing skews and track bandwidths) make a link periodic. The
+walk then works out every decision phase of the lanes, each Rx FFE tap through the lane that took its sample, with its own pulse, shift
+and noise; the PDF, the margin and the error ratios are the means over the phases, the levels and the DFE's taps the mean link's. The
+figures of each phase are in ``budget.lanes``. With lanes all equal the walk is the plain one, to the bit. Refused with a sheet's
+parameters, a figure by sides, a sequence detector and a clock path of more than two phases; under a clock recovery the lock is the mean
+link's, which the warnings say.
+
 A receiver's ADC (:class:`~linkelf.blocks.receiver.AdcQuantizer`) on a link walked by its own sources is taken by its linear view too:
 its declared quantization source, LSB^2 / 12 per sample, joins the receiver's noise after the sampler and reaches the decision through
 the Rx FFE's taps, in the Gaussian budget. A sheet's run takes its ``N_qb`` by the annex's forms instead: a spectrum in the Rx FFE's
 noise for the solve, and in the figure a uniform PDF through the Rx FFE's taps beside a Gaussian part that leaves that spectrum out
-(IEEE P802.3dj D3.3 178A.1.9.3, a draft; :mod:`~linkelf.engines.statistical.noise`). The pattern path takes a link's ADC by its bounded
-distribution (:mod:`~linkelf.engines.statistical.patterns`); a walk keeps the linear view (the walk's figure unchanged).
+(IEEE P802.3dj D3.3 178A.1.9.3, a draft; :mod:`~linkelf.engines.statistical.noise`).
 
 **A transmitter's jitter** reaches the figures as the annexes take it (Annex 93A, Equations (93A-28), (93A-32), (93A-41)): the
 slope h_J of the pulse at the sampling instant, the random jitter a Gaussian and the dual-Dirac the peak distortion of A_DD h_J,
@@ -95,9 +101,33 @@ both with the sampler's and what a clock recovery leaves. The budget's ``timing`
 instead (:func:`~linkelf.core.analysis.jitter_to_voltage.moved_pulse_eyes`; :func:`~linkelf.system.link_analysis.walk_ber` reads
 them): the transmitter's dual-Dirac and whether its hold moves each symbol's pulse (:func:`moves_pulses`), the clocks' duty-cycle
 distortion and bounded jitter, the DFE's cancellation and the sampler's interpolation. Against a time-domain run the slope's term
-holds to first order: a symbol moved within a sample reads its pulse at the central difference times the offset exactly, and the
-curvature over the offset is left out, which at a dual-Dirac of a quarter of a UI puts the slope's error ratio orders of magnitude
-low.
+holds to first order: a symbol moved within a sample reads its pulse on the chord to the neighbouring sample (the hold is linear
+between samples), the side following the offset's sign; the central difference the slope takes is the mean of the two chords, exact
+only in the average over the offset's sign. The curvature over the offset is left out, which at a dual-Dirac of a quarter of a UI
+puts the slope's error ratio orders of magnitude low.
+
+The slope's term is each symbol's: its pulse's slope times its own offset, the offsets independent from UI to UI. That is a
+transmitter that moves each symbol's pulse (``jitter_mode="pulse"``, the standard's per-symbol model). A transmitter that moves its
+transitions (``"edge"``, the block's default, as a driver on a jittered clock does) changes the waveform by the
+step response's slope at each edge, the two modes the same waveform only for slow jitter: in pulse mode a crossing between symbols
+of levels a_(k-1) and a_k, their offsets tau_(k-1) and tau_k, is displaced by (a_k tau_k - a_(k-1) tau_(k-1)) / (a_k - a_(k-1)),
+the mean of the two offsets only for a symmetric transition (a_k = -a_(k-1): NRZ, and PAM4's 0-3 and 1-2), whose edges then carry
+the offsets filtered by abs(cos(pi f / f_b)); on the other transitions it follows the levels themselves, up to 1.58 of a white
+jitter's RMS between a PAM4 outer level and its neighbour (:class:`~linkelf.blocks.transmitter.PamTransmitter`, ``jitter_mode``).
+The walk takes an edge-mode transmitter with jitter through its own kernel (the package's private kernels module,
+``linkelf.engines.statistical._jitter_kernels``): the random offsets by their correlation through the step's slope, the bounded
+ones by their exact law per edge, the error ratio given the symbols, the edges nearest the instant moved exactly, and a clock
+tone's leftover read by its arcsine law, as the moved pulses read one in pulse mode. A sampler with
+jitter ahead of an Rx FFE of more than one tap takes the same form, each tap's sample by its own offset. Under a sequence detector
+the walk keeps the slope term, which reads low for an edge-mode transmitter's jitter fast against the symbol rate: against the time
+domain with white jitter it was measured at 0.76 and 0.65 of the run's jitter noise behind one pole at 0.5 and 0.3 f_b, and 0.57 at
+the output of a 3-tap Tx FFE; the audit measured 0.554 and 0.796 with a Tx FFE, so the warning states 0.55 to 0.80 and
+calls the ratio the link's own. Such a walk of an edge-mode transmitter with such jitter (its RJ, its dual-Dirac, a tone above
+f_b / 20, a timing source with more than 5 % of its variance above f_b / 20 or with no spectrum) raises
+:class:`EdgeJitterSlopeWarning`, naming the block, and holds the same words in its result's warnings; a time-domain run moves the
+transitions. A pulse-mode transmitter whose jitter moves the UIs of its Tx FFE's output (``jitter_point="output"`` with more than
+one tap) is taken by the slope of the whole pulse, FFE included: 0.955 of the time domain's on the same measurement, and no warning.
+A sheet's walk keeps its annex's terms whatever the mode.
 
 **The instant.** A sampler's phase between grid samples (a setting that carries the fraction a search resolved) is read as the search reads it: the through path's pulse after the Tx FFE, before the Rx FFE, that much later
 (:func:`~linkelf.engines.statistical.candidate.fractional_advance`), at the nearest grid sample (:func:`~linkelf.blocks.paths.sampling_instant`).
@@ -130,8 +160,34 @@ each), its COM the same within 3e-14 dB. A walk with
 no floor keeps the direct sums whatever their size: PDFs that large occur there too (on a receiver calibration's sheet, 1.5 million
 bins by 218,000), and a figure read far down their tails sees the FFT's rounding (1e-7 dB of COM there).
 
+**The pulse's span**. A path's pulse is formed over a span, in UI from its transmitter's start, and what its
+response holds past the span is not in the figure. The span follows the link (:func:`~linkelf.blocks.paths.path_pulse`, "The
+span"): the response is followed to a reach its blocks give (the delays of the blocks applied by their H(f), ln(10 / tolerance)
+times the slowest time constant of each rational stage, the Tx FFE's taps), further while what lies past that, estimated from its
+decay there, is more than a tenth of the tolerance, and the span is the
+shortest, in whole UI from the FIRs' own (at least 64 UI), past which the UI-spaced samples of the response at their worst phase add
+to at most :data:`~linkelf.blocks.paths.PULSE_TOLERANCE` of the pulse's peak, that estimate counted in. The walk then measures
+what each span leaves out where it decides: at the sampler's own instant (a crosstalk path at its worst phase), through the Rx
+FFE, over the main cursor there. The main cursor may be smaller than the pulse's peak, and an Rx FFE's taps after its cursor put
+the response later by their span, so the span is lengthened until what the response holds past it, so measured, adds to that
+tolerance of the main cursor at most; a span found and the same span given back as a number are the same pulse and the same
+measure. A path whose response has ended within its FIRs'
+span keeps that span and its pulse, to the bit; a slow shelf, a high-pass a few hundred UI long or a delay lengthen it (a CTLE's
+shelf at f_b / 400 to about 400 UI, a high-pass of 128 UI to about 880, a delay of 60 UI to about 130), and a response too long
+for :data:`~linkelf.blocks.paths.PULSE_SPAN_LIMIT_UI` is cut there and said. ``span_ui`` sets it: a number of UI, as given, with a
+warning where that leaves more than the tolerance; ``"firs"``, the FIRs' own span, which says nothing of what it leaves out
+unless that is as large as the pulse itself (a delay longer than the span, which folds back into it) or could not be measured
+(a response that does not decay where it was followed to). **A sheet's link keeps the
+FIRs' span**: a walk given a sheet's parameters, and a walk of a link a whole sheet configured (``conf.reference_options``), so that
+it reads what its sheet's run reads, whose responses are cut where the sheet cuts them. The result's ``spans`` hold each path's
+:class:`~linkelf.blocks.paths.PulseSpan`: the span, its rule, and what lies past it at the decision (the cursors at the sampling
+phase through the Rx FFE, over the main cursor, in sum and in RMS).
+
 **A slow corner** (:class:`~linkelf.blocks.linear.SlowCorner`) is longer than any pulse, so it is a noise term here: its wander on random
-symbols, in the Gaussian budget. A pattern that is not DC balanced shows its wander only in a time-domain run.
+symbols, in the Gaussian budget. The corner sees each symbol by its pulse's area, so the wander is the corner's on symbols of the
+levels' RMS times the DC sum of the pulse's cursors at the sampling phase (the main cursor alone reads it low on a
+lossy channel, whose pulse's area is spread over many cursors, and high behind a peaking equalizer). A pattern that is not DC
+balanced shows its wander only in a time-domain run.
 
 **Precoding**. An enabled precoder or precoding decoder (P802.3dj D3.3 176.7.1.2) is taken as off
 (:func:`precoding_off`), with one warning that names them (:func:`precoding_warning`): precoded symbols that are independent and
@@ -155,11 +211,24 @@ value that is not it is refused), and its jitter transfer takes. A Mueller-Mulle
 DFE with the target's tap (the target's error is the slicer input of that DFE). A target of other than one tap, a level table, and a
 tap at the walked instant outside 0 to 1 are refused.
 
-**The clock.** With a :class:`~linkelf.blocks.receiver.ClockRecovery` on the link the sampling instant is the loop's lock point, the
+**The clock.** With a :class:`~linkelf.blocks.clock.base.ClockRecovery` on the link the sampling instant is the loop's lock point, the
 zero of its detector's S-curve, and random jitter is what the loop's error transfer leaves. This is a linear model: a limit cycle or a
 slip exists only in a time-domain run. The loop's decisions reach it after their samples by the delay the wiring gives:
 the Rx FFE's cursor between the sampler and the slicer, and a sequence detector's ``depth``, which the loop's jitter
 transfer takes; a ``decision_delay_ui`` given that is not it is refused, as every engine refuses it.
+
+**Known gaps** (part ``gaps``).
+A bang-bang loop's own noise is read through the hold-averaged transfer, which leaves out the held phase's aliases
+(the noise gain 2.1 % low on the clock-recovery bench, the random jitter 0.02 to 0.16 % low). A Mueller-Muller loop's
+detector noise from the transmitter's jitter is left out (on the bench's ideal link with 0.03 UI at the transmitter the loop's own
+jitter reads 0.00107 UI against the time domain's 0.00197; for the jitter work).
+
+**An open finding** (part
+``delta``, ``open_findings``): on the clock-recovery bench's ideal link with a bang-bang loop, the noise flat to f_b / 2 and the box's
+triangle smoothed by a Gaussian of 0.15 UI, the walk's error ratio reads 10 to 12 % below the time domain's with and without a
+clock path's phases (0.885 to 0.900 of it), inside the stated 15 % but outside the live run's plain 95 % interval: optimistic, its
+cause not found. On the triangle itself, its kink at the data sample, the walk reads 0.60 of the time domain with no path. The NRZ
+reference link, whose pulse is smooth and whose noise is the link's, agrees within the run's interval.
 
 A Mueller-Muller loop is taken as the time domain runs it. Its detector reads the slicer's input, after the Rx FFE,
 so its lock is the falling zero of its S-curve on the pulse through the Rx FFE's taps (the FFE's cursor at the sampler's sample), with
@@ -192,10 +261,8 @@ them (half a duty-cycle distortion's peak to peak, a bounded jitter's RMS). Agai
 synthetic channel, each at two amplitudes and both together on either clock, the walk reads 1.01 of the runs' error ratio on average
 at the static instant, and with the loop closed about 5 % low with or without them, the loop's own offset.
 Where they are not taken (a walk of a sheet's parameters, levels read side by side, a sequence detector, a transmitter that moves its
-transitions or its FFE's output, and the pattern path) the walk says so in its warnings, naming the block and the levels' types, as
-before, and they change no value. The pattern path takes a loop on a link that is not linear the same way, its lock and gain read from the
-patterns instead of a pulse (:mod:`~linkelf.engines.statistical.patterns`), and a Mueller-Muller loop at its detector's
-gain over ``pd_gain`` in both.
+transitions or its FFE's output) the walk says so in its warnings, naming the block and the levels' types, as before,
+and they change no value.
 
 A bang-bang detector has an S-curve set by the spread of the crossings at its edge samples, so its lock point and
 gain come from the walked pulse with the noise and jitter at the edges (:mod:`linkelf.core.analysis.bb_detector`), and the gain, the
@@ -291,8 +358,9 @@ A pulse through a one-pole channel, with noise at the slicer:
 >>> from linkelf.system import configure
 >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
 >>> taps = 0.25 * 0.75 ** np.arange(64)
->>> link = Link.chain(PamTransmitter("tx", tb, n_levels=2, amplitude_v=0.5), ConvolutionFIR("channel", taps, tb),
-...                   Sampler("sampler", tb, phase_samples=7), DecisionFeedback("dfe", np.array([-0.5, 0.5]), tb, taps=()))
+>>> tx = PamTransmitter("tx", tb, n_levels=2, amplitude_v=0.5)
+>>> link = Link.chain(tx, ConvolutionFIR("channel", taps, tb), Sampler("sampler", tb, phase_samples=7 + tx.delay_samples),
+...                   DecisionFeedback("dfe", np.array([-0.5, 0.5]), tb, taps=()))      # the sampler after the hold's delay
 >>> r = walk(configure(link))
 >>> r.cursor, round(float(r.A_s), 4), r.fom["t_s"]
 (7, 0.4499, 8)
@@ -301,6 +369,8 @@ A pulse through a one-pole channel, with noise at the slicer:
 from __future__ import annotations
 
 import dataclasses
+import math
+import warnings as _warnings
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -308,11 +378,15 @@ import numpy as np
 from scipy import optimize
 
 from linkelf.blocks.analog import TxDriver
-from linkelf.blocks.noise import _unplaced_block_noise
-from linkelf.blocks.receiver import decision_delay_refusal, wired_decision_delay
-from linkelf.blocks.paths import (Path, _clock_blocks, after_sampler, before_sampler, carried_psd, clock_spectra, clock_tones, is_sampler,
-                                  jitter_levels, lead_of, main_tap, nonlinear_blocks, path_pulse, path_stages, rational_response,
-                                  receiver_spectrum, rx_ffe, sampling_instant, transmitter, tx_spectrum)
+from linkelf.blocks.analog_dfe import AnalogDfe, _summer_notes, _summer_place_refusal
+from linkelf.blocks.link import LinkError
+from linkelf.blocks.noise import _SAID_BY_THE_CALLER, _unplaced_block_noise, _unweighed_block_noise, _warn_noise_not_taken
+from linkelf.blocks.receiver import AdcQuantizer, Sampler, decision_delay_refusal, wired_decision_delay
+from linkelf.blocks.paths import (PULSE_TOLERANCE, Path, PulseSpan, _clock_blocks, _clock_tone_list, _in_band, _left, _phased_frequencies,
+                                  _span_said, _spanned, _voltage_sources,
+                                  after_sampler, before_sampler, carried_psd, clock_spectra, clock_tones, is_sampler, jitter_levels, lead_of, main_tap,
+                                  nonlinear_blocks, path_stages, rational_response, receiver_spectrum, rx_ffe, sampling_instant,
+                                  tap_jitter_rms_v, tap_jitter_spectrum, transmitter, tx_spectrum)
 from linkelf.blocks.stages import Decision, Filter, Source
 from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.methods import TextSwitches
@@ -328,26 +402,37 @@ from linkelf.core.analysis import eye as EYE
 from linkelf.core.analysis import budget as NB
 from linkelf.core.operators import distributions as P
 from linkelf.core.signal.dsp import cdr as CDR
-from linkelf.core.noise.jitter import BoundedJitter, DutyCycle, FrequencyOffset, PeriodicJitter, SpreadSpectrum
+from linkelf.core.noise.jitter import (BoundedJitter, DutyCycle, FrequencyOffset, JitterNotTakenWarning, LaneSkew, PeriodicJitter,
+                                      SpreadSpectrum, fold_to_band, timing_distribution)
 from linkelf.core.signal.ams.phase_interpolator import PhaseInterpolator, rotation_hz
 from linkelf.core.noise.phase_noise import SHARE_REPORTED, spectrum_variance
 from linkelf.core.parameters import Parameters
+from linkelf.core.signal.ams.converter import ConverterErrors
+from linkelf.engines._jitter_account import warn_sheet_jitter, warn_untracked_jitter
 from linkelf.engines.base import _polarity_note
 from linkelf.engines.statistical import candidate as CD
 from linkelf.engines.statistical import chain
 from linkelf.engines.statistical import noise as SN
 from linkelf.engines.statistical import report as RP
+from linkelf.engines.statistical import _jitter_kernels as JK
+from linkelf.engines.statistical import _lanes as LN
+from linkelf.engines.statistical._error_ratio import bit_ratio, error_ratios
 from linkelf.engines.statistical._records import fvec, quirks, truth, vec
 from linkelf.engines.statistical.records import Rec
+from linkelf.warn import LinkElfWarning
 
 __all__ = ["WalkResult", "walk", "walk_parameters", "clock_lock", "tracked_rj_ui", "ClockJitter", "clock_jitter",
            "by_sides", "ClockRotation", "clock_rotation", "time_domain_stages", "refuse_time_domain_stages", "precoding_stages",
            "precoding_warning", "precoding_off", "spectra_at_rxffe_input", "BB_DRIFT_HARMONIC_UI", "READ_ONCE", "second_blocks",
-           "walk_refusal", "moves_pulses", "stated_xt_phases"]
+           "walk_refusal", "moves_pulses", "stated_xt_phases", "EdgeJitterSlopeWarning", "ClockModelWarning"]
 
 #: the stages a statistical run cannot take, by name, with why
 _TIME_DOMAIN_ONLY = {
     "interferer": "a sinusoidal interferer is a deterministic tone, not a noise spectrum",
+    "loss_step": "an optical loss that steps during the run (OpticalAttenuator's step_ui) changes the link with time, "
+                 "so no one pulse response describes it",
+    "slice_levels_step": "a slicer whose levels step during the run (DecisionFeedback's levels_step_ui) decides on two "
+                         "sets of levels, so no one slicer describes it",
 }
 
 #: the stages of an enabled precoder and precoding decoder (P802.3dj D3.3 176.7.1.2), which a statistical run takes as off,
@@ -370,7 +455,8 @@ def _stages_named(link, names) -> tuple:
 
 
 def time_domain_stages(link) -> tuple:
-    """The (block, stage name) pairs of a link that only a time-domain run takes: a sinusoidal interferer. A bypassed block is a
+    """The (block, stage name) pairs of a link that only a time-domain run takes: a sinusoidal interferer, an optical loss that steps
+    during the run, a slicer whose levels step during the run. A bypassed block is a
     through and counts for none. An enabled precoder or decoder is not one of them: a statistical run takes it as off
     (:func:`precoding_stages`).
 
@@ -510,10 +596,139 @@ def _through(paths, link, sheet) -> tuple:
                                   "ffe=..., dpd=...)), and its precoder (precoder=...)")
     if dfe is not None and _detects_sequences(dfe):
         _refuse_sequence_detector(dfe, tx, sheet)
+    if dfe is not None:
+        _refuse_slicer_comparators(dfe)                                         # its comparators, the time domain's
     cdr = _clock(link)
+    _refuse_summer(link, dfe, cdr)                                              # an analog DFE's parts that are not linear
     if cdr is not None:                                     # its decisions' delay is the wiring's
         _decisions_delay(link, sampler, dfe, cdr)
+        _refuse_vote_with_edge_offset(cdr)
     return sampler, after, rxffe, dfe, tx
+
+
+def _refuse_vote_with_edge_offset(cdr) -> None:
+    """A clock recovery's majority vote with an edge comparator's offset of either sign, refused, before
+    any warning of its settings and with a given ``clock`` too: what :func:`walk_refusal` reads, and
+    :func:`_bb_clock` reads it again, for the internal pattern walk, which calls it with no :func:`_through`."""
+    if cdr.phase_detector.edge_offset_v and cdr.loop_design().vote:
+        raise NotImplementedError(f"{cdr.name}: a majority vote with an edge comparator's offset (edge_offset_v="
+                                  f"{float(cdr.phase_detector.edge_offset_v):g} V): the offset makes the outputs of NRZ's rising and "
+                                  "falling transitions alternate between their own means, and the vote's gain, law and own noise about "
+                                  "them are not derived (the walk's are those of identically distributed outputs, which at U = 16 and "
+                                  "0.08 V ran a narrower loop than the time domain's): run the link in the "
+                                  "time domain")
+
+
+def _refuse_slicer_comparators(dfe) -> None:
+    """A slicer built with its comparators (offsets per interleaved group, a minimum overdrive), refused: a walk judges
+    one threshold per level on the pulse's PDF, and its comparators' thresholds per group and their coin within a band are read by the
+    time domain (``DecisionFeedback.comparators``)."""
+    if getattr(dfe, "comparators", False):
+        raise NotImplementedError(f"{dfe.name}: a slicer with its comparators' offsets or a minimum overdrive decides "
+                                  "against a threshold of its own per interleaved group, and at random within the overdrive; a walk judges "
+                                  "one threshold per level: run the link in the time domain")
+
+
+def _refuse_summer(link, dfe, cdr) -> None:
+    """An analog DFE at its system level, refused where the walk cannot take it: not right after the sampler (its
+    summer is the sampler's node), a summer's linear range (a clip, not linear), and a bang-bang clock recovery,
+    which reads its edges on the summer with the feedback at the edge instant, where the walk's detector curve reads the pulse before
+    it."""
+    refused = _summer_place_refusal(link)
+    if refused:
+        raise LinkError(refused)
+    if not (isinstance(dfe, AnalogDfe) and dfe.summer):
+        return
+    if dfe.summer_range_v is not None:
+        raise NotImplementedError(f"{dfe.name}: the summer's linear range (summer_range_v={float(dfe.summer_range_v):g} V) clips the slicer's "
+                                  "input, which is not linear: run the link in the time domain")
+    if cdr is not None and cdr.phase_detector.edge_samples:
+        raise NotImplementedError(f"{dfe.name}: an analog DFE gives {cdr.name}'s bang-bang detector its edge samples read on its summer, "
+                                  "the feedback at the edge instant, and the walk's detector curve reads the pulse before the summer: run "
+                                  "the link in the time domain")
+
+
+def _dfe_cancels(dfe) -> np.ndarray:
+    """What a decision device's feedback cancels at its post-cursors, per unit of its outer level: the taps its hardware applies
+    through what each does there (the equalizer contract, an analog DFE's shares times its tap DAC's taps; the DSP
+    DFE's taps as they are, to the bit)."""
+    if isinstance(dfe, AnalogDfe):
+        return dfe.cancels()
+    return np.asarray(dfe.realized_taps() if hasattr(dfe, "realized_taps") else dfe.taps, dtype=float)
+
+
+def _summer_jitter(dfe, sampler) -> tuple:
+    """An analog DFE's feedback moved by the clock's random jitter, a Gaussian variance at the slicer (V^2), and what it leaves out:
+    the sampler's own random jitter, white from UI to UI; its other jitter, and a clock recovery's, which moves slowly
+    and so moves a period little, not taken."""
+    if not (isinstance(dfe, AnalogDfe) and dfe.summer and np.size(dfe.taps)):
+        return 0.0, []
+    var = dfe.jitter_var_v2(float(getattr(sampler, "jitter_rj_ui", 0.0)))
+    slow = dfe.summer_tau_ui > 0.0 or dfe.summer_window_ui > 0.0
+    other = bool(getattr(sampler, "jitter_dd_ui", 0.0) or getattr(sampler, "jitter_extra", ()) or getattr(sampler, "jitter_sources", ()))
+    said = [f"{dfe.name}: its feedback's move under the clock's jitter is taken from {sampler.name}'s random jitter alone, white from UI to "
+            "UI; its other jitter moves the feedback too, which only a time-domain run takes"] if slow and other else []
+    return var, said
+
+
+def _edge_skew(cdr) -> float:
+    """A bang-bang loop's edge samples' skew against its data samples, UI, from its clock path's terms: its lock moves
+    the data samples by minus it."""
+    terms = getattr(cdr, "clock_terms", None)
+    return float(sum(t.size_ui for t in terms(0.0) if t.kind == "static" and not t.data)) if callable(terms) else 0.0
+
+
+def _clock_phases(cdr) -> tuple:
+    """A clock path's offsets of more than two phases, centred (the loop absorbs their mean), UI; () with none or two."""
+    terms = getattr(cdr, "clock_terms", None)
+    if not callable(terms):
+        return ()
+    return next((tuple(t.values_ui) for t in terms(0.0) if t.kind == "per-phase" and len(t.values_ui) > 2), ())
+
+
+def _clock_path_on_sampler(link):
+    """The link with its clock recovery's clock path and its reference clock on the sampler it
+    times, as the walk takes a sampler's own jitter inside the loop: two phases' offsets as a duty-cycle distortion of their
+    difference (their mean the loop absorbs), the path's and the reference clock's random jitter in quadrature with the sampler's,
+    their timing sources and tones beside the sampler's, the reference clock's dual-Dirac as the sampler's (a ``NotImplementedError``
+    where the sampler states one too: two dual-Diracs on one clock are not one); its edge skew moves the lock (:func:`_edge_skew`);
+    more phases by the moved pulses (:func:`_clock_phases`)."""
+    import warnings as _w
+
+    from linkelf.blocks.clock import ClockRecovery
+
+    for r in link.routes:
+        cdr = link.blocks.get(r.source)
+        if r.setting != "timing" or not isinstance(cdr, ClockRecovery):
+            continue
+        terms = cdr.clock_terms(1.0 / link.blocks[r.target].timebase.ui_s)
+        moved = [t for t in terms if t.kind != "static"]
+        if not moved:
+            continue
+        smp = link.blocks[r.target]
+        rj, sources, extra = float(smp.jitter_rj_ui), tuple(smp.jitter_sources), tuple(smp.jitter_extra)
+        dd = float(smp.jitter_dd_ui)
+        for t in moved:
+            if t.kind == "per-phase":
+                if len(t.values_ui) == 2:
+                    extra += (DutyCycle(float(t.values_ui[0] - t.values_ui[1])),)
+            elif t.kind == "random":
+                rj = float(np.hypot(rj, t.size_ui))
+            elif t.kind == "two-point":
+                if dd:
+                    raise NotImplementedError(f"{cdr.name}: its {t.source} ({t.size_ui:g} UI) beside {r.target}'s own dual-Dirac "
+                                              f"({dd:g} UI): the walk takes one dual-Dirac on a clock, and two are not one; run the "
+                                              "link in the time domain, or state one of them")
+                dd = float(t.size_ui)
+            elif t.kind == "spectrum":
+                sources += (t.spectrum,)
+            elif t.kind == "tone":
+                extra += (PeriodicJitter(((float(t.size_ui), float(t.f_hz)),)),)
+        with _w.catch_warnings():                               # the path's terms are the clock's own, not a double count
+            _w.simplefilter("ignore")
+            link = link.replace(r.target, dataclasses.replace(smp, jitter_rj_ui=rj, jitter_dd_ui=dd, jitter_sources=sources,
+                                                              jitter_extra=extra))
+    return link
 
 
 def _name_of(link, block) -> str:
@@ -583,17 +798,70 @@ def _sequence_placement(name, placement) -> None:
                          f'placement="physical"')
 
 
+def _curved_refusal(link) -> str:
+    """Why the statistical engine refuses ``link``, or ``""`` when every curve of it is linear.
+
+    A pulse response describes a link only while every block's curve is linear: after a curve with memory before it (a dispersed
+    field into a photodiode's square law, a driver that compresses before a filter) the decision is not a sum of shifted pulses. The
+    statistical engine judges linear links; a link with any other curve runs in the time-domain engine, which runs each block's filter
+    and then its curve, sample by sample, on the signal and its noise. A CTLE whose differential pair compresses is named apart: the
+    time domain runs its pair's law inside the degeneration's loop, before its load, on the signal with the CTLE's input-referred
+    noise, and adds the circuit's own noise and its output-referred forms after the pair, uncompressed. The curved blocks are
+    :func:`~linkelf.blocks.paths.nonlinear_blocks`'s.
+
+    Parameters
+    ----------
+    link : Link
+
+    Returns
+    -------
+    str
+        The refusal, naming the curved blocks and the time-domain engine; ``""`` for a link whose curves are all linear.
+
+    Examples
+    --------
+    >>> from linkelf.blocks import Link, PamTransmitter, Sampler, TxDriver
+    >>> from linkelf.blocks.stages import TransferCurve
+    >>> from linkelf.core.types import TimeBase
+    >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
+    >>> drv = TxDriver("drv", tb, bandwidth_hz=20e9, kind="waveform")
+    >>> link = Link.chain(PamTransmitter("tx", tb), drv, Sampler("smp", tb, phase_samples=4))
+    >>> _curved_refusal(link)
+    ''
+    >>> _curved_refusal(link.replace("drv", drv.with_curve(TransferCurve.compression(input_1db_v=0.6, source="data sheet"))))[:70]
+    "the statistical engine judges links whose curves are all linear: 'drv'"
+    """
+    from linkelf.blocks.analog import Ctle
+    from linkelf.blocks.paths import nonlinear_blocks
+
+    bent = nonlinear_blocks(link)
+    if not bent:
+        return ""
+    names = ", ".join(repr(n) for n in bent)
+    pairs = [n for n in bent if isinstance(link.blocks[n], Ctle) and link.blocks[n].compresses]
+    why = "" if not pairs else (
+        f" ({', '.join(repr(n) for n in pairs)}: a CTLE whose differential pair limits its current to its tail current"
+        ". For it the time-domain engine runs the pair's law inside the degeneration's loop, before the load, on the "
+        "signal with the CTLE's input-referred noise, and adds the circuit's own noise and the CTLE's output-referred noise after the "
+        "pair, uncompressed; its circuit without i_tail_a, or with circuit_compression=False, is its small-signal transfer, which a "
+        "statistical run takes)")
+    return (f"the statistical engine judges links whose curves are all linear: {names} "
+            f"{'has a curve' if len(bent) == 1 else 'have curves'} that {'is' if len(bent) == 1 else 'are'} not, so no pulse response "
+            "describes the link. Run it in the time-domain engine (TimeDomainEngine), which runs each block's filter and then its "
+            f"curve on the signal and its noise{why}")
+
+
 def walk_refusal(conf) -> str:
     """Why ``StatisticalEngine().run(conf)`` would refuse a configured link, or ``""`` when it would not.
 
-    What it reads before it computes a pulse: a stage only a time-domain run takes (:func:`refuse_time_domain_stages`); the network
-    sections, built as a run builds them (a grid too short for one is refused there); then, on a link whose curves are not all linear,
-    what the pattern path refuses (:mod:`~linkelf.engines.statistical.patterns`: crosstalk, a clock recovery that is not wired as the
-    time-domain engine wires it or a second one, a sequence detector, any other loop, a second transmitter, sampler or slicer), and on
-    any other what a walk of a link built from blocks refuses (:func:`walk`: no
+    What it reads before it computes a pulse: a stage only a time-domain run takes (:func:`refuse_time_domain_stages`); a link whose
+    curves are not all linear, which the engine refuses, naming its curved blocks and the time-domain engine; the
+    network sections, built as a run builds them (a grid too short for one is refused there); then what a walk of a link built from
+    blocks refuses (:func:`walk`: no
     sampler, a second block of a kind it reads one of, no transmitter, a transmitter that is not a PamTransmitter (a TxDriver that takes
     the symbols), a block ahead of the transmitter, a sequence detector whose target
-    has more than one tap or on a level table, a clock recovery that declares another delay of its decisions than the wiring's), and a sequence detector
+    has more than one tap or on a level table, a clock recovery that declares another delay of its decisions than the wiring's, a clock recovery's majority vote with an edge comparator's offset, a slicer with its
+    comparators' offsets or overdrive), and a sequence detector
     in the default run's ``placement``, ``"slicer"`` (its figure needs ``"physical"``). What only the numbers show (a
     sampling instant outside the pulse, say) is not read here. An enabled precoder is taken as off, as a run takes it.
 
@@ -620,16 +888,14 @@ def walk_refusal(conf) -> str:
     'the statistical engine reads a probability of a decision err'
     """
     try:
-        refuse_time_domain_stages(conf.link)
-        link = precoding_off(conf.link).with_sections(rules=conf.engine.section_rules)    # as a run builds them
-        if nonlinear_blocks(link):
-            from linkelf.engines.statistical.patterns import _plan
+        from linkelf.engines.statistical.engine import _refuse_curved_link
 
-            _plan(link)
-        else:
-            dfe = _through(path_stages(link), link, sheet=False)[3]
-            if dfe is not None and _detects_sequences(dfe):          # a run's default placement is "slicer"
-                _sequence_placement(dfe.name, "slicer")
+        refuse_time_domain_stages(conf.link)
+        _refuse_curved_link(conf.link)                               # a curve that is not linear: the time domain's
+        link = precoding_off(conf.link).with_sections(rules=conf.engine.section_rules)    # as a run builds them
+        dfe = _through(path_stages(link), link, sheet=False)[3]
+        if dfe is not None and _detects_sequences(dfe):              # a run's default placement is "slicer"
+            _sequence_placement(dfe.name, "slicer")
     except (NotImplementedError, ValueError) as e:
         return str(e)
     return ""
@@ -643,11 +909,11 @@ def precoding_stages(link) -> tuple:
     A statistical run takes them as off (:func:`precoding_off`). The precoder of 135.5.7.2 (IEEE Std 802.3-2022, which
     176.7.1.2 names) maps independent, equally likely symbols to independent, equally likely symbols: given the symbols before, each
     precoded one is its own symbol less the last precoded one, mod M, so it is equally likely and independent of them. Those are the
-    statistics a pulse's PDF and the pattern path assume, so the margin, A_ni and the error ratio at the detector of a precoded link
+    statistics a pulse's PDF assumes, so the margin, A_ni and the error ratio at the detector of a precoded link
     are those of the link with the precoder off, exactly. The margin judges the detector before any decoding: the target detector error ratio of
     Annex 178A is the probability of the initial error of a burst (178A.1.9.2, NOTE 2, of the draft). What a statistical run does not
     give is the decoded error ratio: the decoder makes two errors of one decision error, and two of a burst of alternating ones, so it
-    depends on the bursts a DFE's error propagation makes, which neither statistical path models (``precoding_2026-11-12.json`` records 0.55 to 2.03 times the unprecoded error ratio, by the DFE's feedback). The time-domain
+    depends on the bursts a DFE's error propagation makes, which the statistical engine does not model (``precoding_2026-11-12.json`` records 0.55 to 2.03 times the unprecoded error ratio, by the DFE's feedback). The time-domain
     engine decodes and counts it.
 
     Examples
@@ -698,7 +964,30 @@ def precoding_off(link):
         else:                                                              # a transmitter's own
             blocks[n] = b.with_settings(precoder=b.precoder.with_settings(enabled=False))
     return dataclasses.replace(link, blocks=blocks, adapters=dict(link.adapters), aggressors=list(link.aggressors), routes=list(link.routes),
-                               feeds=dict(link.feeds))
+                               feeds=dict(link.feeds), feed_symbols=dict(link.feed_symbols))
+
+
+class _WhenRead:
+    """A field of :class:`WalkResult` worked out when it is first read: the error ratios, whose reading of a clock's bounded jitter and
+    tones costs seconds to minutes where the walk costs hundredths. The walk sets :data:`_UNREAD`; the first reading of either works
+    out both (:func:`~linkelf.engines.statistical._error_ratio.error_ratios`) and keeps them."""
+
+    def __init__(self, name: str):
+        self.key = f"_{name}"
+
+    def __get__(self, result, owner=None):
+        if result is None:
+            return None                                          # the field's default
+        if isinstance(result.__dict__[self.key], str):           # _UNREAD, also after a copy or a pickle
+            result.__dict__["_ser"], result.__dict__["_ber"] = error_ratios(result)
+        return result.__dict__[self.key]
+
+    def __set__(self, result, value):
+        result.__dict__[self.key] = value
+
+
+#: what a walk leaves in ``ser`` and ``ber`` until one of them is read (a string, which no error ratio is)
+_UNREAD = "not read yet"
 
 
 @dataclass
@@ -708,6 +997,11 @@ class WalkResult:
     Attributes
     ----------
     margin_db, A_s, A_ni : float
+        The slicer margin at the detector error ratio, the signal and the interference and noise there. The margin reads each clock
+        tone the walk took at its peak, to first order through the slope (the annexes' form); the error ratio of an edge-mode or
+        moved-pulse link (:func:`~linkelf.system.link_analysis.walk_ber`) reads the largest over its phase, by its arcsine law, with
+        the exact moves. Where a tone dominates the two disagree (on a one-pole link at 1e-3 the peak's count was half the time
+        domain's for a tone of 0.25 UI, the arcsine reading inside its interval): judge a BER target by the error ratio.
     cursor : int
         The sampling instant, in samples of the pulse, from 0.
     pulses : dict
@@ -720,7 +1014,8 @@ class WalkResult:
     xt_phases : tuple of int
         Each crosstalk path's sampling phase, in samples, in the link's order.
     fom : Rec
-        What the figures were read from, as a search's result holds it. With a Mueller-Muller clock recovery also ``mm_clock``:
+        What the figures were read from, as a search's result holds it, and ``n_levels``, the link's number of levels. With a
+        Mueller-Muller clock recovery also ``mm_clock``:
         its lock on the loop's phase axis (``lock_ui``, from the sampler's phase, positive later; the instant is
         ``t_s`` - 1 + ``ts_fraction``), its detector's gain there (``gain``, V per UI) and the loop as it runs (``loop``, a
         :class:`~linkelf.core.analysis.clock_path.LoopDesign`: its gains times that gain over ``pd_gain``, its decisions' delay from
@@ -740,8 +1035,14 @@ class WalkResult:
         With them: each side of each eye (:func:`~linkelf.core.analysis.patterns.shared_pdf_margins`); ``margin_db`` is the worst, -inf
         where a side's threshold lies at or past its level.
     ser, ber : float or None
-        With them: the error ratios at those thresholds (:func:`~linkelf.core.analysis.patterns.shared_pdf_errors`), one bit per
-        error to a neighbouring level: at the detector, which on a link that precodes is not the decoded error ratio.
+        The symbol and bit error ratios at the slicer, at the detector: on a link that precodes they are not the decoded ones.
+        On equally spaced levels with no thresholds set, the thresholds half-way between the levels and the Gaussian terms in
+        closed form (what :func:`~linkelf.system.link_analysis.walk_ber` returns); with a level table or set thresholds, at those
+        thresholds, summed from the PDF (:func:`~linkelf.core.analysis.patterns.shared_pdf_errors`), whose Gaussian ends at about
+        1e-12 of the target: a ratio near or below that reads low. ``ber`` takes one bit per error to a neighbouring level of
+        Gray-coded levels and is None where their number is not a power of two (PAM6: the bits are the mapping's). Both None on a
+        sheet's link and on one that ends in a sequence detector. Worked out when first read and then kept: a clock's bounded jitter
+        and tones make it slower than the walk, from a tenth of a second to minutes.
     level_ser : numpy.ndarray or None
         With them: the symbol error ratio given each level.
     clock : BbOperatingPoint or None
@@ -752,6 +1053,13 @@ class WalkResult:
         step): what it adds at the sampling instants (:func:`~linkelf.core.analysis.clock_path.interpolator_jitter`); None otherwise.
     jitter_ui : tuple or None
         ``(rj_ui, dd_ui)``: the random jitter (RMS) and the dual-Dirac amplitude at the sampling instants that the budget took, UI.
+    spans : dict
+        ``{path name: PulseSpan}`` (:class:`~linkelf.blocks.paths.PulseSpan`): the span each path's pulse was formed
+        over, in UI from the transmitter's start, how it was set (``rule``: ``"link"``, found from the link's blocks; ``"given"``;
+        ``"firs"``, a sheet's link) and what the path's response holds past it, as far as it was followed (``followed_ui``):
+        ``left_sum``, the sum of the magnitudes of the cursors past the span at the sampling phase (a crosstalk path's worst phase),
+        through the Rx FFE, over the main cursor, and ``left_rms``, the root of the sum of their squares over it. The through path's is
+        ``spans["through"]``.
     mlse : Rec or None
         With a sequence detector (an :class:`~linkelf.blocks.receiver.MlseDetector` on the link, or a sheet's MLSE; IEEE P802.3dj D3.3
         178A.1.10, a draft): ``margin_dfe_db`` (the margin of the one-tap DFE in its place), ``delta_margin_db`` (the modification
@@ -776,20 +1084,97 @@ class WalkResult:
     levels_v: np.ndarray | None = None
     thresholds_v: np.ndarray | None = None
     margins: object = None
-    ser: float | None = None
-    ber: float | None = None
+    ser: float | None = field(default=None, repr=False)          # worked out when read (_WhenRead, below): printing a result reads neither
+    ber: float | None = field(default=None, repr=False)
     level_ser: np.ndarray | None = None
     clock: object = None
     interpolator: object = None
     jitter_ui: tuple | None = None
     mlse: object = None
+    spans: dict = field(default_factory=dict)
 
 
-def _pulse(path, f_b, m, q, length=None, lead=0):
+WalkResult.ser, WalkResult.ber = _WhenRead("ser"), _WhenRead("ber")          # after the decorator, which takes the fields' default, None
+
+
+def _pulse(path, f_b, m, q, length=None, lead=0, span_ui=None):
+    """A path's impulse response, pulse, transmitter and span (:func:`~linkelf.blocks.paths.path_pulse`), with the walk's Tx FFE; the
+    walk says what a span leaves out in its own warnings."""
     def ffe(taps, main, m, pulse):
         return CD.ffe_on_pulse(taps, main, m, pulse, circular=q.circular_ffe)
 
-    return path_pulse(path, f_b, m, length=length, lead=lead, ffe=ffe)
+    return _spanned(path, f_b, m, length=length, lead=lead, ffe=ffe, span_ui=span_ui)
+
+
+def _ffe_post_ui(rxffe) -> int:
+    """The UIs an Rx FFE's taps after its cursor put a response later: its last tap that is not 0, counted from the cursor."""
+    if rxffe is None:
+        return 0
+    on = np.flatnonzero(np.asarray(rxffe.taps))
+    return max(int(on[-1]) - int(rxffe.cursor), 0) if on.size else 0
+
+
+def _through_ffe(span, pulse, rxffe, m) -> np.ndarray:
+    """A path's response as far as it was followed (its pulse, then what lies past the span), through the Rx FFE, with room after it
+    for what the FFE's taps after its cursor put later."""
+    tail = span.tail if span.tail is not None else np.zeros(0)
+    if rxffe is None:
+        return np.r_[pulse, tail]
+    return CD.ffe_on_pulse(rxffe.taps, rxffe.cursor, m, np.r_[pulse, tail, np.zeros(_ffe_post_ui(rxffe) * m)])
+
+
+def _past_decision(span, pulse, rxffe, m, phase, main) -> tuple:
+    """What a path's response holds past its pulse, at the decision: through the Rx FFE (the part its taps after
+    the cursor put past the pulse included), at the sampling phase ``phase`` (None: a crosstalk path's worst phase), over the main
+    cursor ``main``. By UI past the pulse, the sum of the magnitudes of the UI-spaced samples from that UI on; the root of the sum
+    of all their squares; and the path's own estimate of what lies past where its response was followed to, as a sum and a root
+    of a sum of squares, rescaled from the pulse's peak to the main cursor."""
+    tail = span.tail if span.tail is not None else np.zeros(0)
+    peak = float(np.max(np.abs(np.r_[pulse, tail])))
+    own = _left(tail, m, peak) if tail.size and peak else (0.0, 0.0, None)      # as the path measured what it followed
+    scale = peak / abs(main)
+    more_sum = max(span.left_sum - own[0], 0.0) * scale if span.left_sum > own[0] else 0.0
+    more_rms = float(np.sqrt(max(span.left_rms ** 2 - own[1] ** 2, 0.0))) * scale if span.left_rms > own[1] else 0.0
+    past = np.abs(_through_ffe(span, pulse, rxffe, m)[pulse.size:]) / abs(main)
+    past = np.r_[past, np.zeros(-past.size % m)].reshape(-1, m)               # by UI past the pulse, each phase a column
+    if not past.size:
+        return np.zeros(1), 0.0, more_sum, more_rms
+    sums = np.cumsum(past[::-1], axis=0)[::-1]                                # what lies from each UI on
+    squares = (past ** 2).sum(axis=0)
+    if phase is None:
+        return sums.max(axis=1), float(np.sqrt(squares.max())), more_sum, more_rms
+    column = (int(phase) - pulse.size) % m
+    return sums[:, column], float(np.sqrt(squares[column])), more_sum, more_rms
+
+
+def _span_with_ffe(span, pulse, rxffe, m, phase, main, tolerance=PULSE_TOLERANCE) -> int:
+    """The samples a path's pulse needs at the decision: the shortest span, in whole UI from the pulse's own, past
+    which the response through the Rx FFE adds to ``tolerance`` of the main cursor ``main`` at most, at the sampling phase
+    (``phase`` None: a crosstalk path's worst phase), the path's estimate of what lies past where it was followed counted in. A
+    path's own span is measured against its pulse's peak at the worst phase and before the FFE: the main cursor may be smaller
+    than the peak, and the FFE's taps after its cursor put the response later by their span, so a pulse cut where the response
+    before the FFE ends loses what they bring. The pulse's own size where that is within the tolerance already, and where the
+    path's own span stopped at its limit or its response was not followed to its end (``limited``: the walk says so); all that
+    was followed where no span is within the tolerance otherwise."""
+    if not main or span.limited:
+        return pulse.size
+    sums, _, more, _ = _past_decision(span, pulse, rxffe, m, phase, main)
+    ok = np.flatnonzero(sums + more <= tolerance)
+    return pulse.size + (int(ok[0]) if ok.size else sums.size) * m
+
+
+def _span_at_decision(span, pulse, rxffe, m, phase, main, tolerance=PULSE_TOLERANCE) -> PulseSpan:
+    """A path's span as a walk reports it: what the path's response holds past the span, through the Rx FFE (the
+    part its taps after the cursor put past the span included), at the sampling phase ``phase`` (None: a crosstalk path's worst
+    phase), over the main cursor ``main``; where the response was not followed to its end, with the path's own estimate of the
+    rest, rescaled. A span found from the link that leaves out more than ``tolerance`` so measured is ``limited``."""
+    if span.tail is None or not main:
+        return span._replace(left_sum=0.0 if not span.limited else span.left_sum, left_rms=0.0 if not span.limited else span.left_rms,
+                             tail=None)
+    sums, rms, more_sum, more_rms = _past_decision(span, pulse, rxffe, m, phase, main)
+    left_sum = float(sums[0]) + more_sum
+    return span._replace(left_sum=left_sum, left_rms=float(np.hypot(rms, more_rms)), tail=None,
+                         limited=bool(span.limited or (span.rule == "link" and left_sum > tolerance)))
 
 
 def clock_lock(pulse, m, n_levels, cdr, *, start=None, b1_v=0.0, noise_v=0.0, rj_ui=0.0, dd_ui=0.0, interp="cubic") -> float:
@@ -835,27 +1220,30 @@ def clock_lock(pulse, m, n_levels, cdr, *, start=None, b1_v=0.0, noise_v=0.0, rj
 
     Examples
     --------
-    >>> from types import SimpleNamespace
+    >>> from linkelf.blocks import DigitalCdr
+    >>> from linkelf.core.types import TimeBase
+    >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
     >>> p = np.r_[np.arange(17), np.arange(15, -1, -1)] / 16.0
-    >>> clock_lock(p, 8, 2, SimpleNamespace(detector="mm", name="cdr"))
+    >>> clock_lock(p, 8, 2, DigitalCdr("cdr", tb, kp=0.01, detector="mm"))
     16.0
-    >>> round(clock_lock(p, 8, 2, SimpleNamespace(detector="bb", name="cdr")), 9)       # a symmetric pulse: at its peak too
+    >>> round(clock_lock(p, 8, 2, DigitalCdr("cdr", tb, kp=0.01, detector="bb")), 9)       # a symmetric pulse: at its peak too
     16.0
     """
     p = fvec(pulse)
     first = float(np.argmax(p)) if start is None else float(start)
-    if cdr.detector == "bb":
+    pd = cdr.phase_detector                                     # through the clock recovery's contract
+    if pd.edge_samples:
         curve = BB.bb_s_curve(p, int(m), int(n_levels), cursor=first, noise_v=noise_v, rj_ui=rj_ui, dd_ui=dd_ui,
-                              transitions=getattr(cdr, "transitions", "symmetric"), interp=interp)
+                              transitions=pd.transitions, interp=interp, edge_offset_v=float(pd.edge_offset_v))
         if not np.isfinite(curve.lock_ui):
             raise ValueError(f"{cdr.name}: the bang-bang detector's S-curve has no falling zero crossing on this pulse")
-        return first + curve.lock_ui * int(m)
-    if cdr.detector != "mm":
-        raise NotImplementedError(f"{cdr.name}: a {cdr.detector} detector has no S-curve from a pulse")
+        return first + (curve.lock_ui - _edge_skew(cdr)) * int(m)
+    if not pd.reads_slicer_input:
+        raise NotImplementedError(f"{cdr.name}: a {pd.label} detector has no S-curve from a pulse")
     return _mm_lock(p, int(m), first, float(b1_v), cdr.name, interp)
 
 
-#: the step of a Mueller-Muller detector's slope at its lock, UI: a central difference over twice it (the pattern path's too)
+#: the step of a Mueller-Muller detector's slope at its lock, UI: a central difference over twice it (the internal pattern walk's too)
 _MM_STEP_UI = 0.005
 
 
@@ -936,7 +1324,7 @@ def tracked_rj_ui(rj_ui, f_baud_hz, cdr, *, n=2048) -> float:
     """RMS white jitter that a clock recovery loop leaves at the sampling instants: the error transfer 1 - H over 0 to f_baud_hz / 2.
 
     ``cdr`` is the loop as it runs: a :class:`~linkelf.core.analysis.clock_path.LoopDesign`, or anything with its attributes (a
-    :class:`~linkelf.blocks.receiver.ClockRecovery` at the gains it runs at), with its decisions' delay given; a walk passes the loop
+    :class:`~linkelf.blocks.clock.base.ClockRecovery` at the gains it runs at), with its decisions' delay given; a walk passes the loop
     at its detector's gain with the delay the wiring gives (the module notes).
 
     Raises
@@ -952,8 +1340,9 @@ def tracked_rj_ui(rj_ui, f_baud_hz, cdr, *, n=2048) -> float:
     True
     """
     _delay_given(cdr)
+    d = CP._design(cdr)                       # a loop design, or a clock recovery through its contract
     f = (np.arange(n) + 0.5) * f_baud_hz / (2 * n)
-    h = CDR.jitter_transfer(f, f_baud_hz, cdr.kp, cdr.ki, cdr.update_ui, cdr.latency_ui, cdr.decision_delay_ui)
+    h = CDR.jitter_transfer(f, f_baud_hz, d.kp, d.ki, d.update_ui, d.latency_ui, d.decision_delay_ui)
     return float(rj_ui) * float(np.sqrt(np.mean(np.abs(1 - h) ** 2)))
 
 
@@ -977,7 +1366,7 @@ class ClockJitter(NamedTuple):
 
 
 def _beyond_rule(beyond) -> str:
-    return {"flat": "held flat (a noise floor)", "mathworks": "extended by MathWorks' rule (1/f^3 below, flat above)"}.get(beyond, "extended")
+    return {"flat": "held flat (a noise floor)", "flicker_fm": "extended as flicker FM noise (1/f^3 below, flat above)"}.get(beyond, "extended")
 
 
 def clock_jitter(path, f_baud_hz, cdr=None) -> ClockJitter:
@@ -989,7 +1378,12 @@ def clock_jitter(path, f_baud_hz, cdr=None) -> ClockJitter:
     loop on the link); the sum adds to the random jitter in variance. Each tone of amplitude A at f in a clock's
     :class:`~linkelf.core.noise.jitter.PeriodicJitter` levels leaves |1 - H(f)| A and adds that to the dual-Dirac amplitude: a slow
     tone moves every pulse of a symbol's span alike, so its voltage error is bounded by the same distribution as a dual-Dirac term at
-    its peak; it is taken at that peak, the extremes of its arcsine law, which is conservative (a tone's variance is A^2 / 2).
+    its peak; it is taken at that peak, the extremes of its arcsine law (a tone's variance is A^2 / 2), the annexes' form for a
+    dual-Dirac. That is pessimistic against the tone's phase but not a bound: the walk reads it to first order through the slope, and
+    where the decided symbol falls off its pulse's peak the exact moves err more (the error ratio,
+    :func:`~linkelf.system.link_analysis.walk_ber`, reads the largest tone over its phase with the exact moves, both effects at once). The tones are the relative timing's (:func:`~linkelf.blocks.paths.clock_tones`): a tone on
+    both clocks with every phase given is one tone, the sampler's less the transmitter's; without a phase they are
+    taken at the sum of their peaks, the bound on the sum's amplitude, and a note says so.
 
     Parameters
     ----------
@@ -1027,9 +1421,10 @@ def clock_jitter(path, f_baud_hz, cdr=None) -> ClockJitter:
     """
     _delay_given(cdr)
     nyq = float(f_baud_hz) / 2
+    d = None if cdr is None else CP._design(cdr)    # through a clock recovery's contract
 
     def transfer(f):
-        return CDR.jitter_transfer(f, f_baud_hz, cdr.kp, cdr.ki, cdr.update_ui, cdr.latency_ui, cdr.decision_delay_ui)
+        return CDR.jitter_transfer(f, f_baud_hz, d.kp, d.ki, d.update_ui, d.latency_ui, d.decision_delay_ui)
 
     weight = None if cdr is None else (lambda f: np.abs(1 - transfer(f)) ** 2)
     variance, notes = 0.0, []
@@ -1055,6 +1450,10 @@ def clock_jitter(path, f_baud_hz, cdr=None) -> ClockJitter:
         a = np.abs(np.array([t[0] for t in tones]))
         g = 1.0 if cdr is None else np.abs(1 - transfer(np.array([t[1] for t in tones])))
         peak = float(np.sum(a * g))
+    _, unphased = _phased_frequencies(_clock_tone_list(path))
+    notes += [f"tones at {f:.6g} Hz on both the transmitter and the sampler, a phase not given: taken at the sum of their peaks, the "
+              "bound (the eye sees their difference; give every phase and they are combined as a time-domain run draws them"
+              ")" for f in sorted(unphased)]
     return ClockJitter(float(variance), peak, tuple(notes))
 
 
@@ -1161,9 +1560,9 @@ def _interpolator(cdr):
     one of its ``pi_steps_per_ui``, which rounds as the time-domain loop does; None with neither, or 0 steps
     (continuous). A bang-bang loop's ``pi_steps_per_ui`` is in its hunting with no drift (:func:`_bb_clock`) and in its orbit under a
     drift (:func:`_bb_loop_jitter`), so none is made for it."""
-    pi = getattr(cdr, "interpolator", None)
-    steps = getattr(cdr, "pi_steps_per_ui", None)
-    if pi is None and steps and cdr.detector != "bb":
+    d = cdr.loop_design()                      # its resolution through its contract, pi_bits' included
+    pi, steps = d.interpolator, d.pi_steps_per_ui
+    if pi is None and steps and not cdr.phase_detector.sign:
         return PhaseInterpolator(steps_per_ui=steps)
     return pi
 
@@ -1195,7 +1594,7 @@ def _rounding_notes(cdr, pi, j, rot) -> tuple:
 def _pi_notes(cdr, pi, j, rot, f_b) -> tuple:
     """What a walk says of a clock recovery's phase interpolator: its ``interpolator``, or the ideal one of its ``pi_steps_per_ui``
     (:func:`_interpolator`)."""
-    if getattr(cdr, "interpolator", None) is None:
+    if cdr.loop_design().interpolator is None:
         return _rounding_notes(cdr, pi, j, rot)
     name = cdr.name
     out = []
@@ -1235,7 +1634,7 @@ def _pi_notes(cdr, pi, j, rot, f_b) -> tuple:
             f_lo = 0.0 if lo <= 0 <= hi else rotation_hz(min(abs(lo), abs(hi)), f_b, pi.ui_per_turn)
             f_hi = rotation_hz(max(abs(lo), abs(hi)), f_b, pi.ui_per_turn)
             band = f", so f_rot over {f_lo:.4g} to {f_hi:.4g} Hz and tone k over k times that"
-        if str(getattr(cdr, "detector", "mm")) == "bb":
+        if cdr is not None and cdr.phase_detector.sign:
             out.append(f"{name}: the spread spectrum sweeps the drift over {lo:+g} to {hi:+g} ppm{band}; a bang-bang loop's orbit runs on "
                        "the sweep's profile: where it holds the drift it gives the rounding and, read over whole turns, "
                        f"the tones in place of the harmonic balance, which is taken at the mean drift ({rot.ppm:+g} ppm)")
@@ -1270,6 +1669,7 @@ def _edge_noise_v(path, tx, tx_pulse, cursor, m, f_b, num_ui) -> float:
     if rms:
         per_unit = tx_pulse[(cursor - m // 2) % m::m] / tx.amplitude_v
         var += (rms * float(np.linalg.norm(per_unit))) ** 2
+    var += tap_jitter_rms_v(tx, tx_pulse, (cursor - m // 2) % m, m) ** 2     # a driver's FFE's own tap jitter
     return float(np.sqrt(var))
 
 
@@ -1285,6 +1685,7 @@ def _slicer_noise_v(path, tx, tx_pulse, cursor, m, f_b, num_ui) -> float:
     if rms:
         per_unit = tx_pulse[cursor % m::m] / tx.amplitude_v
         var += (rms * float(np.linalg.norm(per_unit))) ** 2
+    var += tap_jitter_rms_v(tx, tx_pulse, cursor % m, m) ** 2                # a driver's FFE's own tap jitter
     return float(np.sqrt(var))
 
 
@@ -1402,7 +1803,7 @@ def _bb_clock(path, pulse, cursor, m, n_levels, cdr, f_baud_hz, *, noise_v=0.0, 
     """A bang-bang clock recovery on a walked path: its operating point, and the loop at its gains.
 
     The detector's jitter-free curve comes from the pulse at the sampler with the noise at its edge sample and the crosstalk there
-    (:func:`~linkelf.core.analysis.bb_detector.bb_edge_curve`), or is given (``curve``: the pattern path's, from each window's edge
+    (:func:`~linkelf.core.analysis.bb_detector.bb_edge_curve`), or is given (``curve``: the internal pattern walk's, from each window's edge
     sample); the jitter on the path's clocks (:func:`~linkelf.blocks.paths.jitter_levels`, the spectra and tones
     :func:`clock_jitter` reads) is the input; the gain, the residual and the hunting are solved together
     (:func:`~linkelf.core.analysis.clock_path.bb_operating_point`). With ``clock`` given (:func:`_given_clock`) its gain and lock point
@@ -1455,18 +1856,17 @@ def _bb_clock(path, pulse, cursor, m, n_levels, cdr, f_baud_hz, *, noise_v=0.0, 
     A clean NRZ pulse (a triangle one UI each side, no interference at the edges) with 0.02 UI of RJ on the sampler: the gain is
     :func:`~linkelf.core.signal.dsp.cdr.bb_pd_gain`'s for the jitter at the edges, and a narrow loop leaves almost all of the RJ.
 
-    >>> from types import SimpleNamespace
-    >>> from linkelf.blocks import Link, PamTransmitter, Sampler
+    >>> from linkelf.blocks import DigitalCdr, Link, PamTransmitter, Sampler
     >>> from linkelf.core.types import TimeBase
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
     >>> path = path_stages(Link.chain(PamTransmitter("tx", tb, n_levels=2), Sampler("smp", tb, phase_samples=7, jitter_rj_ui=0.02)))[0]
     >>> tri = np.r_[np.arange(1, 9), np.arange(7, 0, -1)] / 8
-    >>> cdr = SimpleNamespace(name="cdr", detector="bb", kp=0.004, ki=0.0, update_ui=16, latency_ui=1, decision_delay_ui=0,
-    ...                       pd_gain=1.0, transitions="symmetric", pi_steps_per_ui=None)
+    >>> cdr = DigitalCdr("cdr", tb, kp=0.004, detector="bb", update_ui=16, decision_delay_ui=0)
     >>> point, loop, _ = _bb_clock(path, tri, 7, 8, 2, cdr, 1e10)
     >>> round(point.gain / CDR.bb_pd_gain(point.edge_ui, 2), 3), round(point.random_ui, 4), point.converged
     (1.0, 0.0201, True)
     """
+    _refuse_vote_with_edge_offset(cdr)                 # here too: the internal pattern walk calls this with no _through (round 4, item 4)
     rj_ui, dd_ui = jitter_levels(path)
     moved = {}
     if tx_moved is not None and curve is None:  # the transmitter's jitter on the curve by its moved pulses, not smoothed
@@ -1479,24 +1879,128 @@ def _bb_clock(path, pulse, cursor, m, n_levels, cdr, f_baud_hz, *, noise_v=0.0, 
     if clock is not None:
         curve = None
     elif curve is None:
-        curve = _edge_curve(pulse, int(m), int(n_levels), cursor=float(cursor), noise_v=noise_v, transitions=cdr.transitions,
-                            aggressors=aggressors, slicer=slicer, **moved)
+        if cdr.phase_detector.edge_offset_v:            # the edge comparator's offset
+            moved["edge_offset_v"] = float(cdr.phase_detector.edge_offset_v)
+        curve = _edge_curve(pulse, int(m), int(n_levels), cursor=float(cursor), noise_v=noise_v,
+                            transitions=cdr.phase_detector.transitions, aggressors=aggressors, slicer=slicer, **moved)
     tones = clock_tones(path) + tuple((float(t[0]), float(t[1])) for t in interpolator_tones)
     try:
-        point = CP.bb_operating_point(curve, cdr, cdr.pd_gain, f_baud_hz, rj_ui=rj_ui, spectra=spectra, tones=tones, dd_ui=dd_ui,
-                                      gain=gain, lock_ui=lock, n_levels=int(n_levels), transitions=cdr.transitions)
-    except ValueError:
+        point = CP.bb_operating_point(curve, cdr.loop_design(), cdr.design_gain(), f_baud_hz, rj_ui=rj_ui, spectra=spectra, tones=tones,
+                                      dd_ui=dd_ui, gain=gain, lock_ui=lock, n_levels=int(n_levels),
+                                      transitions=cdr.phase_detector.transitions)
+    except ValueError as e:
         if slicer is None or clock is not None:
-            raise
+            raise _no_lock(cdr, rj_ui, dd_ui, tones, e) from e
         # on its own decisions the curve repeats every UI, and jitter of a UI or more averages it to no lock (the loop slips, which
-        # only a time-domain run shows): the curve on the symbols sent,, which the walk's notes say
-        curve = _edge_curve(pulse, int(m), int(n_levels), cursor=float(cursor), noise_v=noise_v, transitions=cdr.transitions,
-                            aggressors=aggressors, **moved)
-        point = CP.bb_operating_point(curve, cdr, cdr.pd_gain, f_baud_hz, rj_ui=rj_ui, spectra=spectra, tones=tones, dd_ui=dd_ui,
-                                      gain=gain, lock_ui=lock, n_levels=int(n_levels), transitions=cdr.transitions)
-    loop = CP.LoopDesign(point.kp, point.ki, int(cdr.update_ui), int(cdr.latency_ui), int(cdr.decision_delay_ui),
-                         getattr(cdr, "pi_steps_per_ui", None), cdr.name, getattr(cdr, "interpolator", None))
+        # only a time-domain run shows): the curve on the symbols sent, which the walk's notes say
+        curve = _edge_curve(pulse, int(m), int(n_levels), cursor=float(cursor), noise_v=noise_v,
+                            transitions=cdr.phase_detector.transitions, aggressors=aggressors, **moved)
+        try:
+            point = CP.bb_operating_point(curve, cdr.loop_design(), cdr.design_gain(), f_baud_hz, rj_ui=rj_ui, spectra=spectra,
+                                          tones=tones, dd_ui=dd_ui, gain=gain, lock_ui=lock, n_levels=int(n_levels),
+                                          transitions=cdr.phase_detector.transitions)
+        except ValueError as again:
+            raise _no_lock(cdr, rj_ui, dd_ui, tones, again) from again
+    loop = cdr.loop_design()._replace(kp=point.kp, ki=point.ki)          # at the operating point's gains
     return point, loop, curve
+
+
+class _CrosstalkJitter(NamedTuple):
+    """What a crosstalk path's transmitter's jitter adds at the slicer (:func:`_crosstalk_jitter`): ``sigma_v`` its random part, V RMS;
+    ``pdf`` its bounded part's PDF (None where it has none); ``notes`` what the walk says of it in its result; ``left_out`` what it
+    leaves out (raised as :class:`~linkelf.core.noise.jitter.JitterNotTakenWarning` too)."""
+
+    sigma_v: float
+    pdf: object
+    notes: tuple
+    left_out: tuple
+
+
+def _crosstalk_jitter(tx, eq_pulse, phase, m, bin_v, f_b, levels, q, one_ui_eq=None) -> _CrosstalkJitter | None:
+    """A crosstalk path's own transmitter's jitter at the slicer, through its own equalized pulse at the phase the path is read at:
+    each of its symbols moved by its own offset, to first order the pulse's slope h_J at that phase times
+    the offset, as the through path's transmitter is taken (Eq. (93A-28)'s slope). Its random jitter and its timing spectra (from 0
+    to f_b / 2, which no loop of the victim tracks: the aggressor's clock is its own) add to the Gaussian budget, sigma_x sqrt(sum
+    h_J^2) times their RMS; its dual-Dirac and its tones (each at its peak, as :func:`clock_jitter` takes a tone), its duty-cycle
+    distortion (half its peak to peak, each symbol's sign immaterial over independent symbols), its lanes' skew and its bounded jitter
+    (by their own distributions) are a bounded term per symbol, sum_n a_n h_J[n] tau_n, convolved into the path's interference
+    PDF. A sheet's link
+    keeps the annexes' treatment (no jitter on a crosstalk path) and is not read here. What it does not take, a driver's
+    data-dependent jitter and a drift, it leaves out and says. None: a path with no transmitter or one with no jitter.
+
+    A transmitter that moves its transitions (``jitter_mode="edge"``) is read through its own kernel (the module
+    :mod:`~linkelf.engines.statistical._jitter_kernels`): its random jitter by its correlation through the step's slope and the
+    symbols' steps, its bounded offsets per edge on the step's slope, each edge's symbol step by its own distribution (the edges'
+    shared symbols taken as independent: the variance exact, the shape near it); ``one_ui_eq`` the path's one-UI pulse, for an FFE
+    at the output point."""
+    if tx is None or not getattr(tx, "has_jitter", False) and not getattr(tx, "ddj_ui", ()):
+        return None
+    start = phase % m or m
+    h = JV.jitter_response(eq_pulse, phase % m, m, len(range(start, eq_pulse.size - 1, m)))
+    lv = np.asarray(levels if levels is not None else P.pam_levels(int(tx.n_levels)), dtype=float)
+    sigma_x2 = float(np.mean(lv ** 2))
+    variance = float(tx.jitter_rj_ui) ** 2 + sum(spectrum_variance(*fold_to_band(src.spectrum.f_hz, src.spectrum.psd, f_b / 2), 0.0,
+                                                                   f_b / 2)
+                                                 for src in tx.jitter_sources if src.spectrum is not None)   # the band rule: folded
+    sigma = math.sqrt(sigma_x2 * float(np.sum(h ** 2)) * variance)
+    zs = None                                                    # (values, probabilities) of each offset's symbol factor
+    if getattr(tx, "jitter_mode", None) == "edge":
+        n = h.size
+        kernel = JK.tx_kernel(tx, eq_pulse, eq_pulse if one_ui_eq is None else one_ui_eq, m, pad_ui=8 + len(tx.ffe_taps))
+        u = JK.tx_slopes(kernel, start, m, n)
+        spectra = tuple(_in_band(src, tx) for src in tx.jitter_sources if src.spectrum is not None)    # the band rule: folded
+        r = JK.correlations({"tx": spectra}, {"tx": float(tx.jitter_rj_ui)}, f_b, kernel.weights.size, None, 1.0)["tx"]
+        sigma = math.sqrt(max(JV.kernel_variance(u, kernel.weights, r, sigma_x2), 0.0))
+        z, pz = np.zeros(1), np.ones(1)
+        for bm in kernel.weights:
+            z = (z[:, None] + bm * lv[None, :]).ravel()
+            pz = (pz[:, None] * np.full(lv.size, 1 / lv.size)[None, :]).ravel()
+        h, zs = u, (z, pz)
+    bounded = []                                                 # (offsets_ui, probabilities) per symbol, independent
+    dd = float(tx.jitter_dd_ui) + sum(abs(float(t[0])) for lv_ in tx.jitter_extra if isinstance(lv_, PeriodicJitter) for t in lv_.tones)
+    if dd:
+        bounded.append(((-dd, dd), (0.5, 0.5)))
+    left = []
+    for lv_ in tx.jitter_extra:
+        if isinstance(lv_, DutyCycle) and float(lv_.pp):
+            bounded.append(((-float(lv_.pp) / 2, float(lv_.pp) / 2), (0.5, 0.5)))
+        elif isinstance(lv_, BoundedJitter) and float(lv_.amplitude) or isinstance(lv_, LaneSkew) and any(lv_.values_ui):
+            bounded.append(timing_distribution(lv_))             # lanes: each symbol's lane as if drawn, the variance over the lanes exact
+        elif isinstance(lv_, (FrequencyOffset, SpreadSpectrum)):
+            left.append(f"{tx.name}: its {type(lv_).__name__}, a drift of a crosstalk path's clock, is not on its pulse: the walk "
+                        "leaves it out, and a time-domain run draws it")
+    if tx.ddj_ui:
+        left.append(f"{tx.name}: data-dependent jitter is not on a pulse")
+    left += [f"{tx.name}: {src.source_id}, a timing source with no spectrum, is not on a pulse (a time-domain run draws it)"
+             for src in tx.jitter_sources if src.spectrum is None]
+    pdf = None
+    z, pz = (lv, np.full(lv.size, 1 / lv.size)) if zs is None else zs
+    for x, pr in bounded:
+        for hn in h:
+            vals = np.outer(z * hn, np.asarray(x, dtype=float)).ravel()
+            if not np.any(np.abs(vals) >= bin_v / 2):
+                continue
+            one = P.pdf_from_masses(vals, np.outer(pz, np.asarray(pr, dtype=float)).ravel(), bin_v)
+            pdf = one if pdf is None else P.pdf_convolve(pdf, one)
+    kind = "its own kernel (its transitions moved)" if zs is not None else "its own pulse"
+    if not sigma and pdf is None and not left:
+        return None
+    notes = (f"{tx.name}: a crosstalk path's transmitter: its jitter taken through {kind} at the path's phase, to first order "
+             f"({sigma:.4g} V RMS random, and its bounded jitter in the path's interference)",) \
+        if sigma or pdf is not None else ()
+    return _CrosstalkJitter(sigma, pdf, notes + tuple(left), tuple(left))
+
+
+def _no_lock(cdr, rj_ui, dd_ui, tones, error) -> ValueError:
+    """The walk's refusal of a bang-bang loop it finds no lock for, in place of the bare "no lock point":
+    what jitter the detector's curve was read with, and why a time-domain run may still lock. A refusal, as before: a model of a loop
+    that tracks a tone larger than its curve's width is the clock recovery step's. The error's own words follow."""
+    big = max((abs(float(a)) for a, _ in tones), default=0.0)
+    tone = f", tones up to {big:.4g} UI peak (each read through what the loop leaves of it)" if tones else ""
+    return ValueError(f"{cdr.name}: the walk finds no lock point for the bang-bang loop: with the jitter at its edges (random "
+                      f"{float(rj_ui):.4g} UI RMS, dual-Dirac {float(dd_ui):.4g} UI{tone}) the detector's curve, smoothed by that jitter, "
+                      "has no falling zero crossing. A time-domain run may still lock, its loop following a slow tone as it moves, which "
+                      f"the walk's linearized loop does not. ({error})")
 
 
 def _bb_notes(point, cdr, loop, path, f_b, n_levels, extra_tones=()) -> list:
@@ -1516,9 +2020,14 @@ def _bb_notes(point, cdr, loop, path, f_b, n_levels, extra_tones=()) -> list:
     if not point.stable:
         out.append(f"{cdr.name}: the loop linearized at the detector's gain is unstable")
     ppm = [lv.ppm for b in _clock_blocks(path) for lv in getattr(b, "jitter_extra", ()) if isinstance(lv, FrequencyOffset)]
-    pt = CDR.bb_transition_density(n_levels, cdr.transitions)
+    pt = CDR.bb_transition_density(n_levels, cdr.phase_detector.transitions)
     tones = clock_tones(path) + tuple((float(t[0]), float(t[1])) for t in extra_tones)
-    out.extend(CP.bb_slew_notes(cdr, cdr.pd_gain, pt, f_b, tones=tones, ppm=ppm, name=cdr.name))
+    # the second-order loop's limits from the block: its lock-in from a step, its register's range
+    lock_in = float(cdr.slew_bound_ui_per_ui(transition_density=pt))
+    top = float(cdr.frequency_range_ppm())
+    out.extend(CP.bb_slew_notes(cdr.loop_design(), cdr.design_gain(), pt, f_b, tones=tones, ppm=ppm, name=cdr.name,
+                                lock_in_ui=lock_in if np.isfinite(lock_in) else None,
+                                range_ui=top * 1e-6 if np.isfinite(top) else None))
     return out
 
 
@@ -1598,7 +2107,7 @@ def _bb_orbit_notes(cdr, orbit, interpolated, spread) -> list:
 def _bb_loop_jitter(path, cdr, operating, loop, pi_tones, interp, rotation, f_b, n_levels, rj_ui, dd_ui, curve=None,
                     decisions=None, edge_dd_ui=None) -> tuple:
     """What a bang-bang loop at its operating point leaves at the sampling instants, as a walk takes it (the module notes), for the
-    walk and the pattern path alike: the white RJ through the loop at its gains with the detector's own noise in
+    walk and the internal pattern walk alike: the white RJ through the loop at its gains with the detector's own noise in
     quadrature, the clocks' spectra through it and each tone at its own describing gain, the interpolator's tones and rounding, and
     half the hunting's peak to peak on the dual-Dirac bound. Under a drift (a frequency offset or a spread spectrum on the path's clocks)
     the loop's orbit (:func:`~linkelf.core.analysis.clock_path.bb_orbit`) is run once on ``curve`` (the detector's
@@ -1619,9 +2128,12 @@ def _bb_loop_jitter(path, cdr, operating, loop, pi_tones, interp, rotation, f_b,
     clocked = clocked._replace(tones_ui=float(sum(operating.tones_ui)))    # each tone through the loop at its own gain
     interpolated = None
     n_clock = len(operating.tones_ui) - len(pi_tones)
+    pt = curve.transition_density if curve is not None else CDR.bb_transition_density(n_levels, cdr.phase_detector.transitions)
     if interp is not None:                                           # the interpolator's tones: their summed peak, not each one's
         gains = {int(round(t[1] / _rate(interp, rotation, f_b))): g for t, g in zip(pi_tones, operating.tone_gains[n_clock:])}
-        interpolated = CP.interpolator_jitter(interp, cdr, f_b, rotation.ppm, detector="bb", pd_gain=cdr.pd_gain, gain=operating.gain,
+        # a vote runs the loop at its own gain over the mean's: the normalization over it
+        pd = cdr.design_gain() / CP.update_gain(cdr.loop_design(), pt)
+        interpolated = CP.interpolator_jitter(interp, cdr, f_b, rotation.ppm, detector="bb", pd_gain=pd, gain=operating.gain,
                                               tone_gains=gains)
         clocked = clocked._replace(tones_ui=float(sum(operating.tones_ui[:n_clock])) + interpolated.peak_ui,
                                    notes=clocked.notes + _pi_notes(cdr, interp, interpolated, rotation, f_b))
@@ -1631,8 +2143,9 @@ def _bb_loop_jitter(path, cdr, operating, loop, pi_tones, interp, rotation, f_b,
     orbit = None
     ppm, spread = _drift_profile(path)
     if ppm or spread:                                                # the orbit under the drift
-        on = curve if curve is not None else BB.gaussian_edge_curve(operating.gain, operating.lock_ui, n_levels, cdr.transitions)
-        orbit = CP.bb_orbit(cdr, on, cdr.pd_gain, ppm, spread=spread, f_baud_hz=f_b, rj_ui=operating.random_ui,
+        on = curve if curve is not None else BB.gaussian_edge_curve(operating.gain, operating.lock_ui, n_levels,
+                                                                    cdr.phase_detector.transitions)
+        orbit = CP.bb_orbit(cdr, on, cdr.design_gain(), ppm, spread=spread, f_baud_hz=f_b, rj_ui=operating.random_ui,
                             dd_ui=dd_in if edge_dd_ui is None else float(edge_dd_ui), tones_ui=tuple(operating.tones_ui[:n_clock]),
                             lock_ui=operating.lock_ui)
         if orbit.held:
@@ -1664,9 +2177,10 @@ def _bb_rounding_ui2(cdr, spread_ui=None) -> float:
     lock between two codes, the form read at those places is 0.92 to 0.99 of the variance the step adds (a rounded Gaussian phase, the
     form until that step, 0.75 to 0.98), and on the NRZ reference link (64 steps per UI, the loop's own noise 0.30 to 0.42 of a step)
     the random jitter lies within the 2.1 % of the runs averaged over four places on all 16 rows."""
-    pi = getattr(cdr, "interpolator", None)
+    loop = cdr.loop_design()                   # through its contract
+    pi = loop.interpolator
     if pi is None:
-        steps = getattr(cdr, "pi_steps_per_ui", None)
+        steps = loop.pi_steps_per_ui
         if not steps:
             return 0.0
         d = 1.0 / float(steps)
@@ -1683,16 +2197,14 @@ def _mm_loop(cdr, gain) -> CP.LoopDesign:
     """A Mueller-Muller loop as it runs: its gains times its detector's own gain ``gain`` over its ``pd_gain``, as the
     time-domain loop divides the detector's output by ``pd_gain``, and its decisions' delay as bound from the wiring.
     With ``gain`` equal to ``pd_gain`` it is the loop at its gains as designed, to the bit."""
-    design = CP.LoopDesign(float(cdr.kp), float(cdr.ki), int(cdr.update_ui), int(cdr.latency_ui), int(cdr.decision_delay_ui),
-                           getattr(cdr, "pi_steps_per_ui", None), str(cdr.name), getattr(cdr, "interpolator", None))
-    return design.scaled(float(gain) / float(cdr.pd_gain))
+    return cdr.loop_design(float(gain))                               # through its contract
 
 
 def _mm_notes(cdr, loop, gain, lock_ui, f_b) -> list:
-    """What a walk and the pattern path say of a Mueller-Muller loop: its detector's gain, its lock, the gains it runs at and its
+    """What a walk and the internal pattern walk say of a Mueller-Muller loop: its detector's gain, its lock, the gains it runs at and its
     bandwidth there; and when its ``pd_gain`` is more than 10 % off the detector's gain, that the loop does not run at the bandwidth
     it was designed for, in either engine."""
-    pd = float(cdr.pd_gain)
+    pd = float(cdr.design_gain())
     ratio = float(gain) / pd
     try:
         bw = f"{CDR.jitter_transfer_bandwidth(f_b, loop.kp, loop.ki, loop.update_ui, loop.latency_ui, loop.decision_delay_ui):.4g} Hz"
@@ -1739,6 +2251,60 @@ def _with_clock_jitter(clocked, rj_ui, dd_ui) -> tuple:
     return rj_ui, dd_ui
 
 
+def _receiver_lanes(link) -> tuple:
+    """``(link, lanes)``: the receiver's lanes of a link (:class:`~linkelf.engines.statistical._lanes.RxLanes`), None where none differ, and the link with its sampler's own
+    lane settings taken off, so that the rest of the walk reads a plain sampler. The gains and offsets are its ADC's, the timing skews
+    its sampler's :class:`~linkelf.core.noise.jitter.LaneSkew` (their mean out, as the time domain takes it), the track bandwidths its
+    sampler's; where the numbers of lanes differ, over their least common multiple."""
+    e = next((b.errors for b in link.blocks.values() if isinstance(b, AdcQuantizer) and b.errors is not None and not b.bypass), None)
+    if e is not None and not (np.any(e.offsets_v) or np.any(e.gains != 1.0)):
+        e = None
+    name = next((n for n, b in link.blocks.items() if isinstance(b, Sampler)), None)
+    smp = link.blocks.get(name)
+    track = getattr(smp, "track_bandwidth_hz", None)
+    track = () if track is None else tuple(np.atleast_1d(np.asarray(track, dtype=float)))
+    skew_levels = [x for x in getattr(smp, "jitter_extra", ()) if isinstance(x, LaneSkew)]
+    with _warnings.catch_warnings():                                  # what the blocks' other jitter warns of was said as they were built
+        _warnings.simplefilter("ignore")
+        for n, b in list(link.blocks.items()):                       # lanes of equal skew are no jitter
+            rest = tuple(x for x in getattr(b, "jitter_extra", ()) if not isinstance(x, LaneSkew) or any(x.values_ui))
+            if len(rest) < len(getattr(b, "jitter_extra", ())):
+                link = link.replace(n, dataclasses.replace(b, jitter_extra=rest))
+        if e is None and not track and not LN.skews(smp):
+            return link, None
+        if track or LN.skews(smp):
+            link = link.replace(name, dataclasses.replace(smp, track_bandwidth_hz=None,
+                                                          jitter_extra=tuple(x for x in smp.jitter_extra if not isinstance(x, LaneSkew))))
+    e = ConverterErrors() if e is None else e
+    size = math.lcm(e.lanes, max(len(track), 1), *(x.lanes for x in skew_levels))
+
+    def of(row):
+        return np.tile(np.asarray(row, dtype=float), size // len(row))
+
+    skew = sum((of(x.values_ui) for x in skew_levels), np.zeros(size))
+    return link, LN.RxLanes(of(e.gains), of(e.offsets_v), skew, tuple(of(track)) if track else ())
+
+
+def _per_sample_variance(path) -> float:
+    """The variance, V^2, of a path's noise that takes its own value at every sample between the sampler and the ADC (a noise adder of
+    ``kind="samples"`` there, the ADC's input-referred noise): it goes through the lanes' gains, as the noise ahead of the sampler does."""
+    at = next((i for i, s in enumerate(path.steps) if getattr(s.stage, "acts", None) == "quantize"), 0)
+    out = 0.0
+    for i, d in _voltage_sources(path):
+        if i < at and path.steps[i].block is not path.steps[at].block and path.steps[i].block.input_kinds == frozenset({"samples"}):
+            out += (float(np.trapezoid(d.spectrum.psd, d.spectrum.f_hz)) if d.spectrum is not None
+                    else float(getattr(d.distribution, "std_v", 0.0)) ** 2)
+    return out
+
+
+def _level_error_notes(link) -> list:
+    """The ADC's level errors, which a walk takes by their variance."""
+    return [f"{n}: the errors of its levels (inl_lsb, {float(np.sqrt(np.mean(np.square(b.errors.inl_lsb)))):.3g} LSB RMS) are taken by "
+            "their variance, beside the quantization's; the pattern they leave, the same error at the same voltage, is not held: the time "
+            "domain runs it" for n, b in link.blocks.items() if isinstance(b, AdcQuantizer) and b.errors is not None
+            and len(b.errors.inl_lsb) and np.any(np.asarray(b.errors.inl_lsb))]
+
+
 def _clock(link):
     for block in link.blocks.values():
         if any(isinstance(s, Decision) and s.acts == "clock" for s in block.stages()):
@@ -1750,19 +2316,20 @@ def moves_pulses(tx) -> bool:
     """Whether a transmitter's jitter moves each symbol's whole pulse by the symbol's offset, as the moved pulses' model takes it
     (:func:`~linkelf.core.analysis.jitter_to_voltage.moved_pulse_eyes`): its hold displaces each symbol
     (``jitter_mode="pulse"``, the annexes' model) ahead of its Tx FFE (``jitter_point="symbol"``) or with one tap, on equally
-    spaced levels. A transmitter that moves its transitions (``"edge"``), or the UIs of its FFE's output (``"output"`` with more than
-    one tap), moves no symbol's pulse alone: the walk takes its jitter by the annexes' slope only.
+    spaced levels. A transmitter that moves its transitions (``"edge"``, the default), or the UIs of its FFE's output (``"output"``
+    with more than one tap), moves no symbol's pulse alone: the walk takes an edge-mode transmitter's jitter through its own kernel
+    and the UIs of a pulse-mode FFE output by the annexes' slope.
 
     Examples
     --------
     >>> from linkelf.core.types import TimeBase
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
-    >>> moves_pulses(PamTransmitter("tx", tb, ffe_taps=(-0.1, 0.9), jitter_point="symbol"))
+    >>> moves_pulses(PamTransmitter("tx", tb, ffe_taps=(-0.1, 0.9), jitter_point="symbol", jitter_mode="pulse"))
     True
-    >>> moves_pulses(PamTransmitter("tx", tb, ffe_taps=(-0.1, 0.9))), moves_pulses(PamTransmitter("tx", tb, jitter_mode="edge"))
+    >>> moves_pulses(PamTransmitter("tx", tb, ffe_taps=(-0.1, 0.9), jitter_mode="pulse")), moves_pulses(PamTransmitter("tx", tb))
     (False, False)
     """
-    return bool(tx is not None and getattr(tx, "jitter_mode", "pulse") == "pulse" and getattr(tx, "equal_levels", True)
+    return bool(tx is not None and getattr(tx, "jitter_mode", None) == "pulse" and getattr(tx, "equal_levels", True)
                 and (getattr(tx, "jitter_point", "output") == "symbol" or np.size(tx.ffe_taps) == 1))
 
 
@@ -1776,23 +2343,28 @@ def _bounded(levels):
     return next((lv for lv in levels if isinstance(lv, BoundedJitter) and lv.amplitude), None)
 
 
-def _timing_levels(tx, sampler) -> Rec:
+def _timing_levels(tx, sampler, phases_ui=()) -> Rec:
     """A transmitter's and a sampler's duty-cycle distortion and bounded jitter as the walk takes them: the keywords of
     :func:`~linkelf.core.analysis.jitter_to_voltage.moved_pulse_eyes` (``moves``, None with none to take), whether the transmitter's
     are taken (``tx``: its hold moves each symbol's pulse, :func:`moves_pulses`), the sampler's interpolation, the dual-Dirac that
     stands for the sampler's at a bang-bang detector's edges (``edge_dd_ui``: half its duty-cycle distortion's peak to peak, and its
     bounded jitter's RMS, its bound over sqrt(3)), the transmitter's jitter as the detector's curve moves its symbols' pulses
-    (``tx_edge``: :func:`_bb_clock`'s ``tx_moved``, None where the transmitter's hold moves no symbol or it has no jitter) and what the walk says of them (``notes``)."""
+    (``tx_edge``: :func:`_bb_clock`'s ``tx_moved``, None where the transmitter's hold moves no symbol or it has no jitter) and what the walk says of them (``notes``). ``phases_ui``: a clock path's offsets of more than two phases,
+    each UI's sampling instant at one of them, as many UIs at each: a sampler's offset among them with equal weights, added to its
+    bounded jitter's, and their RMS at the edges."""
     tx_levels = tuple(getattr(tx, "jitter_extra", ())) if tx is not None else ()
     s_levels = tuple(getattr(sampler, "jitter_extra", ())) if sampler is not None else ()
     takes_tx = moves_pulses(tx)
     tx_a, tx_b = (_alternating_ui(tx_levels), _bounded(tx_levels)) if takes_tx else (0.0, None)
     s_a, s_b = _alternating_ui(s_levels), _bounded(s_levels)
     moves = None
-    if tx_a or tx_b is not None or s_a or s_b is not None:
-        moves = {"offsets_ui": JV.clock_offsets(0.0, tx_b), "alternating_ui": tx_a, "shifts_ui": JV.clock_offsets(0.0, s_b),
+    shifts = JV.clock_offsets(0.0, s_b, phases_ui=phases_ui)       # the phases' offsets, with the bounded jitter's about each
+    if tx_a or tx_b is not None or s_a or shifts is not None:
+        moves = {"offsets_ui": JV.clock_offsets(0.0, tx_b), "alternating_ui": tx_a, "shifts_ui": shifts,
                  "alternating_shift_ui": s_a}
     edge = abs(s_a) + (float(s_b.amplitude) / np.sqrt(3) if s_b is not None else 0.0)
+    if len(phases_ui):
+        edge += float(np.sqrt(np.mean(np.square(phases_ui))))
     tx_edge = None
     if takes_tx:
         rj, dd = float(tx.jitter_rj_ui), float(tx.jitter_dd_ui)
@@ -1809,17 +2381,34 @@ def _timing_levels(tx, sampler) -> Rec:
                notes=notes)
 
 
-def _timing(tx, sampler, m, cancelled_v, q) -> Rec:
+def _timing(tx, sampler, m, cancelled_v, q, phases_ui=()) -> Rec:
     """What the moved pulses' model reads of a walk, the budget's ``timing``: the transmitter's dual-Dirac, duty-cycle
     distortion and bounded jitter and whether it moves its symbols' pulses (:func:`moves_pulses`), the sampler's duty-cycle
-    distortion and bounded jitter and its interpolation, the DFE's cancellation of each post-cursor and the grid."""
+    distortion and bounded jitter and its interpolation, a clock path's offsets of more than two phases (``clock_phases_ui``,
+    :func:`_clock_phases`), the DFE's cancellation of each post-cursor and the grid."""
     tx_levels = tuple(getattr(tx, "jitter_extra", ())) if tx is not None else ()
     s_levels = tuple(getattr(sampler, "jitter_extra", ())) if sampler is not None else ()
     return Rec(samples_per_ui=int(m), cancelled_v=np.asarray(cancelled_v, dtype=float), interp=getattr(sampler, "interp", "cubic"),
                drop_small_cursors=bool(q.drop_small_cursors), tx_moves=moves_pulses(tx),
                tx_dd_ui=0.0 if tx is None else float(tx.jitter_dd_ui), tx_rj_ui=0.0 if tx is None else float(tx.jitter_rj_ui),
                tx_alternating_ui=_alternating_ui(tx_levels),
-               tx_bounded=_bounded(tx_levels), sampler_alternating_ui=_alternating_ui(s_levels), sampler_bounded=_bounded(s_levels))
+               tx_bounded=_bounded(tx_levels), sampler_alternating_ui=_alternating_ui(s_levels), sampler_bounded=_bounded(s_levels),
+               clock_phases_ui=tuple(float(v) for v in phases_ui))
+
+
+def _tone_homes(path) -> list:
+    """For each tone :func:`~linkelf.blocks.paths.clock_tones` gives, in its order, its home: ``"tx"`` for a tone only the
+    transmitter holds at its frequency, ``"sampler"`` otherwise (a sampler's, or one of the relative timing of both clocks)."""
+    tones = _clock_tone_list(path)
+    phased, _ = _phased_frequencies(tones)
+    out, done = [], set()
+    for a, f, _, at_sampler in tones:
+        if f not in phased:
+            out.append("sampler" if at_sampler else "tx")
+        elif f not in done:
+            out.append("sampler")
+            done.add(f)
+    return out
 
 
 def _tones_left(path, operating, mm_clock, f_b) -> tuple:
@@ -1896,7 +2485,9 @@ def walk_parameters(conf, *, der_target=1e-4, bin_v=1e-5, pass_threshold_db=0.0,
 
 
 def _wander_v(path, sigma_a) -> float:
-    """The RMS of the baseline wander of a path's slow corners, on random symbols of RMS ``sigma_a`` at the decision."""
+    """The RMS of the baseline wander of a path's slow corners, on random symbols of RMS ``sigma_a`` at the decision: the symbols' RMS
+    times the pulse's DC sum there, the sum of its UI-spaced samples at the sampling phase, since a corner far below the symbol rate
+    sees each symbol by its pulse's area, not by its main cursor."""
     return float(np.sqrt(sum(s.block.wander_rms(sigma_a) ** 2 for s in path.steps if isinstance(s.stage, Filter) and s.stage.slow)))
 
 
@@ -1904,19 +2495,113 @@ def _wander_v(path, sigma_a) -> float:
 _MOVED = (DutyCycle, BoundedJitter)
 
 
-def _not_on_a_pulse(tx, taken=False) -> list:
-    """What a transmitter holds that a pulse does not: a time-domain run shows these, and a walk says so. ``taken``: its duty-cycle
-    distortion and bounded jitter are taken by the moved pulses, so not said."""
+class EdgeJitterSlopeWarning(LinkElfWarning):
+    """A walk took the jitter of a transmitter that moves its transitions (``jitter_mode="edge"``) by each symbol's slope term, which
+    reads low for jitter fast against the symbol rate (the module notes, "A transmitter's jitter"): where the walk does not take it
+    through its kernel, under a sequence detector; raised once per walk, naming the block; the walk's result holds the same words in
+    its warnings."""
+
+
+class ClockModelWarning(LinkElfWarning):
+    """A walk read a clock recovery whose model at the lock leaves out some of its settings
+    (:meth:`~linkelf.blocks.clock.base.ClockRecovery.lock_model_omits`: a digital loop's register word lengths, whose saturation,
+    dead zone and phase grid the linear model does not hold, a frequency register a step does not take to its range, and a
+    freeze) or a given
+    lock point and gain with an edge comparator's offset, whose own noise it then takes high:
+    raised once per walk, naming the block and the settings; the walk's result holds the same words in its warnings. A time-domain
+    run holds them."""
+
+
+def _clock_model_said(cdr) -> str:
+    """What a walk says of a clock recovery's settings its model at the lock leaves out (:class:`ClockModelWarning`); empty with
+    none."""
+    omits = () if cdr is None else tuple(cdr.lock_model_omits())
+    if not omits:
+        return ""
+    return (f"{cdr.name}: the walk reads the loop through its model at the lock, which leaves out {'; '.join(omits)}: the walk takes "
+            "the loop as its model does (its registers unbounded and exact, tracking throughout), a time-domain run holds them")
+
+
+#: an edge-mode transmitter's tone above this fraction of the symbol rate is fast against it: a pulse-mode transmitter's edges carry
+#: 0.988 of a tone at f_b / 20
+_FAST_TONE = 1 / 20
+#: a timing spectrum is fast against the symbol rate with more than this share of its variance above :data:`_FAST_TONE` of it
+_FAST_SHARE = 0.05
+
+
+def _fast_source(source, f_b) -> bool:
+    """Whether a timing source's jitter is fast against the symbol rate: more than :data:`_FAST_SHARE` of its spectrum's variance
+    lies above f_b / 20 (the table read as both engines read one); one with no spectrum, a distribution drawn once per UI, is
+    white."""
+    spectrum = getattr(source, "spectrum", None)
+    if spectrum is None:
+        return True
+    total = spectrum_variance(spectrum.f_hz, spectrum.psd)
+    return total > 0 and spectrum_variance(spectrum.f_hz, spectrum.psd, _FAST_TONE * f_b) > _FAST_SHARE * total
+
+
+def _edge_jitter_said(tx, f_b) -> str:
+    """What a walk says of an edge-mode transmitter's jitter (:class:`EdgeJitterSlopeWarning`): empty in pulse mode, with no jitter,
+    and with tones and timing spectra slow against the symbol rate only."""
+    if tx is None or getattr(tx, "jitter_mode", None) != "edge":
+        return ""
+    fast = [name for name, on in (("RJ", float(tx.jitter_rj_ui) > 0), ("dual-Dirac jitter", float(tx.jitter_dd_ui) > 0),
+                                  (f"timing sources with more than {_FAST_SHARE:.0%} of their variance above f_b / {round(1 / _FAST_TONE)}",
+                                   any(_fast_source(src, f_b) for src in getattr(tx, "jitter_sources", ()))),
+                                  (f"tones above f_b / {round(1 / _FAST_TONE)}",
+                                   any(abs(t[1]) > _FAST_TONE * f_b for lv in tx.jitter_extra if isinstance(lv, PeriodicJitter) for t in lv.tones)))
+            if on]
+    if not fast:
+        return ""
+    return (f"{tx.name}: the statistical walk takes the jitter of a transmitter that moves its transitions (jitter_mode='edge': its "
+            f"{', '.join(fast)}) by each symbol's slope term, which reads low for jitter fast against the symbol rate (0.55 to 0.80 of "
+            "a time-domain run's jitter noise for white jitter on the links measured, the ratio the link's own): a time-domain run moves "
+            "the transitions")
+
+
+def _tx_jitter_not_on_a_pulse(tx, taken=False) -> list:
+    """The transmitter's jitter that a pulse does not hold (its data-dependent jitter, the extra levels the moved pulses do not take):
+    a time-domain run draws it, and a walk says so and raises :class:`~linkelf.core.noise.jitter.JitterNotTakenWarning`.
+    ``taken``: its duty-cycle distortion and bounded jitter are taken by the moved pulses, so not
+    said."""
     out = []
     if tx.ddj_ui:
         out.append(f"{tx.name}: data-dependent jitter is not on a pulse")
     untaken = [type(lv).__name__ for lv in tx.jitter_extra
-               if not isinstance(lv, PeriodicJitter) and not (taken and isinstance(lv, _MOVED))]     # tones are (clock_jitter)
-    if untaken:
+               if not isinstance(lv, (PeriodicJitter, LaneSkew)) and not (taken and isinstance(lv, _MOVED))]    # tones are
+    if untaken:                                                                            # (clock_jitter), and lanes (_lanes)
         out.append(f"{tx.name}: its extra jitter levels ({', '.join(untaken)}) are not on a pulse")
-    if tx.dac_on:
-        out += _dac_notes(tx)
     return out
+
+
+def _not_on_a_pulse(tx, taken=False) -> list:
+    """What a transmitter holds that a pulse does not: a time-domain run shows these, and a walk says so. ``taken``: its duty-cycle
+    distortion and bounded jitter are taken by the moved pulses, so not said."""
+    return _tx_jitter_not_on_a_pulse(tx, taken) + (_dac_notes(tx) if tx.dac_on else [])
+
+
+#: below this, UI, a walk takes no jitter at the sampling instants (a loop's hunting of 1e-10 UI on a noiseless link is none)
+_NO_JITTER_UI = 1e-6
+
+
+def _loop_jitter_left_out(cdr, bang_bang) -> str:
+    """What a walk says, as a :class:`~linkelf.core.noise.jitter.JitterNotTakenWarning` only, of a clock recovery's own jitter where it
+    takes no jitter at the sampling instants: the loop's own motion, which a time-domain run shows, is
+    not in the result. Raised only, so the result's warnings, which recorded runs hold, are unchanged."""
+    own = ("a bang-bang loop's dither about its lock, which the walk takes only where the loop linearized at its gain is stable"
+           if bang_bang else "a Mueller-Muller loop's wander with the data it does not cancel, which no statistical path holds")
+    return (f"{cdr.name}: the walk takes no jitter at the sampling instants, and the loop's own ({own}) is left out: a time-domain "
+            "run's loop moves the instant (its model is the clock recovery step's)")
+
+
+def _raise_jitter_not_taken(texts, stacklevel: int = 3) -> None:
+    """Raise :class:`~linkelf.core.noise.jitter.JitterNotTakenWarning` for each text: jitter a user stated that this
+    run leaves out, at the caller of the run. The run's result holds the same words in its warnings. Quiet inside a run a run makes
+    of its own link (:func:`~linkelf.blocks.noise._noise_said_by_the_caller`), as a block's noise is."""
+    if _SAID_BY_THE_CALLER.get():
+        return
+    for text in texts:
+        _warnings.warn(text, JitterNotTakenWarning, stacklevel=stacklevel)
 
 
 def _dac_input_peak_v(tx) -> float:
@@ -1951,8 +2636,11 @@ def _dac_outputs(tx, limit=100_000) -> int:
 def _dac_notes(tx) -> list:
     """What a walk says of a transmitter's DAC: its quantization is taken as a noise, LSB^2 / 12 per symbol with the Tx
     noise (:func:`_tx_noise_rms_v`), and its steps as such are not on a pulse, which matters where the transmit DSP gives it few
-    values (:data:`_DAC_FEW_OUTPUTS`); and, when the DSP's outputs reach past its full scale, that its clipping is not either."""
+    values (:data:`_DAC_FEW_OUTPUTS`); and, when the DSP's outputs reach past its full scale, that its clipping is not either. A part's
+    level errors are taken as a noise beside it, by their variance over the levels, which is said too."""
     dac = tx.dac
+    if dac.quantizer is None:                                    # lanes' gains and offsets alone: the lanes' own notes say them
+        return []
     lsb = float(dac.quantizer.lsb_v)
     out = [f"{tx.name}: its DAC's quantization ({dac.n_bits:g} bits over +-{dac.full_scale_v:g} V, an LSB of {lsb:.4g} V) is taken as a "
            f"noise of LSB^2 / 12 per symbol, {lsb / np.sqrt(12):.4g} V RMS, with the Tx noise; the steps themselves are "
@@ -1963,6 +2651,12 @@ def _dac_notes(tx) -> list:
                    "variance at the decision can be anywhere from 0 (each value on a step) to about 1.5 times LSB^2 / 12, and a "
                    "time-domain run gives it (the noise holds within about 12 % from some fifty values, 53 from PAM4 through three "
                    "unequal taps)")
+    if dac.has_errors and dac.errors.inl_lsb:
+        rows = np.asarray(dac.errors.inl_rows(2 ** int(dac.n_bits)))
+        rms = float(np.sqrt(np.mean(np.var(rows, axis=1))))
+        out.append(f"{tx.name}: its DAC's level errors ({rms:.3g} LSB RMS over the levels, {float(np.max(np.abs(rows))):.3g} at most) are "
+                   "taken as a noise of that variance beside LSB^2 / 12: they are fixed errors of the levels, and their pattern, which "
+                   "outputs meet which error, is not held; a time-domain run takes it")
     peak = _dac_input_peak_v(tx)
     if peak > float(dac.full_scale_v):
         out.append(f"{tx.name}: its DAC clips: the transmit DSP's outputs reach {peak:.4g} V, beyond its full scale of "
@@ -2097,6 +2791,42 @@ def _bb_eye_notes(cdr, curve, ser, rj_ui, dd_ui, lock) -> list:
     return out
 
 
+def _kernel_jitter(tx, sampler, rxffe, walked0, eq0, advances, cursor, m, residual, lv, n_levels, bin_v, f_b, par, q, loop, rj_ui,
+                   dd_ui, path, operating, mm_clock, clock_phases=()):
+    """The through path's jitter through each clock's own kernel (:mod:`~linkelf.engines.statistical._jitter_kernels`): the transmitter's (by its mode and point) and the sampler's (each Rx FFE tap's sample by its own offset), what a
+    loop leaves of each and what it adds of its own; a clock path's phases (``clock_phases``, :func:`_clock_phases`), each Rx FFE
+    tap's sample by its own UI's phase."""
+    ir, pulse, _ = walked0
+    one_ui = R.boxcar_pulse(ir, m)
+    for move in advances:
+        one_ui = move(one_ui)
+    one_ui_eq = (one_ui if rxffe is None else rxffe.on_pulse(one_ui, m, getattr(sampler, "interp", "cubic")) if isinstance(rxffe, LN.Taps)
+                 else CD.ffe_on_pulse(rxffe.taps, rxffe.cursor, m, one_ui, circular=q.circular_ffe))
+    weight, left = None, 1.0
+    if loop is not None:
+        def weight(f):
+            return np.abs(1 - CDR.jitter_transfer(f, f_b, loop.kp, loop.ki, loop.update_ui, loop.latency_ui,
+                                                   loop.decision_delay_ui)) ** 2
+        left = tracked_rj_ui(1.0, f_b, loop) ** 2
+    spectra = {key: tuple(_in_band(src, blk) for src in getattr(blk, "jitter_sources", ()) if getattr(src, "spectrum", None) is not None)
+               for key, blk in (("tx", tx), ("sampler", sampler)) if blk is not None}
+    base = R.phase_samples(residual, cursor % m, m, skip_edge_uis=q.phase_skip_edge_uis)
+    levels = P.pam_levels(n_levels) if lv is None else np.asarray(lv, dtype=float)
+    return JK.kernel_jitter(tx=tx, sampler=sampler, rxffe=rxffe, pulse=np.asarray(pulse, dtype=float), one_ui_eq=one_ui_eq,
+                            eq=np.asarray(eq0, dtype=float), cursor=cursor, m=m, base=np.asarray(base, dtype=float), levels=levels,
+                            bin_v=bin_v, f_b=f_b, symbol_power=float(par.signal.sigma_x) ** 2,
+                            interp=getattr(sampler, "interp", "cubic"), weight=weight, white_left=left, rj_total=rj_ui,
+                            dd_total=dd_ui, tones_left=_tones_left(path, operating, mm_clock, f_b), homes=_tone_homes(path),
+                            spectra=spectra, drop_small_cursors=q.drop_small_cursors, clock_phases=clock_phases)
+
+
+def _kernel_rj(kj, h_j, par) -> float:
+    """The random jitter, UI, that the annexes' slope term would turn into the kernels' RMS: for the physical placement's spectra,
+    whose shape stays the slope's (its total the kernels')."""
+    norm = float(par.signal.sigma_x) * float(np.linalg.norm(h_j))
+    return float(kj.sigma_v) / norm if norm else 0.0
+
+
 def _sheet_noise(par) -> bool:
     return par.noise.eta_0_v2_per_ghz is not None
 
@@ -2138,6 +2868,9 @@ def _at_slicer(par, thru, f_b, A_s, h_j, rj_ui, q, *, extra=0.0) -> Rec:
         if rms:
             per_unit = thru.tx_pulse[thru.cursor % M::M] / thru.tx.amplitude_v
             ns.sigma_TX = rms * float(np.linalg.norm(per_unit))
+        taps_j = tap_jitter_rms_v(thru.tx, thru.tx_pulse, thru.cursor % M, M)      # a driver's FFE's own tap jitter
+        if taps_j:
+            ns.sigma_TX = float(np.hypot(ns.sigma_TX, taps_j))
     ns.sigma_rjit = SLN.psd_rms_v(JV.jitter_to_voltage_psd(h_j, rj_ui, par.signal.sigma_x ** 2, f_b), f_b / h_j.size)
     ns.sigma_G = np.linalg.norm([ns.sigma_rjit, ns.sigma_N, ns.sigma_TX])
     return ns
@@ -2196,12 +2929,13 @@ def _physical(par, thru, chans, sbr, f_b, rj_ui, dd_ui, power, injected=None) ->
     cursor = thru.cursor
     if _sheet_noise(par):
         H_ctf = rational_response(before_sampler(thru.path), fv)
-        H_rx = SN.rx_noise_filter(par, fv, butterworth_only=quirks(par).srn_butterworth_only)      # the search's H_r (N9)
+        H_rx = SN.rx_noise_filter(par, fv, butterworth_only=quirks(par).srn_butterworth_only)      # the search's H_r
         S_rn = SLN.fold_to_ui_rate(SLN.rx_noise_psd(par.noise.eta_0_v2_per_ghz / 1e9, H_ctf, H_rx), num_ui, M)
         S_tn = SLN.tx_noise_psd(thru.tx_pulse, cursor % M, M, num_ui, par.run.snr_tx_db, f_b, symbol_power=power ** par.tx.snr_tx_on_signal)
     else:
         S_rn = receiver_spectrum(thru.path, num_ui, M, f_b)
         S_tn = tx_spectrum(thru.tx, thru.tx_pulse, cursor % M, num_ui, M, f_b, rms_v=_tx_noise_rms_v(thru.tx))     # a DAC's too
+        S_tn = S_tn + tap_jitter_spectrum(thru.tx, thru.tx_pulse, cursor % M, num_ui, M, f_b)       # a driver's tap jitter
     S_xn = 0
     for ch in chans[1:]:
         S_xn = SLN.xtalk_psd(ch.pulse_response_w_CFT_TXFFE_noRxFFE, M, num_ui, power, f_b).psd_v2_per_hz + S_xn
@@ -2250,10 +2984,29 @@ def by_sides(link) -> bool:
                 or (dfe is not None and getattr(dfe, "thresholds_v", None) is not None))
 
 
+def slicer_ratios(conf) -> frozenset:
+    """The error ratios a run of a configured link gives among its values, known before it runs: those of a level table or set
+    thresholds; on equally spaced levels, those of a link with no clock recovery and no jitter on its clocks, which cost nothing
+    beside the walk (with jitter, read :class:`WalkResult`'s ``ser`` and ``ber``, or
+    :func:`~linkelf.system.link_analysis.walk_ber`); none on a sheet's link with neither, none on one that ends in a sequence
+    detector; and ``"ber"`` only where the number of levels is a power of two."""
+    link = conf.link
+    path = path_stages(link, curves="any")[0]
+    jitter = ("jitter_rj_ui", "jitter_dd_ui", "jitter_extra", "jitter_sources", "timing_input")
+    if not by_sides(link) and any(getattr(b, k, None) for b in link.blocks.values() for k in jitter):
+        return frozenset()
+    if any(isinstance(s.stage, Decision) and s.stage.acts != "slice" and hasattr(s.block, "depth") for s in after_sampler(path)):
+        return frozenset()
+    if getattr(conf, "reference_options", None) and not by_sides(link):
+        return frozenset()
+    L = int(getattr(transmitter(before_sampler(path)), "n_levels", 0) or 0)
+    return frozenset(("ser",) if L & (L - 1) else ("ser", "ber")) if L >= 2 else frozenset()
+
+
 def stated_xt_phases(paths, transmitters, cursor, m) -> tuple:
     """Each crosstalk path's sampling phase as its blocks state it: the phase of the path's pulse that a time-domain run
     samples at the through path's instant, ``cursor`` on its walked pulse. A walked pulse counts from its transmitter's start, less
-    its FFE's main tap and its jittered hold's delay, which a run has (:func:`~linkelf.blocks.paths.sampling_sample`), and leaves a
+    its FFE's main tap and its hold's delay, which a run has (:func:`~linkelf.blocks.paths.sampling_sample`), and leaves a
     crosstalk path's delay blocks out (:class:`~linkelf.blocks.linear.SampleDelay`), which a run has too; so the path's sample at the
     instant is ``cursor`` plus the through transmitter's main tap and hold delay, less the path's own and its delays, and its phase
     that modulo M (whole UIs move no phase of independent symbols). A path with no delay block states none: None, and the walk takes
@@ -2286,8 +3039,8 @@ def stated_xt_phases(paths, transmitters, cursor, m) -> tuple:
     >>> link = link.add_aggressor("fext", [PamTransmitter("tx_a", tb, n_levels=2), SampleDelay("d", 3, tb), ConvolutionFIR("xt", np.ones(1), tb)],
     ...                           "smp", "fext")
     >>> paths = path_stages(link)
-    >>> stated_xt_phases(paths, [link.blocks["tx"], link.blocks["tx_a"]], 9, 8)      # 9 + 4 (the hold's delay) - 3
-    (2,)
+    >>> stated_xt_phases(paths, [link.blocks["tx"], link.blocks["tx_a"]], 9, 8)      # 9 + 4 - 4 (the two holds' delays) - 3
+    (6,)
     """
     from linkelf.blocks.linear import SampleDelay
 
@@ -2325,7 +3078,7 @@ def _by_sides(pdf, main, table, n_levels, dfe, der, bin_centre=False):
 
 def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_target: float = 1e-4, bin_v: float = 1e-5,
          pass_threshold_db: float = 0.0, length: int | None = None, xt_phases=None, calibration_sigma_v: float = 0.0,
-         injected_psd=None, clock=None, crosstalk_phase: str = "worst") -> WalkResult:
+         injected_psd=None, clock=None, crosstalk_phase: str = "worst", span_ui=None) -> WalkResult:
     """A configured link at the settings its blocks hold, through their stages: see the module notes.
 
     Parameters
@@ -2358,6 +3111,15 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         that holds a delay block where the delay puts it, as a time-domain run samples it (:func:`stated_xt_phases`), its worst where it
         holds none; a walk given a sheet's parameters reads every path at its worst either way, the figure the annex defines. Given
         ``xt_phases`` are read as given.
+    span_ui : float, "link" or "firs", optional
+        The span each path's pulse is formed over, in UI from its transmitter's start (the module notes, "The
+        pulse's span"). Default None: found from the link (``"link"``), the shortest span, not below its FIRs' own, past which the
+        response adds to at most :data:`~linkelf.blocks.paths.PULSE_TOLERANCE` of the pulse's peak
+        (:func:`~linkelf.blocks.paths.path_pulse`); on a sheet's link (a walk given a sheet's parameters, or a link a whole sheet
+        configured), the FIRs' own span (``"firs"``), as its sheet's run cuts its responses. A number: that many UI, on every path.
+        ``"link"`` and ``"firs"`` ask for either on any link; ``"firs"``, at least 64 UI, is the cut a sheet's link keeps. The
+        result's ``spans`` say what was used and what it leaves out, and the warnings name a span given, or one cut at the limit,
+        that leaves out more than the tolerance.
 
     Returns
     -------
@@ -2376,15 +3138,58 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         (the figure of 178A.1.10 is not built there), a block ahead of the transmitter (a precoder too: give it to the
         transmitter), a transmitter on any path that is not a :class:`~linkelf.blocks.transmitter.PamTransmitter` (a
         :class:`~linkelf.blocks.analog.TxDriver` that takes the symbols: the message names the PamTransmitter to put first and the
-        driver behind it), or a second block of a kind it reads one of (:func:`second_blocks`: a transmitter or a sampler on a path, an Rx
-        FFE or a slicer after the sampler, a clock recovery), naming both.
+        driver behind it), a second block of a kind it reads one of (:func:`second_blocks`: a transmitter or a sampler on a path, an Rx
+        FFE or a slicer after the sampler, a clock recovery), naming both, or a clock recovery's majority vote with an
+        edge comparator's offset (``vote`` with ``edge_offset_v``), with or without a given
+        ``clock``, or a slicer with its comparators' offsets or a minimum overdrive (``DecisionFeedback.comparators``),
+        before any warning: run such a link in the time domain.
     ValueError
         A link with no sampler, ``"physical"`` with no Rx FFE, a path with no transmitter, a given ``clock`` on a link with no
         clock recovery, a sequence detector (or a sheet's MLSE) with any ``placement`` but ``"physical"``, a sequence detector with a
         sheet's parameters that set no MLSE, a clock recovery whose ``decision_delay_ui`` is given and is not the delay the wiring
         gives (the Rx FFE's cursor, and a sequence detector's depth; as every engine refuses it), a Mueller-Muller
-        detector whose S-curve on the slicer's input has no falling zero within half a UI of the sampler's phase, or a
-        ``crosstalk_phase`` that is neither of its two.
+        detector whose S-curve on the slicer's input has no falling zero within half a UI of the sampler's phase, a
+        ``crosstalk_phase`` that is neither of its two, or a ``span_ui`` that is not above 0 or a text other than ``"link"`` and
+        ``"firs"``.
+
+    Warns
+    -----
+    ClockModelWarning
+        The link's clock recovery holds settings its model at the lock leaves out
+        (:meth:`~linkelf.blocks.clock.base.ClockRecovery.lock_model_omits`: a digital loop's ``freq_lsb_ppm``, ``freq_bits`` or
+        ``phase_frac_bits``, with a frequency register a step does not take to its range said with its mean step and its time to
+        the range, and a ``freeze_ui``): the walk takes the registers as unbounded and exact and the loop as tracking throughout.
+        Once per walk, naming the block and the settings, the same words in the result's ``warnings``. Also, once, a given
+        ``clock`` (a lock point and gain) with an edge comparator's offset (``edge_offset_v``): with no curve the detector's own
+        noise is taken as its whole transition density's, high.
+    EdgeJitterSlopeWarning
+        The link's transmitter moves its transitions (``jitter_mode="edge"``) and holds jitter fast against the symbol rate (RJ, a
+        dual-Dirac, a tone above f_b / 20, a timing source with more than 5 % of its variance above f_b / 20): the walk takes it
+        by each symbol's slope term, which reads low there (the module notes, "A transmitter's jitter"). Once per walk, naming the
+        block, the same words in the result's ``warnings``; not on a walk of a sheet's parameters. A crosstalk path's edge-mode
+        transmitter with such jitter is named the same way.
+    BlockNoiseNotTakenWarning
+        A block on the link's paths holds sources in its ``noise`` that it declares on none of its stages (a
+        :class:`~linkelf.blocks.analog.TxDriver`'s ``noise``, a filter's, a network piece's; a
+        :class:`~linkelf.blocks.analog.Ctle` declares its own), or a clock recovery holds any:
+        the walk weighs that noise nowhere, so it is not in the result
+        (:class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning`). Once per block, naming it; the same text is in
+        the result's ``warnings``. No value changes.
+    JitterNotTakenWarning
+        Stated jitter the walk leaves out (:class:`~linkelf.core.noise.jitter.JitterNotTakenWarning`): a transmitter's
+        data-dependent jitter, or its duty-cycle distortion and bounded jitter where its hold moves no symbol's pulse alone; a
+        sampler's extra levels the moved pulses do not take; a sampler's drift with no clock recovery; a timing source with no
+        spectrum; a crosstalk path's transmitter's drift or data-dependent jitter; with a clock recovery and no jitter taken at the
+        sampling instants, the loop's own; a profile's ``sigma_RJ`` and ``A_DD`` (a sheet's transmitter jitter) on no block, on a
+        walk with no sheet's parameters. Each text but the last two is in the result's ``warnings`` as before; those two are raised
+        only. Nothing is refused and no value changes.
+    UntrackedJitterWarning
+        The link has no clock recovery and its transmitter, or a crosstalk path's, states jitter: it reaches the decision untracked,
+        its slow part counted in full (:class:`~linkelf.core.noise.jitter.UntrackedJitterWarning`). Once per
+        transmitter, naming it and its inputs; raised only, the result's ``warnings`` as before. Not on a walk of a sheet's
+        parameters, nor for a sheet's figure the transmitter holds, nor inside a compliance builder's own runs, whose transmitter
+        states the clause's stress, already tracked. A clock recovery on the link tracks it, its stated mode through its
+        design's transfer alone. No value changes.
     """
     if not hasattr(conf, "link"):
         raise TypeError("a link is walked configured: configure(link) first")
@@ -2392,6 +3197,8 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         raise ValueError(f'crosstalk_phase is "worst" or "stated", not {crosstalk_phase!r}')
     precoded = precoding_stages(conf.link)                                    # taken as off
     link = precoding_off(conf.link).with_sections(rules=conf.engine.section_rules)    # as the time-domain engine builds them
+    link = _clock_path_on_sampler(link)                       # a clock recovery's clock path as its sampler's jitter
+    link, rx_lanes = _receiver_lanes(link)                  # the receiver's interleaved lanes, where any differ
     paths = path_stages(link)
     sheet = par is not None
     stated = crosstalk_phase == "stated" and not sheet and xt_phases is None     # a delay's phase, as asked
@@ -2412,17 +3219,49 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
     if table is not None:
         power = float(np.mean(table ** 2))
     lead = 0 if sheet else lead_of(tx, rxffe, M)
-    if length is None:
-        length = max(_pulse(p, f_b, M, q, lead=lead)[1].size for p in paths)
-    walked = [_pulse(p, f_b, M, q, length if i == 0 else None, lead) for i, p in enumerate(paths)]
+    lead += 0 if sheet else LN.skew_lead_ui(tx, rx_lanes, M) * M            # a symbol launched early or a sample taken late: the next one's
+    # the pulses' span: the link's own, or as given; a sheet's link keeps its FIRs' span, as its sheet's run cuts
+    # its responses, so a walk of it stays what its sheet's run is checked against
+    sheet_link = sheet or bool(getattr(conf, "reference_options", None))
+    span = span_ui if span_ui is not None else ("firs" if sheet_link else None)
+    formed = [_pulse(p, f_b, M, q, None, lead, span) if i else None for i, p in enumerate(paths)]
+    if length is None:                                       # the through path at least as long as the longest path
+        formed[0] = _pulse(paths[0], f_b, M, q, None, lead, span)
+        length = max(f[1].size for f in formed)
+    if formed[0] is None or formed[0][1].size < length:
+        formed[0] = _pulse(paths[0], f_b, M, q, length, lead, span)
+    # what each span leaves out is measured where the walk decides: at the sampler's own instant (a crosstalk path
+    # at its worst phase), through the Rx FFE, over the main cursor there. The span the link asks for leaves at most the tolerance
+    # so measured: a path's own span, found against its pulse's peak before the FFE, is lengthened where the main cursor is
+    # smaller or the FFE's taps after its cursor put the response later; a span found and the same span given are the same pulse
+    at = int(sampling_instant(sampler, formed[0][2], lead)[0])
+    main_at = float(np.max(np.abs(_through_ffe(formed[0][3], formed[0][1], rxffe, M)[at % M:: M])))
+    if span in (None, "link") and main_at:
+        def longer(path, size):                              # the pulse over a span of the walk's finding: the link's own still
+            ir_, pulse_, tx_, span_ = _pulse(path, f_b, M, q, None, lead, (size - lead) / M)
+            return ir_, pulse_, tx_, span_._replace(rule="link")
+
+        need = [_span_with_ffe(f[3], f[1], rxffe, M, at if i == 0 else None, main_at) for i, f in enumerate(formed)]
+        formed = [f if n <= f[1].size else longer(p, n) for p, f, n in zip(paths, formed, need)]
+        length = max(f[1].size for f in formed)
+        if formed[0][1].size < length:
+            formed[0] = _pulse(paths[0], f_b, M, q, length, lead, span)
+    walked, spans = [f[:3] for f in formed], [f[3] for f in formed]
+    reported = {p.name: _span_at_decision(sp, w[1], rxffe, M, at if i == 0 else None, main_at)
+                for i, (p, w, sp) in enumerate(zip(paths, walked, spans))}
+    # the FIRs' own span says nothing of what it leaves out, unless a response as large as the pulse itself lies past it (a delay
+    # longer than the span, which folds back into it): read on the path's own measure, the pulse formed being no pulse to read
+    folded = [x for x in (_span_said(p.name, sp) for p, sp in zip(paths, spans) if sp.rule == "firs") if x]
     ir, pulse, tx = walked[0]
     cursor, fraction = sampling_instant(sampler, tx, lead)
     cdr = _clock(link)
     if cdr is not None and cdr.decision_delay_ui is None:            # its decisions' delay, from the wiring
         cdr = dataclasses.replace(cdr, decision_delay_ui=_decisions_delay(link, sampler, dfe, cdr))
+    advances = []                                          # what moves the through pulse to the instant, for its one-UI pulse too
     if fraction and cdr is None and not q.ts_on_grid:        # the instant between grid samples: as the search reads it
         pulse = CD.fractional_advance(pulse, fraction)
         walked[0] = (ir, pulse, tx)
+        advances.append(lambda x, f=fraction: CD.fractional_advance(x, f))
     else:
         fraction = 0.0
     warnings = [precoding_warning(precoded)] if precoded else []
@@ -2435,19 +3274,63 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         walked = [(-w[0], -w[1], w[2]) for w in walked]
         ir, pulse, tx = walked[0]
         warnings.append(_polarity_said(dfe, sampler, polarity, falls))
+    # interleaved lanes that differ: the walk above and below is the mean link's, and each phase of the lanes is walked after it
+    # (the notes of _lanes)
+    lanes = LN.lane_plan(rx_lanes, LN.transmitter_lanes(tx, R.boxcar_pulse(ir, M), pulse, lead, M))
+    if lanes is not None:
+        refused = ("a sheet's parameters" if sheet_link else "a figure by sides (a level table or set thresholds)" if by_sides
+                   else "a sequence detector" if detector is not None or truth(par.rx.mlse)
+                   else f"a clock path of {len(_clock_phases(cdr))} phases" if _clock_phases(cdr) else "")
+        if refused:
+            raise NotImplementedError(f"interleaved lanes with offsets, gains, timing skews or bandwidths of their own are not walked "
+                                      f"with {refused}: run the link in the time domain")
+        before_lanes = [w[1] for w in walked]
+        reading = getattr(sampler, "interp", "cubic")
+        walked = [(w[0], LN.mean_pulse(lanes, w[1], M, f_b, reading, through=i == 0), w[2]) for i, w in enumerate(walked)]
+        pulse = walked[0][1]
+        warnings.extend(LN.lane_notes(lanes, cdr, sampler))
     # a transmitter's and a sampler's duty-cycle distortion and bounded jitter, by the moved pulses, on a figure of
     # equally spaced levels with a slicer; otherwise said, as before
-    timing = None if sheet or by_sides or detector is not None else _timing_levels(tx, sampler)
+    clock_phases = _clock_phases(cdr)                            # a clock path's offsets of more than two phases
+    if clock_phases and (sheet or by_sides or detector is not None):
+        raise NotImplementedError(f"{cdr.name}: a clock path of {len(clock_phases)} phases with their own offsets is taken by the moved "
+                                  "pulses or each clock's own kernel, which this walk does not run (a sheet's, a figure by sides or a "
+                                  "sequence detector's): run the link in the time domain")
+    timing = None if sheet or by_sides or detector is not None else _timing_levels(tx, sampler, clock_phases)
+    # each clock's jitter through its own kernel: an edge-mode transmitter, a sampler ahead of an Rx FFE
+    # (a clock path's phases with them: each Rx FFE tap's sample by its own UI's phase, the decision's phase mixed)
+    kernels = not sheet and detector is None and JK.uses_kernels(tx, sampler, rxffe)
+    if lanes is not None:                                    # each phase's jitter through the kernels, any jitter there is
+        kernels = JK._jitter_on(tx) or JK._jitter_on(sampler) or cdr is not None
     if not sheet:
-        warnings.extend(_not_on_a_pulse(tx, taken=timing is not None and timing.tx))
-        warnings.extend(_sampler_not_on_a_pulse(sampler, taken=timing is not None))
+        said = "" if kernels else _edge_jitter_said(tx, f_b)
+        if said:                                    # raised once per walk, a class of its own, and in the result's list
+            _warnings.warn(said, EdgeJitterSlopeWarning, stacklevel=2)
+            warnings.append(said)
+        warnings.extend(_not_on_a_pulse(tx, taken=kernels or (timing is not None and timing.tx)))
+        warnings.extend(_sampler_not_on_a_pulse(sampler, taken=kernels or timing is not None))
         if timing is not None:
             warnings.extend(timing.notes)
     if not sheet:
         warnings.extend(_drift_not_followed(sampler, cdr))
+        # the stated jitter this walk leaves out, raised as well as said
+        _raise_jitter_not_taken(_tx_jitter_not_on_a_pulse(tx, taken=kernels or (timing is not None and timing.tx))
+                                + _sampler_not_on_a_pulse(sampler, taken=kernels or timing is not None) + _drift_not_followed(sampler, cdr))
+    omitted = _clock_model_said(cdr)                 # the registers its model at the lock leaves out
+    if omitted:
+        _warnings.warn(omitted, ClockModelWarning, stacklevel=2)
+        warnings.append(omitted)
     # what the walk takes at the values a block holds, or leaves out, with no other word
     warnings.extend(_held_inputs(link, cdr) + _adapters_not_run(conf) + _crosstalk_without_transmitter(paths, L)
-                    + _unplaced_block_noise(link))
+                    + _level_error_notes(link)
+                    + _unplaced_block_noise(link) + _summer_notes(link))
+    unweighed = _unweighed_block_noise(link)                 # a block's noise declared on no stage: said here and raised
+    warnings.extend(unweighed)
+    _warn_noise_not_taken(unweighed)
+    if not sheet and not _SAID_BY_THE_CALLER.get():         # a sheet's jitter on no block, raised only
+        warn_sheet_jitter(conf)
+    if not _SAID_BY_THE_CALLER.get():                       # a transmitter's jitter untracked: no clock recovery
+        warn_untracked_jitter(conf, sheet=sheet)
     rj_ui, dd_ui = (float(par.noise.sigma_rj_ui), float(par.noise.a_dd_ui)) if _sheet_noise(par) else jitter_levels(paths[0])
     clocked = None if _sheet_noise(par) else clock_jitter(paths[0], f_b, cdr)
     operating = interpolated = mm_clock = bb_orbit = bb_curve = None
@@ -2455,10 +3338,16 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
     rotation = None if interp is None else clock_rotation(paths[0])
     if clock is not None and cdr is None:
         raise ValueError("a clock's lock point and gain were given, and the link has no clock recovery")
-    if clock is not None and cdr.detector != "bb":
-        raise NotImplementedError(f"{cdr.name}: a given lock point and gain are for a bang-bang detector; a {cdr.detector} detector's "
-                                  "are read from the pulse")
-    if cdr is not None and cdr.detector == "bb":
+    if clock is not None and not cdr.phase_detector.sign:
+        raise NotImplementedError(f"{cdr.name}: a given lock point and gain are for a bang-bang detector; a {cdr.phase_detector.label} "
+                                  "detector's are read from the pulse")
+    if clock is not None and cdr.phase_detector.edge_offset_v:
+        said = (f"{cdr.name}: a given lock point and gain with an edge comparator's offset (edge_offset_v="
+                f"{float(cdr.phase_detector.edge_offset_v):g} V): with no curve the two directions' alternating means are not known, so "
+                "the detector's own noise is taken as its whole transition density's, high")
+        _warnings.warn(said, ClockModelWarning, stacklevel=2)
+        warnings.append(said)
+    if cdr is not None and cdr.phase_detector.edge_samples:
         if _sheet_noise(par):
             raise NotImplementedError(f"{cdr.name}: a sheet's noise is defined at the slicer, not at a bang-bang detector's edge sample")
         num_ui = int(par.ffe.noise_ui) if par.ffe.noise_ui is not None else 4096
@@ -2491,20 +3380,21 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
             warnings.append(f"{cdr.name}: on the loop's own decisions the bang-bang detector's curve has no lock with this jitter (it "
                             "repeats every UI, and the jitter at its edges averages it out: the loop slips, which only a time-domain "
                             "run shows); the walk reads the curve on the symbols sent")
-        lock = cursor + operating.lock_ui * M                       # the lock on the walked pulse, in samples
+        lock = cursor + (operating.lock_ui - _edge_skew(cdr)) * M  # the lock on the walked pulse, in samples (an edge skew)
         cursor = int(round(lock))
         if not q.ts_on_grid:                     # sampled at the lock itself, between grid samples, as a Mueller-Muller loop
             fraction = lock - cursor
             if fraction:
                 pulse = _advance(pulse, fraction, getattr(sampler, "interp", "cubic"))
                 walked[0] = (ir, pulse, tx)
+                advances.append(lambda x, f=fraction: _advance(x, f, getattr(sampler, "interp", "cubic")))
         rj_ui, dd_ui, clocked, interpolated, said, bb_orbit = _bb_loop_jitter(paths[0], cdr, operating, loop, pi_tones, interp,
                                                                               rotation, f_b, L, rj_ui, dd_ui, curve=curve,
                                                                               decisions=getattr(clock, "decisions", None),
                                                                               edge_dd_ui=edge_dd)
         warnings.extend(said)
     elif cdr is not None:
-        b1 = 0.0 if dfe is None or not len(dfe.taps) else float(dfe.taps[0]) * float(dfe.levels_v[-1])
+        b1 = 0.0 if dfe is None or not len(dfe.taps) else float(_dfe_cancels(dfe)[0]) * float(dfe.levels_v[-1])
         frac = float(sampler.phase_samples) - round(float(sampler.phase_samples))      # what the pulse's sample grid rounds off
         # the loop reads the slicer's input: the pulse through the Rx FFE's taps, read between samples as the sampler reads,
         # with the sampler's own interpolation
@@ -2521,13 +3411,18 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
             if fraction:
                 pulse = _advance(pulse, fraction, reading)
                 walked[0] = (ir, pulse, tx)
+                advances.append(lambda x, f=fraction: _advance(x, f, reading))
         rj_ui, clocked, interpolated, said = _mm_loop_jitter(None if clocked is None else paths[0], cdr, gain, lock_ui, interp, rotation,
                                                              f_b, rj_ui)
         warnings.extend(said)
         mm_clock = Rec(lock_ui=float(lock_ui), gain=float(gain), loop=_mm_loop(cdr, gain))
+    loop_design = loop if operating is not None else (mm_clock.loop if mm_clock is not None else None)
     if clocked is not None:                                  # a clock's spectra and tones, through the loop (nothing on most links)
         rj_ui, dd_ui = _with_clock_jitter(clocked, rj_ui, dd_ui)
         warnings.extend(clocked.notes)
+        _raise_jitter_not_taken([n for n in clocked.notes if "no spectrum" in n])
+    if cdr is not None and not sheet and math.hypot(float(rj_ui), float(dd_ui)) < _NO_JITTER_UI:
+        _raise_jitter_not_taken([_loop_jitter_left_out(cdr, cdr.phase_detector.name == "bb")])
     if not 0 <= cursor < pulse.size:
         raise ValueError(f"the sampling instant is sample {cursor}, outside a pulse of {pulse.size}")
     eq = [CD.ffe_on_pulse(rxffe.taps, rxffe.cursor, M, w[1], circular=q.circular_ffe) if rxffe is not None else w[1] for w in walked]
@@ -2545,7 +3440,7 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         par.run.bmax, par.run.bmin = par.dfe.bmax, par.dfe.bmin
     main = float(sbr[cursor])
     if dfe is not None and len(dfe.taps):
-        cancelled = np.r_[main, float(dfe.levels_v[-1]) * np.asarray(dfe.taps, dtype=float)]
+        cancelled = np.r_[main, float(dfe.levels_v[-1]) * _dfe_cancels(dfe)]
     else:
         cancelled = np.array([main])
     thru = _Thru(paths[0], tx, pulse, R.boxcar_pulse(ir, M), cursor, rxffe)
@@ -2561,6 +3456,8 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
     if placement == "physical" and rxffe is None:
         raise ValueError('the "physical" noise definitions need an Rx FFE')
     num_ui = int(par.ffe.noise_ui) if par.ffe.noise_ui is not None else 4096
+    xt_moves = []                                   # each crosstalk path's bounded jitter's PDF, or None
+    xt_jitter = []                                  # each crosstalk path's transmitter's random jitter at the slicer, V RMS
     for i, (p, w) in enumerate(zip(paths, walked)):
         ch = Rec(type=p.kind, eq_pulse_response=eq[i], pulse_response_w_CFT_TXFFE_noRxFFE=w[1], ctle_pulse=w[1], eq_imp_response=w[0],
                  ctle_imp_response=w[0], pulse_sampled_w_tx_ffe_ctle=vec(w[1])[cursor % M::M])
@@ -2572,7 +3469,12 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
             if physical:
                 ch.pdfr = P.pdf_peak_distortion(R.phase_samples(residual, cursor % M, M, skip_edge_uis=q.phase_skip_edge_uis), L, delta_y,
                                                 drop_small_cursors=q.drop_small_cursors, levels=lv)
-            if timing is not None and timing.moves:      # a duty-cycle distortion's two eyes, a bounded jitter
+            if kernels:                                  # every clock's offsets through its own kernel
+                kj = _kernel_jitter(tx, sampler, rxffe, walked[0], eq[0], advances, cursor, M, residual, lv, L, delta_y, f_b, par,
+                                    q, loop_design, rj_ui, dd_ui, paths[0], operating, mm_clock, clock_phases)
+                ch.pdfr = kj.pdf
+                warnings.extend(kj.record.notes)
+            elif timing is not None and timing.moves:    # a duty-cycle distortion's two eyes, a bounded jitter
                 eyes = JV.moved_pulse_eyes(eq[0], cursor, M, L, delta_y, cancelled_v=cancelled[1:], interp=timing.interp,
                                            drop_small_cursors=q.drop_small_cursors, **timing.moves)
                 ch.pdfr = JV.pdf_mixture(eyes)
@@ -2586,37 +3488,87 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
                                       drop_small_cursors=q.drop_small_cursors, sequential_sum=q.rms_sequential_sum, levels=lv)
             ch.pdfr = w_pdf.pdf
             phases.append(int(w_pdf.phase))
+        if i > 0 and not sheet:              # the crosstalk path's own transmitter's jitter, through its own pulse
+            one_x = R.boxcar_pulse(w[0], M) if getattr(w[2], "jitter_mode", None) == "edge" else None
+            for move in advances if one_x is not None else ():
+                one_x = move(one_x)
+            if one_x is not None and rxffe is not None:
+                one_x = CD.ffe_on_pulse(rxffe.taps, rxffe.cursor, M, one_x, circular=q.circular_ffe)
+            xt = _crosstalk_jitter(w[2], eq[i], phases[-1], M, delta_y, f_b, lv, q, one_ui_eq=one_x)
+            xt_moves.append(None if xt is None else xt.pdf)
+            if xt is not None:
+                if xt.pdf is not None:
+                    ch.pdfr = P.pdf_convolve(ch.pdfr, xt.pdf)
+                xt_jitter.append(xt.sigma_v)
+                warnings.extend(xt.notes)
+                _raise_jitter_not_taken(xt.left_out)
         chans.append(ch)
     if detector is not None and not 0 < float(cancelled[1]) / main < 1:      # the target's tap at the walked instant
         raise NotImplementedError(f"{detector.name}: its target's tap is {float(cancelled[1]) / main:.4g} of the cursor at the sampling "
                                   "instant, outside 0 to 1, where the error events of 178A.1.10 (Equations (178A-51), (178A-54), "
                                   "(178A-55)) are built. Run it in the time domain")
+    # each path's span and what its response holds past it, at the decision; a span that leaves out too much said
+    warnings.extend(x for x in (_span_said(n, sp, PULSE_TOLERANCE, "the main cursor") for n, sp in reported.items()
+                                if sp.rule != "firs") if x)
+    warnings.extend(folded)
     h_j = CD._jitter_response(sbr, cursor, M, par)
     fom = Rec(t_s=cursor + 1, txffe=tx.ffe_taps, cur=main_tap(tx) + 1, h_J=h_j, A_s=A_s, RxFFE=np.zeros(0) if rxffe is None else rxffe.taps,
-              DFE_taps=cancelled[1:] / main if main else cancelled[1:], sbr=sbr, ts_fraction=fraction)
+              DFE_taps=cancelled[1:] / main if main else cancelled[1:], sbr=sbr, ts_fraction=fraction, n_levels=L)
     if mm_clock is not None:
         fom.mm_clock = mm_clock
     if bb_orbit is not None:
         fom.bb_orbit = bb_orbit
     if physical:
-        at_input, psd = _physical(par, thru, chans, sbr, f_b, rj_ui, dd_ui, power, injected_psd)
+        rj_at, dd_at = (rj_ui, dd_ui) if not kernels else (_kernel_rj(kj, h_j, par), 0.0)
+        at_input, psd = _physical(par, thru, chans, sbr, f_b, rj_at, dd_at, power, injected_psd)
         ns = Rec(sigma_TX=psd.S_tn_rms, sigma_G=psd.S_G_rms, sigma_rjit=psd.S_rj_rms, sigma_N=psd.S_rn_rms)
         fom.PSD_results = at_input       # as the search's record holds the chosen candidate's: at the Rx FFE's input (178A.1.9.3)
         fom.MMSE_results = Rec(blim=fom.DFE_taps)
     else:
         psd = np.zeros((0, 0))
-        ns = _at_slicer(par, thru, f_b, A_s, h_j, rj_ui, q)
-    wander = _wander_v(paths[0], par.signal.sigma_x * abs(main))
+        summer_var, said = _summer_jitter(dfe, sampler)          # an analog DFE's feedback under the clock's jitter
+        warnings.extend(said)
+        ns = _at_slicer(par, thru, f_b, A_s, h_j, rj_ui, q, extra=summer_var)
+        if kernels:                                  # the random jitter through each clock's kernel
+            ns.sigma_rjit = kj.sigma_v
+            ns.sigma_G = np.linalg.norm([ns.sigma_rjit, ns.sigma_N, ns.sigma_TX])
+    if any(xt_jitter):                  # the crosstalk paths' transmitters' random jitter, each through its own pulse
+        ns.sigma_xt_jitter = float(np.linalg.norm(xt_jitter))
+        ns.sigma_G = float(np.hypot(np.real(ns.sigma_G), ns.sigma_xt_jitter))
+    # a slow corner sees each symbol by its pulse's area: the DC sum of the cursors at the sampling phase
+    wander = _wander_v(paths[0], par.signal.sigma_x * abs(float(np.sum(sbr[cursor % M::M]))))
     if wander:
         ns.sigma_wander = wander
         ns.sigma_G = float(np.hypot(np.real(ns.sigma_G), wander))
-    par.noise.a_dd_ui = dd_ui
-    ns.timing = _timing(tx, sampler, M, cancelled[1:], q)     # what the moved pulses' model reads
+    par.noise.a_dd_ui = 0.0 if kernels else dd_ui       # with the kernels every bounded offset is in the interference already
+    ns.timing = _timing(tx, sampler, M, cancelled[1:], q, clock_phases)   # what the moved pulses' model reads (the phases)
     ns.timing.clock_tones = () if _sheet_noise(par) else _tones_left(paths[0], operating, mm_clock, f_b)
-    if timing is not None and timing.moves:
+    if kernels:                                          # the moved pulses have nothing left to read: the kernels took it
+        ns.timing.update(tx_moves=False, tx_bounded=None, sampler_bounded=None, tx_alternating_ui=0.0, sampler_alternating_ui=0.0,
+                         clock_tones=(), clock_phases_ui=(), kernels=True)
+        ns.kernels = kj.record
+    if timing is not None and timing.moves and not kernels:
         ns.timing.eyes = eyes                                # each eye of a duty-cycle distortion, the figure their mixture's
-    # held at its floor, the budget's large PDFs are convolved by FFT; otherwise the direct sums
-    pdf = SN._pdf_of_budget(par, fom, chans, ns, calibration_sigma_v, large=guard.floored)
+    # held at its floor, the budget's large PDFs are convolved by FFT; a link of blocks' by the FFTs that keep the
+    # tails; a sheet's by the direct sums
+    pdf = SN._pdf_of_budget(par, fom, chans, ns, calibration_sigma_v, large=guard.floored, fast=not sheet_link)
+    if lanes is not None:                                    # the mean over the lanes' phases, each with its own pulse and shift
+        f = np.linspace(0.0, M * f_b, 2 * M * LN.NOISE_UI + 1)
+        tracked = LN.without_gain_and_skew(lanes)
+        ahead = [LN.mean_pulse(tracked, x, M, f_b, reading, through=i == 1) for i, x in enumerate((ir, before_lanes[0]))]
+        for move in advances:
+            ahead[1] = move(ahead[1])
+
+        def kernel_of(taps, residual):
+            return _kernel_jitter(tx, sampler, taps, (*ahead, tx), taps.on_pulse(ahead[1], M, reading), advances, cursor, M, residual, None, L, delta_y, f_b, par, q,
+                                  loop_design, rj_ui, dd_ui, paths[0], operating, mm_clock)
+
+        pdf, ns.lanes = LN.lane_mixture(
+            lanes, walked=before_lanes, advances=advances, one_ui=thru.tx_pulse, rxffe=rxffe, cursor=cursor, lead=lead, m=M, f_b=f_b,
+            interp=reading, n_levels=L, cancelled=cancelled, eq=eq, xt_phases=phases, xt_pdfs=xt_moves, chans=chans, ns=ns,
+            bin_v=delta_y, noise=(f, carried_psd(paths[0], f)[0], _per_sample_variance(paths[0])), kernel=kernel_of if kernels else None,
+            pdf_of=lambda c, b: SN._pdf_of_budget(par, fom, c, b, calibration_sigma_v, large=guard.floored, fast=True),
+            through_ffe=physical)
     if guard.floored:                                        # the floor's note, with the PDFs' size
         warnings.append(CD._pdf_bin_warning("the walk", guard, A_s, peak, sizes=(ns.isi_and_xtalk_pdf.y.size, pdf.y.size)))
     cdf = np.cumsum(pdf.y)
@@ -2636,12 +3588,13 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         closed = PT._closed_side_note("the walk", margins)          # a side closed counts as -inf dB, said
         if closed:
             warnings.append(closed)
-        bits = max(int(L).bit_length() - 1, 1)
-        sides = {"levels_v": levels_v, "thresholds_v": thresholds_v, "margins": margins, "ser": errors.ser, "ber": errors.ser / bits,
+        sides = {"levels_v": levels_v, "thresholds_v": thresholds_v, "margins": margins, "ser": errors.ser, "ber": bit_ratio(errors.ser, L),
                  "level_ser": errors.level_ser}
     if operating is not None:                                # where the bang-bang curve may not hold
         ser = sides["ser"] if by_sides else _by_sides(pdf, main, table, L, dfe, par.signal.der_target, q.ani_bin_centre)[3].ser
         warnings.extend(_bb_eye_notes(cdr, bb_curve, float(ser), rj_ui, dd_ui, operating.lock_ui))
+    if not (sheet_link or by_sides or detector is not None or truth(par.rx.mlse)):      # a slicer on equally spaced levels
+        sides = {"ser": _UNREAD, "ber": _UNREAD}
     return WalkResult(com, A_s, float(np.real(figs.A_ni)), cursor, {p.name: e for p, e in zip(paths, eq)}, pdf, cdf, ns,
                       tuple(phases), fom, tuple(warnings), chans, **sides, clock=operating, interpolator=interpolated,
-                      jitter_ui=(float(rj_ui), float(dd_ui)), mlse=mlse)
+                      jitter_ui=(float(rj_ui), float(dd_ui)), mlse=mlse, spans=reported)

@@ -103,9 +103,11 @@ from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.analysis import error_ratio as E
 from linkelf.core.analysis import fixture_differences as D
 from linkelf.core.analysis import interference_tolerance as IT
+from linkelf.core.analysis.measure import error_clustering
 from linkelf.core.analysis.transition_time import EDGE_REFERENCES, TransitionTimes, pam4_transition_times
 from linkelf.core.noise.devices import injected_noise_flat, injected_noise_highpass
 from linkelf.core.types import NoiseSource, Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import GridSearch, NoSearch, Optimizer, Result
 from linkelf.engines.statistical.engine import StatisticalEngine
 from linkelf.engines.statistical.flow import Calibration
@@ -122,6 +124,7 @@ from linkelf.system.reference import ChannelFiles, reference_link
 from linkelf.system.run import SystemResult, run_system
 from linkelf.system.stressed_rx import with_precoding
 from linkelf.system.tx_characterization import pcb_trace_fixture
+from linkelf.warn import LinkElfWarning
 
 __all__ = ["NOISE_BLOCK", "CALIBRATION_TOLERANCE_DB", "TX_MODELS", "PCB_MODEL_PROFILE", "ToleranceChannel", "TxSheetValues",
            "NoiseCalibration", "InterferenceToleranceRun", "sheet_table", "trace_length_for_loss", "tolerance_channel", "write_channel_s4p",
@@ -442,7 +445,7 @@ def tx_sheet_values(profile, characterization=None, *, t_r_s, snr_tx_db=None, sp
 
 # ------------------------------------------------------------------ the measured transition time
 
-class UnprofiledDeviceWarning(UserWarning):
+class UnprofiledDeviceWarning(LinkElfWarning):
     """Reading (b) of Clause 163's package-model T_r (163A.3.1.3 on the measured linear fit pulse) taken on a device that no design
     profile configures.
 
@@ -609,6 +612,7 @@ def package_transition_time(profile, measured_s, fixture, *, package_class=None,
     return t_r, ref
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def measure_transition_time(profile, transmitter, *, reading: str | None = None, tx_model: str = "instrument", fixture=None,
                             package_class=None, quiet: bool = True, tx_profiles=(), engine=None, periods: int = 4,
                             settle_periods: int = 2, seed: int = 0, edge_reference: str = "crossing",
@@ -953,6 +957,7 @@ def _resolve_search(search, conf):
     raise TypeError("search is an Optimizer, a function of the configured link giving one, or None")
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def calibrate_noise(profile, case, channel: ToleranceChannel, tx: TxSheetValues, table: Profile, *, cls=None, noise_path: Network | None = None,
                     tx_model="instrument", search: Optimizer | Callable | None = None, sheet_values=None, workers: int = 1,
                     work_dir=None, tolerance_db: float = 0.01) -> NoiseCalibration:
@@ -1056,6 +1061,7 @@ def calibrate_noise(profile, case, channel: ToleranceChannel, tx: TxSheetValues,
                             shown, tuple(warnings + list(res.provenance.warnings)))
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _com_at(conf, engine, settings, snr_db, workers, work):
     over = design_profile("snr_tx", values={"SNR_TX": float(snr_db)})
     prof = conf.profile.apply(over)
@@ -1064,6 +1070,7 @@ def _com_at(conf, engine, settings, snr_db, workers, work):
     return res, min(float(x) for x in res.values["margin_db"])
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _sigma_tx(p, c, conf, sheet, engine, search, tx: TxSheetValues, workers, work, tolerance_db):
     """Clause 162's calibration (162.9.5.3.3 f) to h)): COM's settings at the measured values, the SNR_TX that gives the target at
     them, then sigma_ne, sigma_bn and sigma_hp."""
@@ -1236,7 +1243,8 @@ def tolerance_link(calibration: NoiseCalibration, *, receiver: Link | None = Non
         through.append(NOISE_BLOCK)
     return Link(blocks=blocks, through=tuple(through + rest), aggressors=[], routes=list(receiver.routes if receiver is not None else base.routes),
                 adapters=dict(receiver.adapters) if receiver is not None else dict(base.adapters),
-                feeds=dict(receiver.feeds) if receiver is not None else dict(base.feeds))
+                feeds=dict(receiver.feeds) if receiver is not None else dict(base.feeds),
+                feed_symbols=dict(receiver.feed_symbols) if receiver is not None else dict(base.feed_symbols))
 
 
 # ------------------------------------------------------------------ the test (93C.2 steps 1, 2 and 9) and the verdict
@@ -1260,6 +1268,7 @@ class InterferenceToleranceRun(Result):
 _METHODS = {"174A.9.5": "mask", "174A.9.6": "per_lane", "174A.9.7": "all_lanes"}
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _train(training, conf: ConfiguredLink, stimulus, n_symbols, seed, engine) -> dict:
     """Step 2: the settings the receiver asks of the transmitter, found on the link with no noise."""
     if training is None:
@@ -1275,19 +1284,33 @@ def _train(training, conf: ConfiguredLink, stimulus, n_symbols, seed, engine) ->
     raise TypeError("training is None, a mapping of settings, an Optimizer, or a function of the configured link")
 
 
+def _spread(errors, span=0) -> float:
+    """The dispersion of a count of errors given as an array, one entry a trial, not 0 where it is in error:
+    errors within ``span`` trials of each other are one event (:func:`~linkelf.core.analysis.measure.error_clustering`)."""
+    hit = np.asarray(errors) != 0
+    return float(error_clustering(hit, np.zeros(hit.shape, dtype=bool), span_ui=span).dispersion) if hit.size else 1.0
+
+
+#: bit errors within this many bits of each other are one event, for the dispersion of a bit count: two PAM4 symbols
+_BIT_EVENT_SPAN = 4
+
+
 def _fec_criterion(p: Profile, decided, sent, confidence):
     crit = dict(p.value("error_criterion"))
     bits = E.pam4_bit_errors(decided, sent)
     groups = IT.fec_symbol_errors(bits, int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS)))
     if groups.size == 0:
         raise ValueError("the run holds no whole FEC symbol: give more n_symbols")
-    fec = IT.error_ratio_verdict(int(np.count_nonzero(groups)), int(groups.size), float(crit["limit"]), confidence=confidence)
+    # errors in bursts prove less than their number: each count's own dispersion widens its bounds
+    fec = IT.error_ratio_verdict(int(np.count_nonzero(groups)), int(groups.size), float(crit["limit"]), confidence=confidence,
+                                 dispersion=_spread(groups))
     out = {"judged_by": "fec_symbol_error_ratio", "fec_symbols": fec}
     src = p.parameters["error_criterion"].source
     checks = [Check("fec_symbol_error_ratio", "max", fec.limit, fec.ratio, fec.limit - fec.ratio, fec.ratio < fec.limit, src,
                     fec.verdict != "not proven")]
     if crit.get("ber_alternative") is not None:
-        ber = IT.error_ratio_verdict(int(np.count_nonzero(bits)), int(bits.size), float(crit["ber_alternative"]), confidence=confidence)
+        ber = IT.error_ratio_verdict(int(np.count_nonzero(bits)), int(bits.size), float(crit["ber_alternative"]), confidence=confidence,
+                                     dispersion=_spread(bits, _BIT_EVENT_SPAN))
         out["bits"] = ber
     return fec.verdict, checks, out, {"fec_symbols": fec.n}, {"fec_symbols": fec.n_needed}
 
@@ -1406,9 +1429,11 @@ def _ber_criterion(p: Profile, decided, sent, confidence, estimate=None):
     bits = E.pam4_bit_errors(decided, sent)
     if bits.size == 0:
         raise ValueError("the run holds no decided bit: give more n_symbols")
-    ber = IT.error_ratio_verdict(int(np.count_nonzero(bits)), int(bits.size), limit, confidence=confidence)
+    ber = IT.error_ratio_verdict(int(np.count_nonzero(bits)), int(bits.size), limit, confidence=confidence,
+                                 dispersion=_spread(bits, _BIT_EVENT_SPAN))
     groups = IT.fec_symbol_errors(bits, int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS)))
-    fec = (IT.error_ratio_verdict(int(np.count_nonzero(groups)), int(groups.size), float(crit["limit"]), confidence=confidence)
+    fec = (IT.error_ratio_verdict(int(np.count_nonzero(groups)), int(groups.size), float(crit["limit"]), confidence=confidence,
+                                  dispersion=_spread(groups))
            if groups.size else None)
     src = p.parameters["prbs31q_criterion"].source
     verdict, note = ber.verdict, ""
@@ -1575,6 +1600,7 @@ def pattern_overrides(profile: Profile, stimulus: Stimulus, *, pattern: str = "p
     return ()
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_interference_tolerance(calibration: NoiseCalibration, *, receiver: Link | None = None, transmitter: PamTransmitter | None = None,
                                training=None, precoding: bool = False, stimulus: Stimulus | None = None, n_symbols: int = 200_000,
                                seed: int = 0, engine=None, profiles=(), pmd: str | None = None,

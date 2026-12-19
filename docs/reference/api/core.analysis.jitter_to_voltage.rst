@@ -19,3 +19,6 @@ linkelf.core.analysis.jitter_to_voltage
    moved_pulse_pdf
    pdf_mixture
    clock_offsets
+   timing_correlation
+   kernel_variance
+   chain_pdf

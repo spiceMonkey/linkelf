@@ -14,7 +14,7 @@ value per UI (an offset in UI added to each sampling instant, see
 - independent draws from a binned distribution, for bounded noise such as dual-Dirac jitter
   (:func:`iid_noise_new`);
 - a sinusoid, for sinusoidal jitter or a tone (:func:`sine_noise_new`);
-- a periodic sequence by absolute index, e.g. duty-cycle distortion (:func:`pattern_noise_new`);
+- a periodic sequence by absolute index, e.g. duty-cycle distortion or lane skew (:func:`pattern_noise_new`);
 - bounded uncorrelated noise, uniform or driven by its own PRBS, through a normalized FIR
   (:func:`bounded_noise_new`);
 - a ramp, the phase of a frequency offset (:func:`ramp_noise_new`);
@@ -22,7 +22,10 @@ value per UI (an offset in UI added to each sampling instant, see
 - any of these from a ``NoiseSource`` (:func:`noise_source_stream`), and clock jitter at UI rate
   (:func:`jitter_new`: random, dual-Dirac, duty-cycle distortion, bounded uncorrelated, periodic with
   several tones, a frequency offset, spread spectrum);
-- Gaussian sources correlated through a coherence matrix (:func:`correlated_noise_new`).
+- Gaussian sources correlated through a coherence matrix (:func:`correlated_noise_new`);
+- a slicer's comparator offsets as they are left after calibration, one draw per comparator for a whole run
+  (:func:`slicer_offset_draw`; the comparators that use them are
+  :func:`linkelf.core.signal.ams.sampler.offset_dfe_chunk`'s).
 
 Every stream is data (a NamedTuple); :func:`noise_read` returns the next samples and the advanced
 stream, so a run is reproducible from its generator and independent of how it is cut into reads:
@@ -43,18 +46,31 @@ from scipy import signal
 
 from scipy.fft import irfft, next_fast_len, rfft
 
-from linkelf.core.noise.jitter import _check_ssc
+from linkelf.core.noise.jitter import _check_ssc, fold_to_band, past_band
 from linkelf.core.types import NoiseSource
+from linkelf.warn import LinkElfWarning
 
-__all__ = ["GaussianStream", "gaussian_noise_new", "MultirateStream", "multirate_noise_new", "stream_psd",
+__all__ = ["StreamRampWarning", "ramp_left", "shaped_streams",
+           "GaussianStream", "gaussian_noise_new", "MultirateStream", "multirate_noise_new", "stream_psd",
            "white_noise_new", "filtered_noise_source",
            "CorrelatedGaussianStream", "correlated_noise_new", "IidStream", "iid_noise_new", "SineStream",
            "sine_noise_new", "PatternStream", "pattern_noise_new", "BoundedStream", "bounded_noise_new", "RampStream",
            "ramp_noise_new", "SpreadSpectrumStream", "spread_spectrum_new", "noise_source_stream", "jitter_new", "NoiseChunk",
-           "noise_read", "psd_estimate", "NoiseStream", "NoiseRead", "noise_stream_new", "noise_stream_read", "noise_stream_read_ui"]
+           "noise_read", "psd_estimate", "NoiseStream", "NoiseRead", "noise_stream_new", "noise_stream_read", "noise_stream_read_ui",
+           "slicer_offset_draw"]
 
 _IID_BLOCK = 4096
 _MIN_GAUSS_BLOCK = 8192
+
+
+class StreamRampWarning(LinkElfWarning):
+    """A time-domain run was told to count decisions while a shaped stream was still filling its filter.
+
+    A Gaussian stream shaped by an FIR of F taps starts from an empty filter, so its first F - 1 values hold less than its variance
+    (a flat spectrum's first half none at all: its FIR is one tap at the centre): a ``jitter_sources`` table's jitter, read once per
+    UI, over its first 4,096 UIs at the default filter, a waveform-rate noise source's over 4,096 samples. A run's default
+    ``skip_ui`` covers the longest such ramp (:func:`ramp_left`); a ``skip_ui`` given shorter than it counts decisions the ramp
+    holds, and the run raises this, once, naming the block and the ramp. Raised only: ``provenance.warnings`` is as before."""
 
 
 class GaussianStream(NamedTuple):
@@ -81,6 +97,63 @@ def _gaussian_keyed(fir, key):
     nfft = next_fast_len(block + fir.size - 1, real=True)
     return GaussianStream(fir, rfft(fir, nfft) if fir.size > 1 else fir, nfft, block, key, 0,
                           np.zeros(fir.size - 1), np.zeros(0))
+
+
+def ramp_left(stream) -> int:
+    """The values a shaped Gaussian stream still gives before it is stationary: its filter's size less one, less
+    what it has given already; 0 for a stream of one tap (white), for one read past its filter first (a multirate band) and for
+    one that gives only zeros. A :class:`BoundedStream` shaped by more than one tap ramps the same way over its taps; any other
+    stream, 0.
+
+    Examples
+    --------
+    >>> f = np.linspace(0.0, 16e9, 9)
+    >>> s = gaussian_noise_new(f, np.full(9, 1e-20), 32e9, np.random.default_rng(1), n_fft=64)
+    >>> ramp_left(s), ramp_left(noise_read(s, 40).stream), ramp_left(noise_read(s, 100).stream)
+    (64, 24, 0)
+    >>> ramp_left(white_noise_new(1e-3, np.random.default_rng(1)))
+    0
+    >>> ramp_left(gaussian_noise_new(f, np.zeros(9), 32e9, np.random.default_rng(1), n_fft=64))
+    0
+    """
+    if isinstance(stream, GaussianStream):
+        given = int(stream.next_block) * int(stream.block) - int(np.asarray(stream.ready).size)
+    elif isinstance(stream, CorrelatedGaussianStream):
+        if not np.any(stream.weights):
+            return 0
+        given = int(stream.next_index)
+    elif isinstance(stream, BoundedStream):                  # a bounded jitter shaped by its taps (buj_fir)
+        return max(int(stream.weights.size) - 1 - int(stream.next_index), 0) if stream.amplitude else 0
+    else:
+        return 0
+    if not np.any(stream.fir):                               # a stream of zeros is stationary from its start
+        return 0
+    return max(int(np.asarray(stream.fir).size) - 1 - given, 0)
+
+
+def shaped_streams(state, path: tuple = ()):
+    """Every Gaussian stream (a white one, of one tap, among them) and every bounded stream in a block's state, walked through its
+    dicts, tuples and lists, with the keys (or field names, or indices) that lead to it: ``(path, stream)`` pairs, the streams
+    :func:`ramp_left` reads.
+
+    Examples
+    --------
+    >>> f = np.linspace(0.0, 16e9, 9)
+    >>> s = gaussian_noise_new(f, np.full(9, 1e-20), 32e9, np.random.default_rng(1), n_fft=64)
+    >>> [(p, ramp_left(x)) for p, x in shaped_streams({"jitter": (s,), "held": np.zeros(3)})]
+    [(('jitter', 0), 64)]
+    """
+    if isinstance(state, (GaussianStream, CorrelatedGaussianStream, BoundedStream)):
+        yield path, state
+    elif isinstance(state, dict):
+        for k, v in state.items():
+            yield from shaped_streams(v, (*path, k))
+    elif isinstance(state, tuple) and hasattr(state, "_fields"):
+        for k, v in zip(state._fields, state):
+            yield from shaped_streams(v, (*path, k))
+    elif isinstance(state, (tuple, list)):
+        for i, v in enumerate(state):
+            yield from shaped_streams(v, (*path, i))
 
 
 def _gaussian_read(s, n):
@@ -929,7 +1002,9 @@ def noise_source_stream(source, fs_hz, rng, *, n_fft=4096, f_min_hz=None):
         draws per sample (:func:`iid_noise_new`), e.g. dual-Dirac jitter. A timing spectrum with a
         point between 0 and fs / n_fft (a clock's phase noise, whose shape lies below the single-rate
         shaper's first bin) gives the multirate stream (:func:`multirate_noise_new`); every other
-        source gives the stream it gave before.
+        source gives the stream it gave before. A timing table that runs past fs / 2 is folded into 0 to fs / 2 by both
+        (:func:`~linkelf.core.noise.jitter.fold_to_band`, the band rule: a clock read once per UI keeps the
+        whole table's variance), where the single-rate shaper cut it before.
     fs_hz : float
         Sample rate: the engine grid for voltage, f_baud for jitter at one value per UI.
     rng : numpy.random.Generator
@@ -956,14 +1031,16 @@ def noise_source_stream(source, fs_hz, rng, *, n_fft=4096, f_min_hz=None):
         f = np.asarray(source.spectrum.f_hz, dtype=float)
         if source.quantity == "timing" and np.any((f > 0) & (f < fs_hz / n_fft)):
             return multirate_noise_new(f, source.spectrum.psd, fs_hz, rng, n_fft=n_fft, f_min_hz=f_min_hz)
+        if source.quantity == "timing" and past_band(f[-1], fs_hz / 2):       # the band rule: folded, as the multirate is
+            return gaussian_noise_new(*fold_to_band(f, source.spectrum.psd, fs_hz / 2), fs_hz, rng, n_fft=n_fft)
         return gaussian_noise_new(source.spectrum.f_hz, source.spectrum.psd, fs_hz, rng, n_fft=n_fft)
     return iid_noise_new(source.distribution.x, source.distribution.p, rng)
 
 
 def jitter_new(f_baud_hz, rng, *, rj_rms_ui=0.0, dd_ui=0.0, sj_amplitude_ui=0.0, sj_freq_hz=0.0,
                sj_phase_rad=0.0, sources=(), dcd_ui=0.0, buj_ui=0.0, buj_kind="uniform", buj_prbs_order=7,
-               buj_fir=(1.0,), pj=(), freq_offset_ppm=0.0, f_min_hz=None, ssc=()):
-    """Clock jitter at one value per UI: random, dual-Dirac, sinusoidal, duty-cycle, bounded, periodic, drifts.
+               buj_fir=(1.0,), pj=(), freq_offset_ppm=0.0, f_min_hz=None, ssc=(), lane_skew_ui=()):
+    """Clock jitter at one value per UI: random, dual-Dirac, sinusoidal, duty-cycle, lane skew, bounded, periodic, drifts.
 
     Parameters
     ----------
@@ -971,7 +1048,7 @@ def jitter_new(f_baud_hz, rng, *, rj_rms_ui=0.0, dd_ui=0.0, sj_amplitude_ui=0.0,
         Symbol rate (the stream's sample rate).
     rng : numpy.random.Generator
         Draws each random component's key, in this order: RJ, DD, BUJ, then ``sources`` (a component
-        that is off draws nothing, so adding DCD, PJ or a frequency offset leaves every random stream
+        that is off draws nothing, so adding DCD, lane skew, PJ or a frequency offset leaves every random stream
         as it was).
     rj_rms_ui : float, default 0
         Random jitter, white Gaussian, rms in UI.
@@ -1000,6 +1077,9 @@ def jitter_new(f_baud_hz, rng, *, rj_rms_ui=0.0, dd_ui=0.0, sj_amplitude_ui=0.0,
         Spread-spectrum clocking: one phase per entry, the integral of its swept frequency (:func:`spread_spectrum_new`;
         :class:`~linkelf.core.noise.jitter.SpreadSpectrum` gives the entries through
         :func:`~linkelf.core.noise.jitter.jitter_keywords`), summed. Draws nothing.
+    lane_skew_ui : sequence of sequences of float, default ()
+        Interleaved lanes' timing offsets: each row's value k mod its length at UI k (absolute index; :func:`pattern_noise_new`), summed,
+        applied as given (:class:`~linkelf.core.noise.jitter.LaneSkew` takes the lanes' mean out). Draws nothing.
 
     Returns
     -------
@@ -1041,6 +1121,9 @@ def jitter_new(f_baud_hz, rng, *, rj_rms_ui=0.0, dd_ui=0.0, sj_amplitude_ui=0.0,
             streams.append(sine_noise_new(amp, f, f_baud_hz, ph[0] if ph else 0.0))
     if dcd_ui:
         streams.append(pattern_noise_new([dcd_ui / 2, -dcd_ui / 2]))
+    for row in lane_skew_ui:
+        if np.any(row):
+            streams.append(pattern_noise_new(row))
     if freq_offset_ppm:
         streams.append(ramp_noise_new(freq_offset_ppm * 1e-6))
     for entry in ssc:
@@ -1245,3 +1328,48 @@ def noise_stream_read_ui(stream, n_ui, samples_per_ui, phase=0):
     """
     next_stream, fine_v = noise_stream_read(stream, n_ui * int(samples_per_ui))
     return NoiseRead(next_stream, fine_v[phase:: int(samples_per_ui)])
+
+
+def slicer_offset_draw(n_interleave, n_thresholds, rms_v, rng, *, trim_lsb_v=None) -> np.ndarray:
+    """The input-referred offset of each comparator of a slicer, as calibration leaves it: one draw per comparator for a run.
+
+    Each comparator, one per threshold in each of ``n_interleave`` interleaved slicer groups, gets an offset drawn from a
+    Gaussian of RMS ``rms_v``, its mismatch before calibration. With ``trim_lsb_v`` a calibration trims each to the nearest
+    step of an offset DAC of that LSB, so what is left, the calibration residual, is the draw less its nearest multiple of the
+    LSB: within half an LSB, about uniform there when ``rms_v`` is several LSB (its RMS then LSB / sqrt(12)). Without it the
+    draw stays, a slicer that is not calibrated.
+
+    Parameters
+    ----------
+    n_interleave, n_thresholds : int
+    rms_v : float
+        Before calibration; 0 draws nothing (every offset 0).
+    rng : numpy.random.Generator
+    trim_lsb_v : float, optional
+        The trim DAC's step.
+
+    Returns
+    -------
+    numpy.ndarray
+        Shape (n_interleave, n_thresholds), V.
+
+    Examples
+    --------
+    >>> o = slicer_offset_draw(4, 1, 10e-3, np.random.default_rng(1), trim_lsb_v=1e-3)
+    >>> o.shape, bool(np.all(np.abs(o) <= 0.5e-3))
+    ((4, 1), True)
+    """
+    shape = (int(n_interleave), int(n_thresholds))
+    if shape[0] < 1 or shape[1] < 1:
+        raise ValueError("a slicer has at least one group and one threshold")
+    if not float(rms_v) >= 0.0:
+        raise ValueError(f"rms_v must be 0 or more, not {rms_v!r}")
+    if float(rms_v) == 0.0:
+        return np.zeros(shape)
+    raw = rng.normal(0.0, float(rms_v), size=shape)
+    if trim_lsb_v is None:
+        return raw
+    lsb = float(trim_lsb_v)
+    if not lsb > 0.0:
+        raise ValueError(f"trim_lsb_v must be above 0, not {trim_lsb_v!r}")
+    return raw - lsb * np.round(raw / lsb)

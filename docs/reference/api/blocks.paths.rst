@@ -22,3 +22,13 @@ linkelf.blocks.paths
    clock_tones
    noise_spectra
    noise_autocorrelation
+   PulseSpan
+   PulseSpanWarning
+   link_reach
+
+Constants
+---------
+
+.. autodata:: PULSE_TOLERANCE
+
+.. autodata:: PULSE_SPAN_LIMIT_UI

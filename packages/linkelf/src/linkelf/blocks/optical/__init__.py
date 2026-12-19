@@ -10,12 +10,15 @@ field, and a link checks every connection by them (:class:`~linkelf.blocks.link.
 - :class:`OpticalAttenuator`: a loss;
 - :class:`SingleModeFiber`: loss and chromatic dispersion, a complex filter carried across chunks;
 - :class:`MachZehnder`: an external modulator, drive (V) in and carrier (field) in, field out: filter, curve, filter;
+- :class:`DepletionMachZehnder`: a silicon Mach-Zehnder of two PN-junction phase shifters in series push-pull, its curve from the
+  junction's law;
 - :class:`Eml`: a laser and an electro-absorption modulator in one block;
 - :class:`Photodetector`: a PIN photodiode, field in, current (A) out, into the :class:`~linkelf.blocks.analog.Tia`;
 - :class:`Reflections`: pairs of reflections (:class:`ReflectionPair`) and the multipath interference they cause, delayed
   copies of the field from a buffer carried across chunks;
 - :class:`PmFiber`: polarization-maintaining fiber, a Jones matrix on two components;
 - :class:`MicroRing`: a micro-ring modulator, drive and carrier in, the coupled-mode equation in time;
+- :class:`RingFilter`: an add-drop ring, a demultiplexer's filter, its drop or through port;
 - :class:`LumpedElectrode`, :class:`TravellingWaveElectrode`: a modulator's electrical port, where a driver's network section
   ends, given to the modulator as its ``input_port``.
 
@@ -54,7 +57,8 @@ how it is cut into chunks.
 Mach-Zehnder's and the electro-absorption transmission, the square law; a micro-ring declares the transmission a still drive
 settles to, its resonator, a filter that moves with the drive, holding the code and the memory. The passive blocks' curves are
 linear on the field. None of these curves can be replaced (``curve_slot``), since each is the device's physics.
-The statistical engine takes a link with them by its symbol patterns (:mod:`linkelf.engines.statistical.patterns`).
+The statistical engine refuses a link with them: an optical link runs in the time-domain engine, which runs each
+block's filter and then its curve on the signal and its noise.
 
 **Observables.** Every optical block observes ``"power_w"``: the optical power at its optical port, summed over the
 components, per sample (at its output; the photodetector's at its input, the power it receives). A run keeps it when a
@@ -68,10 +72,11 @@ Not modelled here: directly modulated lasers, APDs, optical amplifiers.
 from linkelf.blocks.optical.common import OpticalNoise
 from linkelf.blocks.optical.electrodes import LumpedElectrode, TravellingWaveElectrode
 from linkelf.blocks.optical.sources import CwLaser, Eml
-from linkelf.blocks.optical.modulators import MachZehnder, MicroRing
-from linkelf.blocks.optical.passive import Coupler, OpticalAttenuator, ReflectionPair, Reflections
+from linkelf.blocks.optical.modulators import DepletionMachZehnder, MachZehnder, MicroRing
+from linkelf.blocks.optical.passive import Coupler, OpticalAttenuator, ReflectionPair, Reflections, RingFilter
 from linkelf.blocks.optical.fiber import PmFiber, SingleModeFiber
-from linkelf.blocks.optical.detection import Photodetector
+from linkelf.blocks.optical.detection import FrontEndDoubleCountWarning, Photodetector
 
 __all__ = ["OpticalNoise", "CwLaser", "Coupler", "OpticalAttenuator", "SingleModeFiber", "MachZehnder", "Eml", "Photodetector",
-           "ReflectionPair", "Reflections", "PmFiber", "MicroRing", "LumpedElectrode", "TravellingWaveElectrode"]
+           "ReflectionPair", "Reflections", "PmFiber", "MicroRing", "LumpedElectrode", "TravellingWaveElectrode", "DepletionMachZehnder",
+           "FrontEndDoubleCountWarning", "RingFilter"]

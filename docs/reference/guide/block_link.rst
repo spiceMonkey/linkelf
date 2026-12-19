@@ -46,7 +46,10 @@ helpers do both, and set the decision block from the walk's pulse:
    :language: python
    :pyobject: with_slicer
 
-The example's sampler starts one UI after the trace's delay, so that its first walk reads the pulse. A walk sampled before the
+The example's sampler starts one UI after the trace's delay and the transmitter's hold, so that its first walk reads the pulse.
+A sampler placed by hand must include the transmitter's half-UI hold (:attr:`PamTransmitter.delay_samples
+<linkelf.blocks.transmitter.PamTransmitter.delay_samples>`, the same with the jitter on or off): ``Link.chain`` and
+``Link.replace`` place nothing, so a phase stated for an undelayed hold samples half a UI early. A walk sampled before the
 signal arrives reads a signal amplitude near zero, and its margin is near -150 dB; the PDFs' bin, 0.1 % of that amplitude, is then held
 at a floor, a millionth of the pulse's peak, so the PDFs span millions of bins. Their convolutions are then taken by
 FFT, and the walk still takes seconds (0.8 s on a 120 mm trace and 2.5 s on 250 mm, where the direct sums took 6.5
@@ -54,6 +57,33 @@ and 9.4 s, against a hundredth of a second at the pulse's peak). The run's ``pro
 how many bins the PDFs span, and asks whether the sampling instant is far from the main cursor: a walk's warnings are not raised as
 Python warnings, so read them. They also say what a walk takes at a value a block holds where a time-domain run would do otherwise
 (an adapter, a block waiting for a loop's settings), and what it leaves out (:doc:`objects`).
+
+The pulse a walk reads is formed over a span, in UI from the transmitter's start, and what the link's response holds past the span
+is not in the figure. The span follows the link: the walk follows the response as far as the blocks say it reaches (a delay, the
+slowest time constant of each rational filter, an Rx FFE's taps after its cursor), further while the response's own decay says
+more than a tenth of the tolerance lies past that, and takes the shortest span past which the
+response adds to at most 0.1 % of the pulse's peak (:data:`~linkelf.blocks.paths.PULSE_TOLERANCE`;
+:func:`~linkelf.blocks.paths.path_pulse`), and of the main cursor where the sampler decides. A link whose response has ended within its FIRs' own span, 64 UI at least, keeps that span;
+a CTLE's shelf at f_b / 400 asks for about 400 UI, a high-pass of 128 UI for about 890, a delay of 60 UI for about 130. The result
+says what was used and what it leaves (``values["spans"]``, a :class:`~linkelf.blocks.paths.PulseSpan` per path: the span, its
+rule, and the sum and the RMS of the cursors past it over the main cursor), and the option ``span_ui`` sets it: a number of UI,
+with a warning in ``provenance.warnings`` where that leaves more than the tolerance (the link's own span given back as a number
+is the same pulse and says nothing), or ``"firs"`` for the FIRs' own span. A response that has not died out 4096 UI past the FIRs,
+whether its slow tail is a rational filter's or a measured response's, is cut there and said, and so is a delay longer than what
+was followed. A link
+a whole sheet configured keeps the FIRs' span, as its sheet's run cuts its responses (:doc:`sheet_link`). A corner far slower than
+any span (an AC coupling's) is a :class:`~linkelf.blocks.linear.SlowCorner`: a walk takes its wander as noise, by the pulse's DC sum.
+A link with a curve that is not linear has no pulse: the statistical engine refuses it, and it runs in the time domain
+(:doc:`time_domain`).
+
+A walk takes a transmitter's jitter as the block holds it. A transmitter that moves its transitions (``jitter_mode="edge"``, the
+default) is taken through its own kernel: each edge moves the step response, the random offsets by their correlation
+from UI to UI and the bounded ones by their exact law, and the error ratio is read given the symbols, the edges nearest the
+sampling instant moved exactly. One that moves each symbol's pulse (``jitter_mode="pulse"``, the standard's per-symbol model) is
+taken by each symbol's own term, the pulse's slope times the symbol's offset. Under a sequence detector the walk keeps that term
+for an edge-mode transmitter too, which reads low where the jitter is fast against the symbol rate (0.55 to 0.80 of a time-domain
+run's jitter noise for white jitter), and raises :class:`~linkelf.engines.statistical.walk.EdgeJitterSlopeWarning`, naming the
+block, with the same words in the run's ``provenance.warnings`` (:doc:`jitter`).
 
 A block's taps are a setting it holds. A walk evaluates them and does not solve them (a sheet's run solves the receiver's taps at every
 candidate, :doc:`sheet_link`); here they are set by zero forcing from the pulse, and an adapter of the link can set them in the time

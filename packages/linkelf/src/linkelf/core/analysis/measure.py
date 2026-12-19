@@ -5,9 +5,12 @@ not depend on the chunk size):
 
 - :func:`error_count_new`, :func:`error_count_add`: symbol and bit errors (Gray-coded bits) of the
   decisions against the transmitted symbols; :func:`binomial_interval` turns a count into a
-  Clopper-Pearson confidence interval; :func:`pam_ser_awgn` is the analytic SER of a PAM slicer
+  Clopper-Pearson confidence interval, exact for independent errors; :func:`error_clustering` measures how the errors
+  cluster (their events and dispersion), and :func:`clustered_interval` widens the interval by that dispersion, for a
+  receiver whose feedback propagates errors; :func:`pam_ser_awgn` is the analytic SER of a PAM slicer
   with Gaussian noise, the reference for such counts;
-- :func:`symbol_delay`: the latency between transmitted and received symbols;
+- :func:`symbol_delay`: the latency between transmitted and received symbols, and :func:`alignment_correlation`: how well
+  the two follow each other at a delay;
 - :func:`eye_histogram_new`, :func:`eye_histogram_add`: the eye diagram, a voltage histogram per
   sample phase within the UI;
 - :func:`tie_from_waveform`: the time interval error of each threshold crossing of a waveform, and
@@ -30,7 +33,8 @@ from linkelf.core.signal.sources.symbols import PAM4_LEVELS, first_run_index
 from linkelf.core.operators.distributions import BinnedPdf
 from linkelf.core.operators.numeric import _vector, round_half_away
 
-__all__ = ["ErrorCount", "error_count_new", "error_count_add", "binomial_interval", "pam_ser_awgn", "symbol_delay",
+__all__ = ["ErrorCount", "error_count_new", "error_count_add", "binomial_interval", "ErrorClustering", "error_clustering",
+           "clustered_interval", "count_dispersion", "pam_ser_awgn", "symbol_delay", "alignment_correlation",
            "EyeHistogram", "eye_histogram_new", "eye_histogram_add", "Tie", "tie_from_waveform", "DualDiracFit",
            "dual_dirac_fit", "Pam4Levels", "pam4_eye_levels", "LevelHistogram", "level_histogram_new",
            "level_histogram_add", "level_histogram_pdf"]
@@ -105,6 +109,15 @@ def error_count_add(count, decided, transmitted, n_levels):
 def binomial_interval(errors, n, confidence=0.95):
     """Clopper-Pearson (exact) confidence interval of an error probability.
 
+    Exact for independent errors. Errors that come in bursts (a DFE's or a sequence detector's error propagation, a
+    precoder's pairs) hold less information than their number, and this interval is then too narrow: 76 % coverage at a
+    nominal 95 % where the errors' dispersion is 2.9. :func:`clustered_interval` widens it by the count's measured dispersion
+    (:func:`error_clustering`; a time-domain run's ``values["error_clustering"]``). The system checks that judge one run's
+    count take that one with the run's own dispersion (the stressed receiver and stressed input tests, the voltage and
+    interference tolerance, the designs' time-domain runs); the jitter tolerance's runner
+    (:func:`~linkelf.engines.timedomain.jtol.sj_runner`) counts its errors as independent unless asked (``clustered=True``),
+    as every recorded tolerance was found. Neither is conservative on few error events: see :func:`clustered_interval`'s notes.
+
     Parameters
     ----------
     errors : int
@@ -129,6 +142,175 @@ def binomial_interval(errors, n, confidence=0.95):
     low = 0.0 if errors == 0 else float(stats.beta.ppf(alpha / 2, errors, n - errors + 1))
     high = 1.0 if errors == n else float(stats.beta.ppf(1 - alpha / 2, errors + 1, n - errors))
     return low, high
+
+
+class ErrorClustering(NamedTuple):
+    """How the symbol errors of a count cluster (:func:`error_clustering`).
+
+    ``events``: the error events, runs of errors closer than the feedback's span. ``errors``: the symbol errors in them.
+    ``dispersion``: the index the interval is widened by (:func:`clustered_interval`), at least 1: the events' own,
+    ``dispersion_events``, or the batch means' where that is significantly larger. ``dispersion_events``: sum k_i^2 / sum k_i over
+    the events' sizes k_i, the variance over the mean of a count whose events arrive independently, exactly 1 when every error
+    stands alone. ``dispersion_batches``: the variance over the mean of the errors in ``batches`` equal batches of the counted
+    symbols (NaN with fewer than two batches or no error). ``span_ui``: the gap, in UI, within which two errors are one event."""
+
+    events: int
+    errors: int
+    dispersion: float
+    dispersion_events: float
+    dispersion_batches: float
+    batches: int
+    span_ui: int
+
+
+#: the batches of :func:`error_clustering`'s batch means, and the significance at which they replace the events' own index
+CLUSTERING_BATCHES = 50
+CLUSTERING_SIGNIFICANCE = 1e-3
+
+
+def error_clustering(decided, transmitted, *, span_ui=0, batches=CLUSTERING_BATCHES):
+    """The clustering of the symbol errors of an aligned count: its error events and a measured dispersion.
+
+    A decision-directed DFE, a precoder and a sequence detector propagate errors: one wrong decision makes its neighbours
+    likelier wrong, so errors come in events and the count's variance is larger than a binomial's. With events arriving
+    independently (a compound Poisson count) the variance over the mean of the errors counted is D = E[K^2] / E[K], K the errors
+    of one event, estimated here from the events themselves as sum k_i^2 / sum k_i. A second measure makes no model of the cause:
+    the counted symbols are cut into ``batches`` equal batches and the variance of the errors per batch is divided by their mean
+    (batch means). It also sees clustering slower than the feedback's span (a wandering clock, a slow corner), but it is noisy
+    and never exactly 1, so it replaces the events' index only where it is larger at a significance of
+    :data:`CLUSTERING_SIGNIFICANCE` ((B - 1) VMR / D_events against a chi-square of B - 1 degrees of freedom). Where every error
+    stands alone the dispersion is then exactly 1 and :func:`clustered_interval` is :func:`binomial_interval`.
+
+    Parameters
+    ----------
+    decided, transmitted : array_like of int
+        Aligned symbol sequences, as :func:`error_count_add` takes them: the symbols counted, in order.
+    span_ui : int, default 0
+        Errors with at most this many right symbols between them are one event: the feedback's span (a DFE's taps, a sequence
+        detector's memory, 1 for a precoder), 0 for a receiver with none.
+    batches : int, default 50
+        Batches of the batch means, fewer where the symbols are fewer than 20 per batch.
+
+    Returns
+    -------
+    ErrorClustering
+
+    Notes
+    -----
+    A count with no error measures no clustering: its dispersion is 1, and its interval the independent one. Where a receiver's
+    propagation is known from another run (a higher error ratio at the same settings), give that dispersion to
+    :func:`clustered_interval`.
+
+    Examples
+    --------
+    >>> sent = np.zeros(1000, dtype=int)
+    >>> got = sent.copy(); got[[10, 11, 12, 400, 700, 702]] = 1
+    >>> c = error_clustering(got, sent, span_ui=1)
+    >>> c.events, c.errors, round(c.dispersion_events, 3)            # sizes 3, 1, 2: (9 + 1 + 4) / 6
+    (3, 6, 2.333)
+    >>> error_clustering(sent, sent).dispersion
+    1.0
+    """
+    decided, transmitted = np.asarray(decided).ravel(), np.asarray(transmitted).ravel()
+    if decided.shape != transmitted.shape:
+        raise ValueError("decided and transmitted must be aligned and of equal length")
+    span, n = max(int(span_ui), 0), decided.size
+    wrong = np.flatnonzero(decided != transmitted)
+    if wrong.size == 0:
+        return ErrorClustering(0, 0, 1.0, 1.0, float("nan"), 0, span)
+    first = np.flatnonzero(np.r_[True, np.diff(wrong) > span + 1])
+    sizes = np.diff(np.r_[first, wrong.size]).astype(float)
+    d_events = float(np.sum(sizes ** 2) / np.sum(sizes))
+    b = int(min(int(batches), n // 20))
+    d_batches, used = float("nan"), d_events
+    if b >= 2:
+        per = np.diff(np.searchsorted(wrong, np.linspace(0, n, b + 1).astype(np.int64)))
+        d_batches = float(np.var(per, ddof=1) / np.mean(per))
+        if d_batches > d_events and stats.chi2.sf((b - 1) * d_batches / d_events, b - 1) < CLUSTERING_SIGNIFICANCE:
+            used = d_batches
+    return ErrorClustering(int(sizes.size), int(wrong.size), max(used, 1.0), d_events, d_batches, max(b, 0), span)
+
+
+def clustered_interval(errors, n, dispersion=1.0, confidence=0.95):
+    """Confidence interval of an error probability whose errors cluster: Clopper-Pearson on the effective counts.
+
+    A count of dispersion D (the variance over the mean of the errors counted, :func:`error_clustering`) holds the information
+    of ``errors / D`` independent errors in ``n / D`` trials (the design effect of a clustered sample): the interval is the
+    Clopper-Pearson one of those effective counts, by the beta quantiles, which take them as they are. Its width grows as
+    sqrt(D) where the errors are many. With D = 1 it is :func:`binomial_interval`, to the bit.
+
+    Parameters
+    ----------
+    errors, n : int
+        Errors counted in n trials (symbols or bits).
+    dispersion : float, default 1
+        D, taken as 1 where below it.
+    confidence : float, default 0.95
+        Two-sided confidence level.
+
+    Returns
+    -------
+    tuple of float
+        ``(low, high)``; low is 0 when no error was counted, and high then 1 - (alpha / 2)^(D / n).
+
+    Notes
+    -----
+    Checked by coverage: a decision-directed one-tap DFE on NRZ whose propagation gives a
+    dispersion of 2.9, 600 runs of 10,000 symbols, a nominal 95 % interval covers the true ratio in 94 to 95 % of runs with the
+    measured dispersion (76 % with :func:`binomial_interval`), and 95 % with the DFE fed the symbols sent. The dispersion is
+    itself measured from the run's events, so with few of them (under about ten) the interval is still short: coverage 90 % at
+    8 errors a run and 87 % at 4. An error-free run measures none.
+
+    **Few error events, or none**. The dispersion is the run's own, so a verdict from fewer than about 20 error
+    events is in effect binomial and not conservative where errors propagate (a DFE fed its decisions, a sequence detector, a
+    precoder and its decoder): with 5 events expected, a nominal 95 % interval covers the true ratio in 91 to 92 % of runs. An
+    error-free run measures no dispersion at all and is judged with D = 1: with the true ratio at the limit and bursts of 2
+    errors on average, a run of the length an error-free pass needs (``n_needed`` of
+    :func:`~linkelf.core.analysis.interference_tolerance.error_ratio_verdict`) is error-free with probability 0.10, and with
+    bursts of 3.3 with 0.25, against the nominal 0.01. Such a pass says "no error in n symbols", not "the ratio is under the
+    limit at the confidence stated". Where the receiver's propagation is known from another run, give its dispersion here; a
+    floor taken from the link itself is a later step.
+
+    Examples
+    --------
+    >>> clustered_interval(0, 1000) == binomial_interval(0, 1000), clustered_interval(7, 1000, 1.0) == binomial_interval(7, 1000)
+    (True, True)
+    >>> lo, hi = clustered_interval(50, 10000, 2.9)
+    >>> b_lo, b_hi = binomial_interval(50, 10000)
+    >>> bool(lo < b_lo and hi > b_hi), round((hi - lo) / (b_hi - b_lo), 2)           # near sqrt(2.9) = 1.70
+    (True, 1.75)
+    """
+    d = max(float(dispersion), 1.0)
+    if d == 1.0:
+        return binomial_interval(errors, n, confidence)
+    alpha = 1 - confidence
+    k, m = float(errors) / d, float(n) / d
+    low = 0.0 if errors == 0 else float(stats.beta.ppf(alpha / 2, k, m - k + 1))
+    high = 1.0 if errors == n else float(stats.beta.ppf(1 - alpha / 2, k + 1, m - k))
+    return low, high
+
+
+def count_dispersion(values) -> float:
+    """The dispersion of a run's error count, read from its values: ``values["error_clustering"].dispersion``, what a time-domain
+    run measures of its own count, and 1 where the values hold none (errors taken as independent).
+
+    Parameters
+    ----------
+    values : mapping
+        A result's ``values``.
+
+    Returns
+    -------
+    float
+        At least 1: what :func:`clustered_interval` and the verdicts built on it take.
+
+    Examples
+    --------
+    >>> count_dispersion({}), count_dispersion({"error_clustering": error_clustering([0, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0])})
+    (1.0, 2.0)
+    """
+    spread = values.get("error_clustering") if hasattr(values, "get") else None
+    return max(float(getattr(spread, "dispersion", 1.0)), 1.0)
 
 
 def pam_ser_awgn(n_levels, cursor_v, sigma_v):
@@ -219,6 +401,42 @@ def symbol_delay(received, transmitted, max_delay, *, min_delay=0):
     i = int(np.argmax(ahead))
     at_best = scores[best] if m == n else score(best)
     return i - lead if ahead[i] > at_best else best
+
+
+def alignment_correlation(received, transmitted, delay):
+    """The correlation coefficient of the received values with the transmitted ones at a delay, as :func:`symbol_delay` pairs them.
+
+    Parameters
+    ----------
+    received, transmitted : array_like
+        As :func:`symbol_delay` takes them: ``received[k + delay]`` belongs to ``transmitted[k]``.
+    delay : int
+        The delay in UI, of either sign.
+
+    Returns
+    -------
+    float
+        The normalized correlation of the two over the values both hold, each less its mean: 1 where the decided levels are the
+        levels sent, near 0 (within a few 1 / sqrt(n)) where they do not follow them, as at a delay that was not found. 0 where
+        either is constant or nothing overlaps.
+
+    Examples
+    --------
+    >>> a = np.random.default_rng(0).choice([-1.0, 1.0], 2000)
+    >>> round(alignment_correlation(np.r_[np.zeros(3), a], a, 3), 6), bool(abs(alignment_correlation(np.r_[np.zeros(3), a], a, 7)) < 0.1)
+    (1.0, True)
+    """
+    r = np.asarray(received, dtype=float).ravel()
+    t = np.asarray(transmitted, dtype=float).ravel()
+    d = int(delay)
+    k0 = max(-d, 0)
+    n = min(t.size - k0, r.size - (k0 + d))
+    if n < 2:
+        return 0.0
+    x, y = r[k0 + d: k0 + d + n], t[k0: k0 + n]
+    x, y = x - x.mean(), y - y.mean()
+    den = float(np.sqrt(np.dot(x, x) * np.dot(y, y)))
+    return float(np.dot(x, y) / den) if den > 0 else 0.0
 
 
 class EyeHistogram(NamedTuple):

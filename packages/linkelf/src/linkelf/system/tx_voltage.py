@@ -64,6 +64,7 @@ from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.analysis import tx_characterization as X
 from linkelf.core.analysis import tx_voltage as V
 from linkelf.core.types import Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.objective import Check
 from linkelf.profiles.base import Profile, ProfileConflict
@@ -501,6 +502,7 @@ def _verdict(enabled, disabled, covered: Mapping[str, bool], readings, *, disabl
     return "pass"
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_tx_voltage_check(tx: Link, profile, *, settings=None, settings_reading=None, complete: bool = False, disabled=None,
                          pattern=None, as_reading: bool = False, derive: bool = True, tx_profiles=(), engine=None, periods=None,
                          record_symbols=None, seed: int = 0) -> TxVoltageRun:

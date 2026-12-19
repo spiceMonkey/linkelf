@@ -1,0 +1,114 @@
+{
+ "format": 1,
+ "name": "oci_design_tx",
+ "description": "The micro-ring co-packaged NRZ design's own working device figures (its transmit die's, read by its ring driver's circuit), kept as a table so the design reads them as it reads any table: they are its working figures, not a process's data, and not an example table's survey of published devices (see example_finfet and example_planar). Classes: 'core' the thin-oxide device (0.8 V), 'thick' the 1.8 V-class device. Conventions: SI units; per-width figures per metre of the channel's width; omega_T's condition gives f_T = omega_T / 2 pi.",
+ "classes": {
+  "core": {
+   "v_dd": {
+    "value": 0.8,
+    "unit": "V",
+    "condition": "the class's nominal supply",
+    "source": "project: the design's working figure (a stated assumption): a thin-oxide core device's supply: 0.8 V in Mo et al. 2021's measured FinFET clock path; 0.70 V in the IRDS 2022 More Moore table MM-9's FinFET row"
+   },
+   "v_max": {
+    "value": 0.88,
+    "unit": "V",
+    "condition": "the class's rating, |V_GS| and |V_DS|",
+    "source": "project: the design's working figure (derived): the core device's rating, |V_GS| and |V_DS|: its supply and 10 %, the usual tolerance; no open source quotes a rated figure (0.77 to 0.95 V)"
+   },
+   "v_th": {
+    "value": 0.25,
+    "unit": "V",
+    "condition": "the threshold",
+    "source": "project: the design's working figure (a stated assumption): the core device's threshold, between IRDS 2022 table MM-9's 0.156 V (high performance) and 0.288 V (high density)"
+   },
+   "r_sw_w": {
+    "value": 0.0006,
+    "unit": "ohm m",
+    "condition": "the switching figure, the mean of V/I from the rail to mid-swing",
+    "source": "project: the design's working figure (derived): the core switch's on-resistance times its width, 0.6 kohm um: 3/4 V_DD / I_on, the switching resistance's usual average, with I_on 874 uA/um at 0.70 V (IRDS 2022, table MM-9; the triode's 0.34 kohm um and V_DD / I_on's 0.80 its range), read as the switching figure r_sw_w: the row always stated the switching average, (3/4) V_DD / I_on"
+   },
+   "c_g_per_w": {
+    "value": 1e-09,
+    "unit": "F/m",
+    "condition": "the gate's capacitance per width",
+    "source": "project: the design's working figure (derived): the core device's gate capacitance per width, 1.0 fF/um: the channel's 0.44 to 0.50 fF/um (IRDS 2022, table MM-9) and a fringe the same text puts above it; 1.1 fF per um of effective width on a predictive card"
+   },
+   "c_d_per_w": {
+    "value": 8e-10,
+    "unit": "F/m",
+    "condition": "the drain's capacitance per width",
+    "source": "project: the design's working figure (a stated assumption): the core device's drain capacitance per width, 0.8 fF/um: no open FinFET figure; a planar device's overlap and junction give 0.6 to 0.9 fF/um (an open process kit's published specification)"
+   },
+   "a_vt": {
+    "value": 1.1e-09,
+    "unit": "V m",
+    "condition": "the threshold's matching, sigma(V_TH) sqrt(W L)",
+    "source": "project: the design's working figure (a measured figure): the core device's threshold matching, 1.1 mV um: 1.07 mV um measured on a FinFET (via Adamu-Lema et al., SISPAD 2015)"
+   },
+   "l_ch": {
+    "value": 1.8e-08,
+    "unit": "m",
+    "condition": "the gate's length",
+    "source": "project: the design's working figure (a measured figure): the core device's gate length, 18 nm (IRDS 2022, table MM-7, high density)"
+   }
+  },
+  "thick": {
+   "v_dd": {
+    "value": 1.8,
+    "unit": "V",
+    "condition": "the class's nominal supply",
+    "source": "project: the design's working figure (a stated assumption): a thick-oxide I/O device of the 1.8 V class, kept in FinFET processes (Loke et al. 2017); its figures from an open 1.8 V device of the same rating (an open process kit's 1.8 V FET), a stand-in"
+   },
+   "v_max": {
+    "value": 1.95,
+    "unit": "V",
+    "condition": "the class's rating, |V_GS| and |V_DS|",
+    "source": "project: the design's working figure (a measured figure): the 1.8 V device's rating, |V_GS| and |V_DS| to 1.95 V, the range its models hold (an open process kit's device details)"
+   },
+   "v_th": {
+    "value": 0.7,
+    "unit": "V",
+    "condition": "the threshold",
+    "source": "project: the design's working figure (a measured figure): the 1.8 V NMOS's threshold at W/L 7/0.15, 0.70 V (an open process kit's device details; the PMOS's -0.78 V)"
+   },
+   "r_sw_w": {
+    "value": 0.0027,
+    "unit": "ohm m",
+    "condition": "the switching figure, the mean of V/I from the rail to mid-swing",
+    "source": "project: the design's working figure (derived): the 1.8 V switch's on-resistance times its width, 2.7 kohm um: 3/4 V_DD / I_dsat with 3.51 mA at W 7 um (501 uA/um; an open process kit's device details); its inverter's measured FO1 delay, 31.8 ps, is some three times this figure's, so the class is slower still, read as the switching figure r_sw_w: the row always stated the switching average, (3/4) V_DD / I_on"
+   },
+   "c_g_per_w": {
+    "value": 2e-09,
+    "unit": "F/m",
+    "condition": "the gate's capacitance per width",
+    "source": "project: the design's working figure (derived): the 1.8 V device's gate capacitance per width, 2.0 fF/um: a 4 nm oxide's 8.6 fF/um^2 over 0.15 um and its two overlaps of 0.36 fF/um (an open process kit's published specification)"
+   },
+   "c_d_per_w": {
+    "value": 8.5e-10,
+    "unit": "F/m",
+    "condition": "the drain's capacitance per width",
+    "source": "project: the design's working figure (derived): the 1.8 V device's drain capacitance per width, 0.85 fF/um: an overlap of 0.45 fF/um and a junction of 0.80 fF/um^2 over a 0.5 um drain (an open process kit's published specification)"
+   },
+   "a_vt": {
+    "value": 5e-09,
+    "unit": "V m",
+    "condition": "the threshold's matching, sigma(V_TH) sqrt(W L)",
+    "source": "project: the design's working figure (a stated assumption): the thick-oxide device's threshold matching, 5 mV um: a thick oxide's, of the 4.8 mV um read at long channels on a planar process"
+   },
+   "l_ch": {
+    "value": 1.5e-07,
+    "unit": "m",
+    "condition": "the gate's length",
+    "source": "project: the design's working figure (a measured figure): the 1.8 V device's length, 0.15 um (an open process kit's device details)"
+   }
+  }
+ },
+ "provenance": {
+  "process": "",
+  "pdk_version": "",
+  "corner": "typical: the design's working figures, not a corner of any process",
+  "temperature_k": 300.0,
+  "date": "2026-12-15"
+ }
+}

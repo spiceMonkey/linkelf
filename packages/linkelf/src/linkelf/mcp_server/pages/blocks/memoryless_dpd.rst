@@ -80,9 +80,8 @@ Engine views
 
 **Time-domain engine (process view).** A ``"samples"`` chunk in and out, ``table(x)``.
 
-**Statistical engine, on a link.** Read from the transmitter, whose stages list its curve: one that is not linear sends the link to
-the pattern path, which runs it on each pattern's drive (and, in the small-signal passes, on the small swing, so its slope at the
-operating point is there). The pulse path refuses it.
+**Statistical engine, on a link.** Read from the transmitter, whose stages list its curve: a table that is not the identity is a
+curve that is not linear, so the statistical engine refuses the link, naming the time-domain engine, which runs it (:doc:`/guide/time_domain`).
 
 **Statistical engine, on a sheet.** A sheet's parameters hold no DPD, and its run is linear: a transmitter whose DPD is not bypassed
 is refused, naming the block and the setting (``dpd``, compared as whether a DPD acts, which an identity table does too), and one whose
@@ -103,7 +102,7 @@ table is not the identity also as a curve the linear run cannot hold. A bypassed
    * - ``table``
      - The lookup.
      - None.
-     - On a link, the pattern path, unless the identity. On a sheet, refused unless the DPD is bypassed.
+     - On a link, refused unless the identity (the time domain runs it). On a sheet, refused unless the DPD is bypassed.
 
 Loop and modes
 --------------
@@ -123,9 +122,7 @@ Validation
   a falling and a compressing curve; the second order between codes; indirect learning against the inverse.
 - Tests: the DPD alone and in a transmitter, its declared curve, an identity table linear, bypassed a through, a
   curve followed by its DPD in a link linear to 1e-7, ``transmit_dsp`` as the run drives.
-- Tests: the pattern path against the time domain per level on links with a DPD.
-- the probe through the blocks, the agreement of the two engines on Mach-Zehnder links with DPDs
-  (commands ``probe`` and ``agreement``).
+- the probe through the blocks (command ``probe``).
 
 Not modelled
 ------------

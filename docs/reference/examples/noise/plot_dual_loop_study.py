@@ -16,7 +16,7 @@ on the jitter at its edges, which includes what the loop leaves, so for each des
 together (:func:`~linkelf.core.analysis.clock_path.bb_operating_point`). A wider loop tracks more of the PLL's close-in noise, down
 to its floor, which no CDR tracks; but the loop's own motion (its detector's noise, a sign once per transition averaged over 16 UI,
 and any hunting) passes a wider band: the total has a minimum. Here the PLL's jitter at the edges keeps the detector linear, so
-there is no hunting; a loop whose phase step exceeds the jitter at its edges hunts (T20), and its cycle joins the bounded jitter.
+there is no hunting; a loop whose phase step exceeds the jitter at its edges hunts, and its cycle joins the bounded jitter.
 
 The third panel is the linear jitter tolerance (:func:`~linkelf.core.analysis.jtol.jtol_linear`) of the same bang-bang loops
 against an illustrative mask (:func:`linkelf.profiles.jtol.illustrative_jtol_mask`, not from a standard), with a margin of 0.3 UI

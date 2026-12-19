@@ -15,7 +15,7 @@ from typing import Literal
 import numpy as np
 
 __all__ = ["TimeBase", "Chunk", "Response", "Spectrum", "Distribution", "Quantity", "NoiseSource",
-           "SettingUpdate", "Stimulus"]
+           "SettingUpdate", "Stimulus", "FigureSource", "FIGURE_SOURCE_KINDS"]
 
 
 @dataclass(frozen=True)
@@ -243,15 +243,23 @@ class SettingUpdate:
 class Stimulus:
     """The data sent in a time-domain run: a run input, not part of the link or the profile.
 
-    ``pattern`` names a shared generator ("PRBS13Q", "SSPRQ", "PRBS31Q", ...), reproduced exactly
-    as each standard defines it, or "symbols" for a given sequence. Modulation (NRZ, PAM4 levels)
+    ``pattern`` names a shared generator ("PRBS13Q", "SSPRQ", "PRBS31Q", "SSPR", ...) or "symbols" for a given sequence.
+    A name alone is not the standard's sequence: with ``convention=None``, the default, "PRBS13Q" and "PRBS31Q" are a PRBS of
+    that order from the register's last stage, mapped to PAM4, a pattern with the same statistics and period but not the
+    symbols IEEE 802.3 defines; ``convention="802.3"`` draws the standard's own (below). SSPRQ and the square wave are the
+    standard's in either case. Modulation (NRZ, PAM4 levels)
     comes from the profile, which may also name the pattern a standard requires for a measurement;
     a run that uses another pattern records that in its provenance.
 
     ``convention`` says how a shift-register pattern is drawn. None: a PRBS from the register's last stage
     (:func:`~linkelf.core.signal.sources.symbols.lfsr_chunk`), what earlier results depend on; ``"802.3"``: IEEE 802.3's
     registers (:func:`~linkelf.core.signal.sources.symbols.prbs13q`, :func:`~linkelf.core.signal.sources.symbols.prbs31q`),
-    the sequences of 802.3-2022 120.5.11.2. SSPRQ has only 802.3's definition (120.5.11.2.3), whichever is given.
+    the sequences of 802.3-2022 120.5.11.2. SSPRQ has only 802.3's definition (120.5.11.2.3), whichever is given, and SSPR,
+    the NRZ short stress pattern random, only OIF-CEI-04.0 Annex 2.D.2's.
+
+    ``seed`` is not read by any run: a run's symbols and noise are seeded by its own ``seed`` argument
+    (``TimeDomainEngine.run(..., seed=...)``), the one root every stream is spawned from, and a time-domain run given a
+    stimulus with a ``seed`` says so in its warnings. ``start_state`` is what places a pattern.
     """
 
     pattern: str
@@ -265,3 +273,50 @@ class Stimulus:
             raise ValueError('pattern "symbols" needs the symbols')
         if self.convention not in (None, "802.3"):
             raise ValueError(f'convention is None or "802.3", not {self.convention!r}')
+
+
+#: what a stated figure comes from (:class:`FigureSource`): a design's own target, a simulation, a measurement, a
+#: standard's value, an exploration (a value tried, not claimed), or the circuit that derived it
+FIGURE_SOURCE_KINDS = ("design", "simulation", "measurement", "standard", "exploration", "circuit")
+
+
+@dataclass(frozen=True)
+class FigureSource:
+    """Where a stated figure comes from: a noise density, a 1 dB point, a THD, a swing.
+
+    A block's system level states its figures with their source, so that a report can print each figure's kind beside its value, and a
+    circuit attached to the block (``with_circuit``) can say which figure it replaced and which it kept. Optional in a script; a
+    design profile gives one for every figure it states.
+
+    Parameters
+    ----------
+    kind : str
+        One of :data:`FIGURE_SOURCE_KINDS`: ``"design"`` (the design's own target), ``"simulation"``, ``"measurement"``,
+        ``"standard"`` (a clause's value), ``"exploration"`` (a value tried, not claimed) or ``"circuit"`` (derived by a circuit).
+    note : str, default ""
+        Free text: the data sheet, the run, the clause.
+
+    Raises
+    ------
+    ValueError
+        A kind not in :data:`FIGURE_SOURCE_KINDS`.
+
+    Examples
+    --------
+    >>> FigureSource("measurement", "data sheet, 25 C")
+    FigureSource(kind='measurement', note='data sheet, 25 C')
+    >>> str(FigureSource("design"))
+    'design'
+    """
+
+    kind: str
+    note: str = ""
+
+    def __post_init__(self):
+        if self.kind not in FIGURE_SOURCE_KINDS:
+            raise ValueError(f"a figure's source is one of {FIGURE_SOURCE_KINDS}, not {self.kind!r}")
+        if not isinstance(self.note, str):
+            raise ValueError(f"a figure source's note is text, not {type(self.note).__name__}")
+
+    def __str__(self) -> str:
+        return self.kind if not self.note else f"{self.kind}: {self.note}"

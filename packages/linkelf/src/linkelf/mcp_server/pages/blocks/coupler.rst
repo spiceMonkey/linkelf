@@ -83,6 +83,17 @@ Knobs
      - ``0.0``
      - 0 or more
      - Power loss. A knob.
+   * - ``step_ui``
+     - UI
+     - ``None``
+     - a whole number, 0 or more
+     - The UI of the run from which the loss is ``loss_db + step_db``: a test's attenuator moved at that instant.
+       None, no step, the loss constant (the block as before, to the bit).
+   * - ``step_db``
+     - dB
+     - ``0.0``
+     - ``loss_db + step_db`` 0 or more; given only with ``step_ui``
+     - The loss's change at the step: positive lowers the power.
 
 Noise
 -----
@@ -95,15 +106,13 @@ Engine views
 **Time-domain engine (process view).** A ``"field"`` chunk in and out, of the same carrier. A coupler with a Jones matrix
 refuses one component; :func:`~linkelf.system.config.configure` gives a link that holds one two.
 
-**Statistical engine.** An optical link is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the block runs in a noiseless
-pass of the time-domain engine, and the laser's noise riding on the field crosses it as the field does. With two components the block's
-own code runs on an impulse in each, so the pattern path has each component's response to the photodiode; each component's field beats
-with its own noise there, and the terms are summed before the variance. The linearized screen does the same at the mean
-field: a Jones matrix between the modulator and the photodiode is run on an impulse in each component, and each
-component's response is summed before the beat; a matrix alone, with no filter around it, leaves the carrier's relative responses as they
-were.
+**Statistical engine.** An optical link's curves are not linear (the modulator's, the photodiode's square law), so the statistical
+engine refuses it, its message naming the curved blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`); there the laser's noise riding on the field crosses the block as the field does, on each polarization
+component.
 
-**Linear view.** The scalar on the field, for one component; a coupler with a Jones matrix has none.
+**Linear view.** The scalar on the field, for one component; a coupler with a Jones matrix has none, and an attenuator whose loss
+steps (``step_ui``) has none either: the statistical engine refuses a link that holds one, naming it, since no one pulse response
+describes a link that changes with time.
 
 Loop and modes
 --------------

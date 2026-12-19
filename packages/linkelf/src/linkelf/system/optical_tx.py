@@ -85,6 +85,7 @@ from linkelf.core.analysis.optical import signal_checks as S
 from linkelf.core.analysis.optical import tdecq as T
 from linkelf.core.operators.filters import bessel_thomson_zpk, zpk_response
 from linkelf.core.types import Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Provenance, Result
 from linkelf.engines.timedomain.objective import Check
 from linkelf.engines.timedomain.solvers import capture_from_run
@@ -322,6 +323,7 @@ def _lengths(p: Profile, period: int, periods, settle_periods) -> tuple[int, int
     return periods, settle
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def measure_transition_time(tx: Link, profile, *, pattern: str | None = None, engine=None, tx_profiles=(), seed: int = 0,
                             periods: int | None = None, settle_periods: int | None = None):
     """The transmitter transition time of a transmitter, by its profile's clause (121.8.7, 180.9.12 and their counterparts).
@@ -367,6 +369,7 @@ def measure_transition_time(tx: Link, profile, *, pattern: str | None = None, en
     return S.transition_time(c), c, res
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def measure_off_power(off: Link, profile, *, pattern: str | None = None, engine=None, tx_profiles=(), seed: int = 0,
                       symbols: int | None = None):
     """The average launch power (dBm) of a disabled transmitter at its output: the mean of its last block's ``power_w``.
@@ -813,6 +816,7 @@ class RinMeasurement(NamedTuple):
     provenance: Provenance
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def measure_rin(tx: Link, profile, *, method: str | None = None, pattern: str | None = None, unmodulated: Link | None = None,
                 engine=None, tx_profiles=(), seed: int = 0, periods: int | None = None,
                 settle_periods: int | None = None) -> RinMeasurement:

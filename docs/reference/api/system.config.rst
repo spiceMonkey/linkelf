@@ -10,6 +10,7 @@ linkelf.system.config
    :toctree: generated
 
    ConfigRecord
+   DeviceTableUse
    ConfiguredLink
    ConfigureError
    configure

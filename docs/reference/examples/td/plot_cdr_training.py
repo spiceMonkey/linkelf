@@ -7,7 +7,7 @@ at 26.5625 GBd the eye is closed 0.385 UI from the Mueller-Muller lock point, so
 late side and runs off from the early side (as a bang-bang loop started late does).
 
 A training schedule gives the loop the transmitted symbols for its first stretch, as a receiver reads a link's
-training pattern: ``ClockRecovery(train_ui=4000)`` reads them in place of the decisions until UI 4,000, then the decisions. Its
+training pattern: ``DigitalCdr(train_ui=4000)`` reads them in place of the decisions until UI 4,000, then the decisions. Its
 Mueller-Muller detector also reads the slicer input, which a decision-directed DFE corrupts while its decisions are wrong, so the
 DFE takes the same schedule (``DecisionFeedback(train_ui=4000)``). Trained, the loop locks in the time of the loop driven by its
 detector's mean with correct decisions, the model the CDR validation compares with, and holds its lock across the switch.
@@ -24,7 +24,7 @@ import numpy as np
 from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.signal.dsp.cdr import cdr_loop, cdr_new, cdr_timing, loop_gains, mm_lock_point, mm_pd_gain, mm_s_curve
 from linkelf.core.types import NoiseSource, Stimulus, TimeBase
-from linkelf.blocks import ClockRecovery, ConvolutionFIR, DecisionFeedback, Link, NoiseAdder, PamTransmitter, Sampler
+from linkelf.blocks import DigitalCdr, ConvolutionFIR, DecisionFeedback, Link, NoiseAdder, PamTransmitter, Sampler
 from linkelf.engines.timedomain import TimeDomainEngine
 from linkelf.profiles.base import Parameter, Profile
 from linkelf.system import configure
@@ -49,7 +49,7 @@ noise = NoiseAdder("noise", (NoiseSource.voltage("rx", f_hz=[0, 1 / tb.dt_s / 2]
 def link_from(phase0, train_ui=None):
     link = Link.chain(tx, ch, noise, Sampler("sampler", tb, phase_samples=peak, timing_input=True, max_offset_ui=0.6),
                       DecisionFeedback("dfe", pulse[peak] * pam_levels(nl), tb, taps=(b1,), train_ui=train_ui))
-    link.blocks["cdr"] = ClockRecovery("cdr", tb, kp=kp, ki=ki, update_ui=U, latency_ui=1, pd_gain=gain, n_levels=nl,
+    link.blocks["cdr"] = DigitalCdr("cdr", tb, kp=kp, ki=ki, update_ui=U, latency_ui=1, pd_gain=gain, n_levels=nl,
                                        phase0_ui=phase0, train_ui=train_ui)
     link.add_route("cdr", "sampler", "timing", 1)
     return link

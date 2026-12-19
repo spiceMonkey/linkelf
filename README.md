@@ -20,27 +20,34 @@ provenance, and a run that cannot do what it is asked refuses and says why.
 - **Links from blocks.** Transmitters and transmit DSP, S-parameter networks, CTLE, TIA, VGA, ADC, FFE, DFE, MLSE and clock
   recovery; lasers, modulators, fiber, reflections and photodiodes. A link is data: built in a few lines, changed by name, written to
   JSON and read back.
+- **Pieces from measured data.** A package, a board trace, a connector or a bond wire is its parametric model or its S-parameters
+  from Touchstone files (`sparams=`), cascaded with the parametric pieces around it and checked (span, reference, port order,
+  passivity, phase step); see `docs/reference/guide/sparameter_sections.rst`.
 - **Standards and designs as profiles.** A standard's values (from its tables or a COM config sheet) and a design's own values are
   data profiles: `build_link` builds the link a profile describes, and `configure` applies its values to a link.
 - **Two engines on the same configured link.** Each block declares its stages once, and both engines read that declaration.
   - The statistical engine takes the link's pulse, the spectra of its noise and its jitter to the distribution of the noise and
     interference at the slicer, and from it the bathtub, the eye and the error ratio at any target, down to the 1e-12 and below a
-    link is judged at, which no count of symbols reaches. A linear link it takes by the method of IEEE 802.3 Annexes 93A and 178A;
-    a link that is not linear (a modulator, a photodiode) by its symbol patterns. It is fast enough to search a link's settings.
+    link is judged at, which no count of symbols reaches. It takes a linear link by the method of IEEE 802.3 Annexes 93A and 178A,
+    fast enough to search the link's settings; a link whose curves are not all linear (a modulator, a photodiode) it refuses,
+    naming the curved blocks, and the time domain runs it.
   - The time-domain engine runs symbols through the same blocks and adds what a distribution cannot hold: closed loops that lock,
     adapt and train (clock recovery, adaptation of the equalizers and the gain), the DFE's error propagation, nonlinear parts run
-    as they are, and the jitter measured at the sampling instants. It counts the errors.
+    as they are (each block's filter, then its curve, on the signal and its noise), and the jitter measured at the sampling
+    instants. It counts the errors, and judges every link with a curve, the optical designs among them.
 - **PMD compliance.** The requirement lists of 30 PMDs (10 electrical, 20 optical) of IEEE 802.3 Clauses and Annexes 120D, 120F,
   120G, 121, 122, 124, 140, 151, 162, 163, 176C, 176D and 178 to 183, the last eight from the P802.3dj draft; builders that judge
   each requirement (a channel's COM row among them, where the clause sets its requirement in it, measured by the engine's slicer
   margin on the clause's sheet), and one call, `check_compliance`, that runs a PMD's listed tests and gives its compliance report
   as JSON and as an HTML page.
-- **Reference designs.** An NRZ link at 25.78125 Gb/s, an optical NRZ link at 64 GBd, and a 100G PAM4 pluggable (an EML calibrated
-  to the literature, judged by TDECQ and end to end), each a profile whose values carry their sources, built by `build_link`, run
-  in both engines by `run_system` and read by the generic analyses (`optical_sensitivity`, `link_jitter_transfer`,
+- **Reference designs.** An NRZ link at 25.78125 Gb/s, an optical NRZ link at 64 GBd, a 100G PAM4 pluggable (an EML calibrated
+  to the literature, judged by TDECQ and end to end), and a 200G PAM4 silicon-photonics pluggable (a depletion Mach-Zehnder modulator
+  on a junction-loaded electrode, judged as an 800GBASE-DR4 lane), each a profile whose values carry their sources, built by `build_link`
+  and run by `run_system`, the electrical link in both engines and the three optical designs in the time domain, their figures
+  counted with their intervals, and read by the generic analyses (`optical_sensitivity`, `link_jitter_transfer`,
   `link_jitter_tolerance`).
 - **Driven by an AI assistant.** An MCP server, `linkelf-mcp` (the extra `mcp`), lets an assistant such as Claude Code build links,
-  run them in either engine as jobs, and read the results with their provenance, on the user's own machine; see the user guide's page
+  run them as jobs in the engine each link takes, and read the results with their provenance, on the user's own machine; see the user guide's page
   "Using LinkElf from an AI assistant" (`docs/reference/guide/mcp_server.rst`).
 
 ## The benchmark
@@ -50,15 +57,15 @@ provenance, and a run that cannot do what it is asked refuses and says why.
   largest difference 1.9e-12 dB). LinkElf follows the standard's text; its figure is the slicer margin at the detector error ratio,
   and a user who holds a COM figure compares the two themselves.
 - The two engines against each other, where both can count: on 15 cases, 90 of 90 checks of the time domain's counts against the
-  statistical engine's distributions pass (the pulse, the distribution, the error ratio at four points); on the 64 GBd optical NRZ
-  reference link, the statistical engine's error ratio lies inside the time domain's 99 % interval at 8 of 8 points.
+  statistical engine's distributions pass (the pulse, the distribution, the error ratio at four points).
 
 Each block's page in the manual says how the block was validated and what it leaves out.
 
 ## Install and first run
 
-Python 3.13 and [uv](https://docs.astral.sh/uv/); from the repository's root, `uv sync --all-groups`. Then, saved to a file and run
-with `uv run --no-sync python`, a short channel with the receiver's noise, in both engines: the statistical engine's bit error ratio
+Python 3.11 to 3.13 (developed on 3.13). With [uv](https://docs.astral.sh/uv/), from the repository's root, `uv sync --all-groups`;
+with pip, `pip install packages/linkelf/` in an environment of your own. Then, saved to a file and run with `uv run --no-sync python`
+(or that environment's `python`), a short channel with the receiver's noise, in both engines: the statistical engine's bit error ratio
 beside the time domain's count of errors.
 
 ```python
@@ -89,7 +96,7 @@ It prints:
 
 ```text
 statistical engine: BER 9.94e-04 at the sampling instant
-time domain: 194 errors in 198,975 bits, 99 % interval 8.04e-04 to 1.17e-03
+time domain: 194 errors in 198,999 bits, 99 % interval 8.04e-04 to 1.17e-03
 ```
 
 The statistical engine's ratio lies inside the count's interval. With less noise it reads ratios no count can reach; the second

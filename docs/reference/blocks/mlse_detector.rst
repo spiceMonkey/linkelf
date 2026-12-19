@@ -69,7 +69,8 @@ Knobs
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
 
 Noise
 -----
@@ -99,8 +100,8 @@ sequence's error events; the result's ``mlse`` holds both and the detector error
 spectra at the Rx FFE's output (178A.1.10.3), so the walk takes ``placement="physical"`` and refuses the slicer's definitions. A walk of
 the link alone takes Delta COM_an as the text does when none is given, the minimum COM limit (its ``pass_threshold_db``), and the
 added noise and the gain the text's way (Annex 178A's switches ``mlse_added_gaussian_noise`` and ``mlse_whatever_der``). Refused: a
-target of other than one tap, a level table, and a tap at the walked instant outside 0 to 1. The pattern path (a link that is not
-linear) refuses it, as before.
+target of other than one tap, a level table, and a tap at the walked instant outside 0 to 1. On a link that is not linear the
+statistical engine refuses the link, and the time domain runs the detector.
 
 **An inverting link**. The target's tap is ``taps[0]`` times ``levels_v[-1]`` over the walked cursor. On a
 link whose cursor is negative the receiver corrects the polarity in every engine, reading it at this block's input against its levels
@@ -191,7 +192,7 @@ Not modelled
 
 Noise whitening, a target that adapts, a slicer reference that adapts, and the end of a run (the last ``depth`` UIs). In the walk:
 a target of more than one tap, a level table, a decision delay in the figure (178A.1.10's detector has none), and a link that is
-not linear (the pattern path). A clock recovery on tentative decisions (a low-latency slicer beside the detector).
+not linear (the time domain's). A clock recovery on tentative decisions (a low-latency slicer beside the detector).
 
 Example
 -------

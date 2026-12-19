@@ -10,7 +10,10 @@ name can stand in several families (``802.3-2022-140-100GBASE-DR`` is a TDECQ, a
 The ``sheet`` family is the catalog of :func:`linkelf.profiles.catalog.catalog`: a standard's channel and reference receiver, whose
 values a config sheet gives (the IEEE 802.3 working group's, by its file name) or, for the clauses entered, the clause's parameter
 table with the sheet supplying the rest; without a sheet the table's rows are what the package holds. The ``design`` family is the
-reference designs (:data:`DESIGNS`), each a design profile whose values can be changed by name and which names its builder.
+reference designs (:data:`DESIGNS`), each a design profile whose values can be changed by name and which names its builder. A
+design's pieces given as Touchstone files (its values ending ``_sparams``, each the piece's ``sparams=``)
+are files inside the folders the server may read: each is held to them when the link is made, kept by its whole path, and listed in
+the link's record with its digest.
 
 **A link's base** is how it was first made: ``{"kind": "reference"}``, a standard's reference link on a channel
 (:func:`~linkelf.system.reference.reference_link`); ``{"kind": "profile"}``, the link a profile describes, built by
@@ -230,7 +233,7 @@ def describe_profile(ws: Workspace, profile_id: str, *, sheet: str | None = None
     out["procedures"] = [f"{o.step}: {o.method or o.description} ({o.source})" for o in p.overrides]
     if family.name == "design":
         d = DESIGNS[name]
-        out["notes"] = [d.summary, f"its link: create_link with from='profile' and profile='{profile_id}'; options "
+        out["notes"] = [d.summary, *([d.values_note] if d.values_note else []), f"its link: create_link with from='profile' and profile='{profile_id}'; options "
                         f"{sorted(d.options())}" + ("; a channel of Touchstone files is optional" if d.takes_channel else ""),
                         "every figure a run of it gives is simulated from its blocks' models, never measured"]
         out["judged_by"] = list(d.judged_by)
@@ -253,6 +256,11 @@ class Design:
     judged_by : tuple of str
         The figures a run of it reports, first the ones its field reads first; every one
         simulated.
+    values_note : str
+        What a client most often changes by ``design_values``, in a sentence; empty: nothing to say.
+    profile_corner : bool
+        The design's run reads its corner from its profile, so the server makes the profile at the corner (:func:`at_corner`) and
+        builds the link from that; False: the builder takes the corner, and the run reads the link.
     """
 
     name: str
@@ -260,6 +268,8 @@ class Design:
     summary: str
     profile: Callable
     judged_by: tuple = ()
+    values_note: str = ""
+    profile_corner: bool = False
 
     def options(self) -> dict:
         """``{"corner": default, "part": "link", variant: default, ...}``: what ``create_link`` takes as ``options``, every part's
@@ -274,6 +284,13 @@ class Design:
             for k, v in o["variants"].get(part, {}).items():
                 out.setdefault(k, v)
         return out
+
+    def parts(self) -> dict:
+        """``{part: the options only its build takes}``, the first the one built when none is named; the corner is every part's."""
+        from linkelf.system.build import build_options
+
+        o = build_options(self.profile())
+        return {part: frozenset(o["variants"].get(part, {})) for part in o["parts"]}
 
     @property
     def takes_channel(self) -> bool:
@@ -299,6 +316,18 @@ def _pam4_profile(**values):
     from linkelf.profiles.pam4_pluggable import pam4_pluggable_profile
 
     return pam4_pluggable_profile(**values)
+
+
+def _siph_profile(**values):
+    from linkelf.profiles.siph_pluggable import siph_pluggable_profile
+
+    return siph_pluggable_profile(**values)
+
+
+def _mrm_profile(**values):
+    from linkelf.profiles.mrm_cpo_nrz import mrm_cpo_nrz_profile
+
+    return mrm_cpo_nrz_profile(**values)
 
 
 _OPTICAL_TERMS = ("the bit error ratio (BER) at the design point, against the profile's target DER_0",
@@ -328,7 +357,54 @@ DESIGNS = {d.name: d for d in (
                       "the slicer margin (at 1e-4), second: each level's distance to its threshold over the reach of its tail at "
                       "1e-4, the worst side, in dB; the form of the figure 802.3 judges electrical channels by, kept to compare "
                       "receiver choices")),
+    Design("pam4-200g-siph-pluggable", "The 200G PAM4 silicon-photonics pluggable reference design, 106.25 GBd, 1311 nm",
+           "a lane of an 800GBASE-DR4-class module at 200 Gb/s per lane: the module DSP's transmitter (a 9-tap FFE, a DAC) driving a "
+           "silicon depletion Mach-Zehnder directly through its package, a board trace and a bump, a DFB laser shared by four lanes, "
+           "500 m of single-mode fiber, a germanium photodiode and a TIA, and the DSP's receiver (AC coupling, CTLE, a jittered "
+           "sampler, an ADC, a receiver FFE and a DFE); the transmitter judged by TDECQ, the link end to end by its bit error ratio",
+           _siph_profile, judged_by=(*_OPTICAL_TERMS, "TDECQ of the transmitter through the 800GBASE-DR4 reference receiver, and its "
+                      "OMA, extinction ratio, average power and transition time against the transmitter's limits",
+                      "the slicer margin (at 1e-4), second: each level's distance to its threshold over the reach of its tail at "
+                      "1e-4, the worst side, in dB; the form of the figure 802.3 judges electrical channels by, kept to compare "
+                      "receiver choices")),
+    Design("nrz-200g-mrm-cpo", "The micro-ring co-packaged NRZ reference design, 53.125 GBd per wavelength, 1308 to 1315 nm",
+           "a lane of an OCI-type optical engine beside a switch or an accelerator, 200 Gb/s per fiber direction as four wavelengths of "
+           "NRZ: an external laser source, a driver on a silicon depletion micro-ring through the package's crossing, the group's other "
+           "three lanes on the same bus, single-mode fiber with its reflections, a demultiplexing ring, a germanium photodiode and a "
+           "TIA through the receive crossing, a CTLE, a DFE and a digital clock recovery; the transmitter judged by TDEC and the OCI's "
+           "transmitter rows at TP2, the link end to end by its bit error ratio and its receiver sensitivity",
+           _mrm_profile,
+           judged_by=("the bit error ratio (BER) at the design point, against the profile's target 2.4e-4",
+                      "the received optical modulation amplitude (OMA) and average power at TP3, the receiver's input",
+                      "the receiver sensitivity: the received OMA at TP3 at which the BER reaches the target, against the OCI's limit, "
+                      "the larger of -8.2 dBm and the transmitter's TDEC less 9.6 dB",
+                      "the power margin: the extra optical loss in dB (10 log10 of power) before the receiver at which the BER reaches "
+                      "the target",
+                      "TDEC of the transmitter through the OCI's reference receiver, with OMA - TDEC, OMA, extinction ratio, transition "
+                      "time, overshoot and RIN_OMA (with the test's 21.4 dB of return loss) against the OCI's transmitter rows"),
+           values_note="design_values most often changed: integration '2p5d' (the dies side by side on an interposer, the default) or "
+                       "'3d' (the electrical die bonded on the optical one; the driver's edge is then 10 ps unless driver_edge_s is "
+                       "given too), driver_edge_s (the driver's 20 to 80 % edge, s), tx_driver_model 'system' or 'circuit' (the "
+                       "driver solved as a transistor circuit, of tx_driver_topology at driver_swing_vpp), tx_device_table and "
+                       "rx_device_table (a device table's name, or a table file's path in an allowed folder), dfe_taps, "
+                       "tia_bandwidth_hz, fiber_length_m; and variant, a named set of values",
+           profile_corner=True),
 )}
+
+
+def at_corner(ref: dict, base: dict) -> tuple[dict, dict]:
+    """A design link's ``(profile, base)`` with its corner where the design's run reads it: for a design of ``profile_corner`` the
+    corner is the profile's, a ``corner`` among its values, and ``base``'s options name the same one; any other design's are as
+    given. A corner among the values wins over the options'."""
+    d = DESIGNS[ref["name"]]
+    if not d.profile_corner:
+        return ref, base
+    values = dict(ref["values"])
+    default = d.options()["corner"]
+    corner = values.pop("corner", None) or base["options"].get("corner") or default
+    if corner != default:
+        values["corner"] = corner
+    return {**ref, "values": values}, {**base, "options": {**base["options"], "corner": corner}}
 
 
 def _design_catalog() -> dict:
@@ -343,6 +419,58 @@ def _sheet_ref(ws: Workspace, sheet: str) -> dict:
     except StoreError as e:
         raise ToolError(str(e)) from None
     return {"path": str(real), "sha256": file_sha256(real)}
+
+
+#: the ending of a design's values that name Touchstone files, one piece of its electrical chain each
+_SPARAMS_SUFFIX = "_sparams"
+
+
+def _is_table_file(name: str, value) -> bool:
+    """Whether a design value names a device table by a file's path, not by a shipped table's name."""
+    from linkelf.devices import device_tables
+
+    return name.endswith("_device_table") and isinstance(value, str) and value not in device_tables()
+
+
+def _design_value(ws: Workspace, name: str, value):
+    """A design value as the record keeps it: a piece's Touchstone files (a name ending ``_sparams``) each
+    held to the folders the server may read and kept by its whole path, as :class:`~linkelf.blocks.network.TouchstoneFile` fields;
+    a device table given as a file (a name ending ``_device_table``) held and kept the same way; any other value as given. The link's
+    record then lists each file with its digest (:func:`make_record`), and a file changed
+    since is refused when the link is made again.
+
+    Raises
+    ------
+    ToolError
+        An entry that is not a file entry, or a file outside the allowed folders or missing.
+    """
+    if _is_table_file(name, value):
+        try:
+            return str(ws.readable(value, "device table"))
+        except StoreError as err:
+            raise ToolError(f"design value {name}: {err}") from None
+    if not name.endswith(_SPARAMS_SUFFIX):
+        return value
+    from linkelf.blocks import TouchstoneFile
+
+    data_only(value, f"design value {name}")
+
+    try:
+        entries = [TouchstoneFile.of(e) for e in ([] if value is None else [value] if isinstance(value, (str, dict)) else list(value))]
+    except (ValueError, TypeError) as e:
+        raise ToolError(f"design value {name}: {e}") from None
+    out = []
+    for e in entries:
+        try:
+            real = ws.readable(str(e.path), "Touchstone file")
+        except StoreError as err:
+            raise ToolError(f"design value {name}: {err}") from None
+        kept = {f.name: getattr(e, f.name) for f in dataclasses.fields(TouchstoneFile) if getattr(e, f.name) != f.default}
+        kept["path"] = str(real)
+        if "port_order" in kept and isinstance(kept["port_order"], tuple):
+            kept["port_order"] = list(kept["port_order"])
+        out.append(kept)
+    return out
 
 
 def profile_ref(ws: Workspace, profile_id: str | None, *, sheet: str | None = None, values: str = "sheet",
@@ -371,7 +499,7 @@ def profile_ref(ws: Workspace, profile_id: str | None, *, sheet: str | None = No
     if family.name == "design":
         if sheet is not None:
             raise ToolError(f"{profile_id} is a design: it takes no config sheet")
-        return {"family": "design", "name": name, "values": dict(design_values or {})}
+        return {"family": "design", "name": name, "values": {k: _design_value(ws, k, v) for k, v in (design_values or {}).items()}}
     raise ToolError(f"{profile_id} is a {family.name} profile: it judges a test, it does not configure a link; a link takes a sheet or a "
                     "design profile")
 
@@ -398,7 +526,8 @@ def make_profile(ws: Workspace, ref: dict | None) -> Profile | None:
         except (ValueError, KeyError, NotImplementedError) as e:
             raise ToolError(f"the package refuses {ref['name']} on {ref['sheet']['path']}: {e}") from None
     try:
-        return DESIGNS[ref["name"]].profile(**{k: decode(data_only(v, f"design value {k}")) for k, v in ref["values"].items()})
+        return DESIGNS[ref["name"]].profile(**{k: data_only(v, f"design value {k}") if k.endswith(_SPARAMS_SUFFIX)    # file entries: plain
+                                               else decode(data_only(v, f"design value {k}")) for k, v in ref["values"].items()})
     except (TypeError, ValueError) as e:
         raise ToolError(f"the {ref['name']} profile refuses the values given: {e}") from None
 
@@ -532,6 +661,8 @@ def build_base(ws: Workspace, base: dict, ref: dict | None) -> Link:
             made = build_options(profile)
             o = dict(base["options"])
             corner, part = o.pop("corner", None), o.pop("part", None) or made["parts"][0]
+            if DESIGNS[ref["name"]].profile_corner:
+                corner = None                                       # the profile is at the corner already (at_corner)
             taken = made["variants"].get(part, {})
             o = {k: v for k, v in o.items() if k in taken}          # each part takes its own variants; the others' defaults stay out
             if base.get("channel") is not None:
@@ -542,7 +673,7 @@ def build_base(ws: Workspace, base: dict, ref: dict | None) -> Link:
             return Link.chain(*(make_block(b, tb) for b in base["blocks"]))
     except ToolError:
         raise
-    except (ValueError, NotImplementedError, KeyError) as e:
+    except (ValueError, NotImplementedError, KeyError, FileNotFoundError) as e:
         raise ToolError(f"the package refuses to build the link: {e}") from None
     raise ToolError(f"no base kind {kind!r}")
 
@@ -611,11 +742,14 @@ def make_record(ws: Workspace, link: Link, ref: dict | None, base: dict) -> dict
         paths = {ws.readable(p) for p in spec_paths(spec)} | set(read)
         if ref is not None and ref["family"] == "sheet":
             paths.add(ws.readable(ref["sheet"]["path"]))
+        tables = set() if ref is None or ref["family"] != "design" else {
+            ws.readable(v, "device table") for k, v in ref["values"].items() if _is_table_file(k, v)}
+        paths |= tables
     except StoreError as e:
         raise ToolError(str(e)) from None
     except (ValueError, TypeError, KeyError) as e:
         raise ToolError(f"the link cannot be kept: its spec does not build it again ({e})") from None
-    files = [{"path": str(p), "sha256": file_sha256(p)} for p in sorted(paths)]
+    files = [{"path": str(p), "sha256": file_sha256(p), **({"what": "device table"} if p in tables else {})} for p in sorted(paths)]
     return {"format": RECORD_FORMAT, "link": spec, "profile": ref, "base": base, "files": files}
 
 

@@ -112,8 +112,7 @@ Engine views
 **Statistical engine, on a link.** It reads the level table from the transmitter: a table that is not equally spaced takes the
 pulse path's interference PDF over its levels (:func:`~linkelf.core.operators.distributions.pdf_peak_distortion`) and reads the figure
 side by side, each eye's distance to its threshold over the interference and noise at the detector error ratio
-(:func:`~linkelf.core.analysis.patterns.shared_pdf_margins`); the pattern path reads its levels as they are. On its own, in front of a
-transmitter, it is a time-domain block only.
+(:func:`~linkelf.core.analysis.patterns.shared_pdf_margins`). On its own, in front of a transmitter, it is a time-domain block only.
 
 **Statistical engine, on a sheet.** A sheet has no table; R_LM scales the signal as the annex says. A transmitter whose levels are
 not equally spaced is refused, naming the block and the setting (``levels``): the run's levels are equally spaced, with its own

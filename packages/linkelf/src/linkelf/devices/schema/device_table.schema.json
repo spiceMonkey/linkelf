@@ -1,0 +1,654 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:linkelf:device-table:1",
+ "title": "LinkElf device table, format 1",
+ "description": "The figures one technology gives its circuits, by device class (core, thick, as many as it has), each figure by the vocabulary's name, in its SI unit, with the condition it was read at and its source. A figure's value is the n-channel device's, or the n and p devices' average where its condition says so; value_p, where allowed, the p-channel device's where it differs. A source starts with public:, guess:, project: or extracted: (read from a process's own models in a test bench). Format 1 holds one value per figure; the key grid is reserved for a later format's look-up over bias and channel length.",
+ "type": "object",
+ "required": [
+  "format",
+  "name",
+  "description",
+  "classes"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "$schema": {
+   "type": "string"
+  },
+  "format": {
+   "description": "the format of this file",
+   "const": 1
+  },
+  "name": {
+   "description": "the table's name (a shipped table's file name)",
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9_]*$"
+  },
+  "description": {
+   "description": "what the table is: the technology's class, its device classes, its conventions, and whether its figures are a process's or an example's",
+   "type": "string",
+   "minLength": 1
+  },
+  "classes": {
+   "description": "the device classes by name, each its figures by the vocabulary's name",
+   "type": "object",
+   "minProperties": 1,
+   "propertyNames": {
+    "pattern": "^[a-z][a-z0-9_]*$"
+   },
+   "additionalProperties": {
+    "$ref": "#/$defs/device_class"
+   }
+  },
+  "references": {
+   "description": "each citation key a source names in brackets, with its full form: author, venue, year",
+   "type": "object",
+   "additionalProperties": {
+    "type": "string",
+    "minLength": 1
+   }
+  },
+  "provenance": {
+   "$ref": "#/$defs/provenance"
+  }
+ },
+ "$defs": {
+  "provenance": {
+   "description": "where the figures were read, every field optional: a run's record names it beside the table's digest; one table per corner, each saying its own",
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "process": {
+     "description": "the process the figures were read in, free text (empty in an example table)",
+     "type": "string"
+    },
+    "pdk_version": {
+     "description": "the process design kit's version, free text (empty in an example table)",
+     "type": "string"
+    },
+    "corner": {
+     "description": "the process corner the models were read at: TT, SS, FF, SF, FS, or the kit's own name",
+     "type": "string"
+    },
+    "temperature_k": {
+     "description": "the temperature the figures were read at, K: a design takes it as its circuits' temperature where it states none",
+     "type": "number",
+     "minimum": 1.0,
+     "maximum": 700.0
+    },
+    "supply_v": {
+     "description": "the supply the test benches ran at, V, where one supply holds for the table (each class's v_dd is its own)",
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 12.0
+    },
+    "extracted_by": {
+     "description": "the tool that read the figures, with its version",
+     "type": "string"
+    },
+    "date": {
+     "description": "the day the figures were read, YYYY-MM-DD",
+     "type": "string",
+     "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    }
+   }
+  },
+  "device_class": {
+   "description": "a device class's figures by the vocabulary's names",
+   "type": "object",
+   "minProperties": 1,
+   "additionalProperties": false,
+   "properties": {
+    "omega_T": {
+     "$ref": "#/$defs/omega_T"
+    },
+    "rho_dd": {
+     "$ref": "#/$defs/rho_dd"
+    },
+    "rho_gd": {
+     "$ref": "#/$defs/rho_gd"
+    },
+    "rho_ss": {
+     "$ref": "#/$defs/rho_ss"
+    },
+    "gamma_n": {
+     "$ref": "#/$defs/gamma_n"
+    },
+    "f_flicker": {
+     "$ref": "#/$defs/f_flicker"
+    },
+    "a_v0": {
+     "$ref": "#/$defs/a_v0"
+    },
+    "v_star": {
+     "$ref": "#/$defs/v_star"
+    },
+    "eta_b": {
+     "$ref": "#/$defs/eta_b"
+    },
+    "v_th": {
+     "$ref": "#/$defs/v_th"
+    },
+    "a_vt": {
+     "$ref": "#/$defs/a_vt"
+    },
+    "g_m_per_w": {
+     "$ref": "#/$defs/g_m_per_w"
+    },
+    "r_on_w": {
+     "$ref": "#/$defs/r_on_w"
+    },
+    "r_sw_w": {
+     "$ref": "#/$defs/r_sw_w"
+    },
+    "c_d_per_w": {
+     "$ref": "#/$defs/c_d_per_w"
+    },
+    "c_g_per_w": {
+     "$ref": "#/$defs/c_g_per_w"
+    },
+    "v_dd": {
+     "$ref": "#/$defs/v_dd"
+    },
+    "v_max": {
+     "$ref": "#/$defs/v_max"
+    },
+    "q_ind": {
+     "$ref": "#/$defs/q_ind"
+    },
+    "l_ch": {
+     "$ref": "#/$defs/l_ch"
+    }
+   }
+  },
+  "figure": {
+   "description": "one figure: its value in SI, its unit, the condition it was read at and its source",
+   "type": "object",
+   "required": [
+    "value",
+    "unit",
+    "condition",
+    "source"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "value": {
+     "type": "number"
+    },
+    "value_p": {
+     "type": "number"
+    },
+    "unit": {
+     "type": "string"
+    },
+    "condition": {
+     "type": "string",
+     "minLength": 1
+    },
+    "source": {
+     "type": "string",
+     "pattern": "^(public|guess|project|extracted): \\S"
+    },
+    "grid": {
+     "description": "reserved for a later format: a figure over bias and channel length in place of its one value",
+     "not": {}
+    }
+   }
+  },
+  "omega_T": {
+   "description": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi); usually read small-signal, at the device's V* and channel length, C_gg with source and drain at AC ground. In rad/s, 1e+09 to 1e+13.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "rad/s"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1000000000.0,
+     "maximum": 10000000000000.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1000000000.0,
+     "maximum": 10000000000000.0
+    }
+   }
+  },
+  "rho_dd": {
+   "description": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio; usually read small-signal, at the device's V*, its channel length and its drain's mid-swing voltage. In 1 (a ratio), 0.05 to 3.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": ""
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.05,
+     "maximum": 3.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.05,
+     "maximum": 3.0
+    }
+   }
+  },
+  "rho_gd": {
+   "description": "C_gd / C_gg, the gate-drain (Miller) part of the gate capacitance; usually read small-signal, at the device's V*, its channel length and its drain's mid-swing voltage. In 1 (a ratio), 0.01 to 0.9.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": ""
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.01,
+     "maximum": 0.9
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.01,
+     "maximum": 0.9
+    }
+   }
+  },
+  "rho_ss": {
+   "description": "C_ss / C_gg, the source's own capacitance (C_gs and its junction, gate and drain at AC ground) over the gate's; usually read small-signal, at the device's V* and channel length, its source at its operating voltage. In 1 (a ratio), 0.3 to 3.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": ""
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 3.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 3.0
+    }
+   }
+  },
+  "gamma_n": {
+   "description": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m; usually read the white drain-current noise at the device's V* and channel length, in saturation. In 1 (a ratio), 0.3 to 5.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": ""
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 5.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 5.0
+    }
+   }
+  },
+  "f_flicker": {
+   "description": "the 1/f corner of the drain-current noise: 4 k T gamma_n g_m (1 + f_flicker / f); usually read the drain-current noise spectrum at the device's bias, width and length (a larger gate area lowers it). In Hz, 0 to 1e+10.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "Hz"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 10000000000.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 10000000000.0
+    }
+   }
+  },
+  "a_v0": {
+   "description": "the intrinsic gain g_m r_o = g_m / g_ds; usually read small-signal, at the device's V*, its channel length and its drain-source voltage. In V/V, 1 to 1000.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "V/V"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1.0,
+     "maximum": 1000.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1.0,
+     "maximum": 1000.0
+    }
+   }
+  },
+  "v_star": {
+   "description": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device); usually read the device's bias; chosen by headroom (small enough) and linearity (large enough). In V, 0.04 to 1.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "V"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.04,
+     "maximum": 1.0
+    },
+    "value_p": {
+     "description": "v_star is one figure for the n and p devices: no p-channel value",
+     "not": {}
+    }
+   }
+  },
+  "eta_b": {
+   "description": "g_mb / g_m, the body effect's share of the transconductance; usually read small-signal, at the device's V*, its channel length and its source-body voltage. In 1 (a ratio), 0 to 1.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": ""
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 1.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 1.0
+    }
+   }
+  },
+  "v_th": {
+   "description": "the threshold voltage; usually read at the device's channel length and its source-body voltage. In V, 0 to 2.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "V"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 2.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 2.0
+    }
+   }
+  },
+  "a_vt": {
+   "description": "the threshold mismatch coefficient: sigma(V_TH) = A_VT / sqrt(W L) for one device; usually read a matched pair's measured offsets against gate area. In V m, 1e-10 to 5e-08.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "V m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1e-10,
+     "maximum": 5e-08
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1e-10,
+     "maximum": 5e-08
+    }
+   }
+  },
+  "g_m_per_w": {
+   "description": "the transconductance per width; usually read at the device's V* and channel length. In S/m, 10 to 10000.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "S/m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 10.0,
+     "maximum": 10000.0
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 10.0,
+     "maximum": 10000.0
+    }
+   }
+  },
+  "r_on_w": {
+   "description": "a switch's on-resistance times its width; usually read in triode near V_DS = 0, its gate at the supply, at its channel length. In ohm m, 1e-05 to 0.1.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "ohm m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1e-05,
+     "maximum": 0.1
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1e-05,
+     "maximum": 0.1
+    }
+   }
+  },
+  "r_sw_w": {
+   "description": "a switch's effective switching resistance times its width: the mean of V/I while it pulls its node from the rail to mid-swing, (3/4) V_DD / I_dsat to first order; usually read in an inverter-discharge testbench at the device class's supply, its gate at the supply, at its channel length. In ohm m, 1e-05 to 0.1.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "ohm m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1e-05,
+     "maximum": 0.1
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1e-05,
+     "maximum": 0.1
+    }
+   }
+  },
+  "c_d_per_w": {
+   "description": "a switch's drain capacitance per width (its junction and overlap); usually read at the output's mid-swing voltage, the device's channel length. In F/m, 1e-11 to 1e-08.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "F/m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1e-11,
+     "maximum": 1e-08
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1e-11,
+     "maximum": 1e-08
+    }
+   }
+  },
+  "c_g_per_w": {
+   "description": "a logic gate's input capacitance per width; usually read at the supply, the device's channel length. In F/m, 1e-11 to 1e-08.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "F/m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 1e-11,
+     "maximum": 1e-08
+    },
+    "value_p": {
+     "type": "number",
+     "minimum": 1e-11,
+     "maximum": 1e-08
+    }
+   }
+  },
+  "v_dd": {
+   "description": "the supply the topology runs from; usually read the die's supply for that circuit. In V, 0.3 to 12.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "V"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 12.0
+    },
+    "value_p": {
+     "description": "v_dd is one figure for the n and p devices: no p-channel value",
+     "not": {}
+    }
+   }
+  },
+  "v_max": {
+   "description": "the most voltage a device's terminals may hold for its rated lifetime; usually read the technology's reliability rating for the device type. In V, 0.3 to 15.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "V"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.3,
+     "maximum": 15.0
+    },
+    "value_p": {
+     "description": "v_max is one figure for the n and p devices: no p-channel value",
+     "not": {}
+    }
+   }
+  },
+  "q_ind": {
+   "description": "an on-chip inductor's quality factor omega L / R_s: its series loss resistance R_s at that frequency; usually read the inductor as drawn (its width, turns, metal), read at the frequency the entry names. In 1 (a ratio), 0.5 to 100.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": ""
+    },
+    "value": {
+     "type": "number",
+     "minimum": 0.5,
+     "maximum": 100.0
+    },
+    "value_p": {
+     "description": "q_ind is one figure for the n and p devices: no p-channel value",
+     "not": {}
+    }
+   }
+  },
+  "l_ch": {
+   "description": "the channel length a device is drawn at (its gate area W L sets its mismatch); usually read the drawn length of the device type, the one every other figure of that device is read at. In m, 3e-09 to 1e-05.",
+   "allOf": [
+    {
+     "$ref": "#/$defs/figure"
+    }
+   ],
+   "properties": {
+    "unit": {
+     "const": "m"
+    },
+    "value": {
+     "type": "number",
+     "minimum": 3e-09,
+     "maximum": 1e-05
+    },
+    "value_p": {
+     "description": "l_ch is one figure for the n and p devices: no p-channel value",
+     "not": {}
+    }
+   }
+  }
+ }
+}

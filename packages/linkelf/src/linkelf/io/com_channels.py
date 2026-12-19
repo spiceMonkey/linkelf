@@ -24,6 +24,7 @@ from typing import NamedTuple
 import numpy as np
 
 from linkelf.io.pulse_csv import read_pulse_csv
+from linkelf.warn import LinkElfWarning
 from linkelf.io.touchstone import (MixedMode, detect_port_order, limit_frequency_range, mixed_mode, port_order_given,
                                    read_touchstone, reorder_ports, resolve_port_order)
 
@@ -167,10 +168,10 @@ def check_frequency_axes(f_hz_list, max_step_hz: float, names=None) -> None:
         step = np.diff(f)
         if step.size and step.max() - step.min() > 1:
             warnings.warn(f"In {names[k]}: non-uniform frequency steps: min={step.min() / 1e9:.3g} GHz, "
-                          f"max={step.max() / 1e9:.3g} GHz", stacklevel=2)
+                          f"max={step.max() / 1e9:.3g} GHz", LinkElfWarning, stacklevel=2)
         if step.size and step.max() - max_step_hz > 1:
             warnings.warn(f"In {names[k]}: frequency step, {step.max() / 1e9:.2g} GHz, is larger than the "
-                          f"recommended {max_step_hz / 1e9:.2g} GHz", stacklevel=2)
+                          f"recommended {max_step_hz / 1e9:.2g} GHz", LinkElfWarning, stacklevel=2)
         if k > 0:
             if f.size != thru.size:
                 raise ValueError(f'Crosstalk file "{names[k]}" has different number of frequency points')

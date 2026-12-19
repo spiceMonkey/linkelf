@@ -43,8 +43,8 @@ import numpy as np
 
 from linkelf.core.operators.filters import Zpk, zpk_response
 from linkelf.core.operators.lut import Lut2d
-from linkelf.core.operators.transfer_curves import (CurvePoints, TanhCompression, tanh_limit_from_compression,
-                                                   tanh_limit_from_intercept, tanh_limit_from_thd)
+from linkelf.core.operators.transfer_curves import (SATURATION_TOLERANCE, CurvePoints, TanhCompression, TanhSaturation,
+                                                   saturation_fit)
 from linkelf.core.types import Response
 
 __all__ = ["Stage", "Filter", "TransferCurve", "Source", "Decision"]
@@ -76,7 +76,8 @@ class Filter(Stage):
         Poles and zeros (analytical), a table of H(f) (a :class:`~linkelf.core.types.Response` of kind
         ``"frequency"``), or a block with S-parameters. None: the response is only ``h``, computed for a grid. A
         :class:`~linkelf.core.operators.lut.Lut2d` (``"lut"``) is the DPD FFE's table: linear only when its entries
-        are a linear FFE's (:attr:`is_linear`); one that is not is taken by its patterns, as a curve that is not linear is.
+        are a linear FFE's (:attr:`is_linear`); one that is not is refused by the statistical engine, as a curve that is not
+        linear is, and runs in the time domain.
     h : callable, optional
         ``h(f_hz)``, the response the block's code applies, on any grid. It wins over ``form``, since an analog
         response run on the sample grid is the discretized one.
@@ -143,14 +144,16 @@ class TransferCurve(Stage):
 
     - ``"linear"``: y = x, the default of every analog block (:meth:`linear`); the block's gain stays in its filter;
     - ``"analytic"``: a callable from the device's physics: a modulator's transmission, a photodetector's square law;
-    - ``"characterized"``: measured or simulated points (:meth:`from_points`) or a fitted model such as compression from
-      the 1 dB point or the third-order intercept (:meth:`compression`), with its ``source`` recorded.
+    - ``"characterized"``: measured or simulated points (:meth:`from_points`) or the fitted saturation model, y = L (tanh(u) + b
+      tanh(u)^2), u = g x / L, from whichever figures are stated: the output swing, the 1 dB point, the third-order intercept, a
+      THD and an HD2 (:meth:`saturation`; :meth:`compression` and :meth:`compression_from_thd` are its forms of one figure), with
+      its ``source`` recorded.
 
     A characterization tool can replace a block's linear curve by another without changing the block
     (:meth:`Block.with_curve <linkelf.blocks.base.Block.with_curve>`). DSP blocks, which carry no physical curve, list no
-    curve. The statistical engine keeps the pulse path while every curve of a link is linear and takes the
-    pattern path for any other (:mod:`linkelf.engines.statistical.patterns`). A curve ends a network section, since it has
-    no S-parameters.
+    curve. The statistical engine walks the pulse while every curve of a link is linear and refuses a link with any
+    other, which the time-domain engine runs, the block's filter first and then its curve, sample by sample. A
+    curve ends a network section, since it has no S-parameters.
 
     Parameters
     ----------
@@ -163,8 +166,9 @@ class TransferCurve(Stage):
         What ``x`` and ``y`` are, with their units, as the block says.
     form : {"linear", "analytic", "characterized"}, optional
         Default: "linear" with no ``curve``, else "analytic".
-    source : str, default ""
-        Where a characterized curve comes from (a measurement, a simulation, a data sheet).
+    source : str or FigureSource, default ""
+        Where a characterized curve comes from (a measurement, a simulation, a data sheet): free text, or a
+        :class:`~linkelf.core.types.FigureSource`.
 
     Raises
     ------
@@ -187,7 +191,7 @@ class TransferCurve(Stage):
     takes: str = ""
     gives: str = ""
     form: Literal["linear", "analytic", "characterized"] | None = None
-    source: str = ""
+    source: object = ""
 
     def __post_init__(self):
         form = self.form or ("linear" if self.curve is None else "analytic")
@@ -216,6 +220,15 @@ class TransferCurve(Stage):
         """A characterized compression, y = L tanh(g x / L) (:class:`~linkelf.core.operators.transfer_curves.TanhCompression`),
         its limit fitted to the input amplitude of the 1 dB compression point or of the third-order intercept, one of them.
 
+        ``input_1db_v`` is the static curve's point: the input at which the curve itself is 1 dB under g x (g x / L = 0.6125).
+        A tone's fundamental is 1 dB down at 1.164 times that amplitude, which is what a data sheet's P1dB usually states:
+        divide a tone's figure by 1.164 before giving it here, or the curve compresses 16 % later than the part.
+
+        The time domain applies a curve sample by sample at the grid's rate, with no oversampling
+        (:meth:`~linkelf.blocks.base.Block.process`): the harmonics it makes above half the sample rate fold back into the band
+        (:meth:`~linkelf.blocks.base.Block.walk` states the size on a driver's tanh: 5e-6 of the outer level at 8 samples per
+        UI).
+
         Raises
         ------
         ValueError
@@ -223,9 +236,8 @@ class TransferCurve(Stage):
         """
         if (input_1db_v is None) == (input_ip3_v is None):
             raise ValueError("give input_1db_v or input_ip3_v, one of them")
-        limit = (tanh_limit_from_compression(gain, input_1db_v) if input_1db_v is not None
-                 else tanh_limit_from_intercept(gain, input_ip3_v))
-        return cls(name, curve=TanhCompression(float(gain), limit), takes=takes, gives=gives, form="characterized", source=source)
+        return cls.saturation(gain=gain, input_1db_v=input_1db_v, input_ip3_v=input_ip3_v, source=source, name=name, takes=takes,
+                              gives=gives)
 
     @classmethod
     def compression_from_thd(cls, *, thd: float, amplitude_v: float, gain: float = 1.0, source: str, name: str = "compression",
@@ -257,8 +269,69 @@ class TransferCurve(Stage):
         >>> k.form, round(0.6 / k.curve.limit, 3)                     # the full swing at about half the limit
         ('characterized', 0.505)
         """
-        limit = tanh_limit_from_thd(gain, amplitude_v, thd)
-        return cls(name, curve=TanhCompression(float(gain), limit), takes=takes, gives=gives, form="characterized", source=source)
+        return cls.saturation(gain=gain, thd=thd, amplitude_v=amplitude_v, source=source, name=name, takes=takes, gives=gives)
+
+    @classmethod
+    def saturation(cls, *, gain: float = 1.0, output_swing_v: float | None = None, input_1db_v: float | None = None,
+                   input_ip3_v: float | None = None, thd: float | None = None, hd2: float | None = None,
+                   amplitude_v: float | None = None, source, name: str = "saturation", takes: str = "", gives: str = "",
+                   tolerance: float = SATURATION_TOLERANCE) -> "TransferCurve":
+        """The system level's one memoryless model, y = L (tanh(u) + b tanh(u)^2), u = g x / L, fitted from whichever figures are
+        stated (:func:`~linkelf.core.operators.transfer_curves.saturation_fit`).
+
+        The output swing L, the 1 dB point, the third-order intercept or a THD at an amplitude each fix L; an HD2 at an amplitude fixes
+        the even term b at that L. Two or more figures for L must agree within ``tolerance`` (5 %): the one with the
+        least rounding is used (the swing, the intercept, the 1 dB point, the THD, in that order) and the others are kept as checks on
+        the curve (:class:`~linkelf.core.operators.transfer_curves.TanhSaturation`'s ``figures``). One figure of L and no HD2 gives
+        :class:`~linkelf.core.operators.transfer_curves.TanhCompression` itself, the curve :meth:`compression` and
+        :meth:`compression_from_thd` have always given, to the bit.
+
+        On a block the curve sits on its output, after its filter (a CTLE's or a TIA's, as ``with_curve``): its input is the block's
+        output before the curve, so a figure stated at the block's input is first carried through the block's gain
+        (:meth:`Ctle.curve_from_input <linkelf.blocks.analog.Ctle.curve_from_input>`).
+
+        Parameters
+        ----------
+        gain : float, default 1
+            The small-signal gain g.
+        output_swing_v : float, optional
+            L, the output's limit, V (the natural figure of a CTLE).
+        input_1db_v, input_ip3_v : float, optional
+            The static curve's 1 dB point and the third-order intercept at the curve's input, V (as :meth:`compression`).
+        thd, hd2 : float, optional
+            Ratios at ``amplitude_v``: a THD in (0, 0.4834); an HD2 0 or more. A THD stated beside an HD2 is the total, every
+            harmonic from the second up with HD2's among them, not the odd harmonics alone
+            (:func:`~linkelf.core.operators.transfer_curves.saturation_fit`).
+        amplitude_v : float, optional
+            The tone's peak at the curve's input at which ``thd`` and ``hd2`` are stated.
+        source : str or FigureSource
+            Where the figures come from (required: a characterized curve records it).
+        name, takes, gives : str
+        tolerance : float, default :data:`~linkelf.core.operators.transfer_curves.SATURATION_TOLERANCE`
+
+        Raises
+        ------
+        ValueError
+            No figure that fixes L (an HD2 alone), two that disagree by more than ``tolerance`` (both values of L printed with the
+            tolerance), a figure out of its range, a gain or an amplitude not above 0 (:func:`~linkelf.core.operators.transfer_curves.saturation_fit`).
+
+        Examples
+        --------
+        >>> from linkelf.core.types import FigureSource
+        >>> k = TransferCurve.saturation(output_swing_v=0.35, source=FigureSource("design", "CTLE output swing"))
+        >>> k.form, k.curve.limit, round(float(k.output(10.0)), 6)
+        ('characterized', 0.35, 0.35)
+        >>> e = TransferCurve.saturation(output_swing_v=0.35, hd2=0.01, amplitude_v=0.2, source="simulation")
+        >>> round(e.curve.even, 4), [f[0] for f in e.curve.figures]
+        (0.0398, ['output_swing_v'])
+        """
+        fit = saturation_fit(gain=gain, output_swing_v=output_swing_v, input_1db_v=input_1db_v, input_ip3_v=input_ip3_v, thd=thd,
+                             hd2=hd2, amplitude_v=amplitude_v, tolerance=tolerance)
+        if fit.even == 0.0 and len(fit.figures) == 1 and hd2 is None:
+            curve = TanhCompression(float(gain), fit.limit)
+        else:
+            curve = TanhSaturation(float(gain), fit.limit, fit.even, figures=fit.figures)
+        return cls(name, curve=curve, takes=takes, gives=gives, form="characterized", source=source)
 
     @property
     def is_linear(self) -> bool:

@@ -5,9 +5,9 @@ Tutorial 5: an optical link
 An optical lane of IEEE 802.3 (intensity modulation, direct detection) turns the driver's voltage into light, carries the light
 over fiber, and turns it back into a current. Two of its blocks are not linear: a Mach-Zehnder modulator's transmission is a
 cosine of its drive, and a photodiode's current follows the light's power, the square of its field. A single pulse response no
-longer describes such a link, so the statistical engine takes it by its *symbol patterns* instead: a noiseless pass of the blocks
-over every pattern of a window of symbols, then each pattern's own noise. This lesson builds a PAM4 link at 53.125 GBd, looks at
-the modulator's curve, reads the link with the pattern path and with the time domain, finds how much light the receiver needs, and
+longer describes such a link, so the statistical engine refuses it and the time-domain engine runs it: each block's filter, then
+its curve, on the signal and its noise together, and a count of the errors (:doc:`/guide/time_domain`). This lesson builds a PAM4
+link at 53.125 GBd, looks at the modulator's curve, runs the link in the time domain, finds how much light the receiver needs, and
 judges the transmitter by TDECQ.
 
 The numbers of every block are illustrative, not a product's. :doc:`/guide/optical_link` is the task page.
@@ -30,19 +30,19 @@ import numpy as np
 
 from linkelf.blocks import (CwLaser, DecisionFeedback, Link, MachZehnder, OpticalAttenuator, PamTransmitter, Photodetector, Probe,
                             Sampler, SingleModeFiber, Tia)
-from linkelf.core.analysis.measure import binomial_interval
+from linkelf.core.analysis.measure import clustered_interval, count_dispersion
 from linkelf.core.analysis.optical.measure import optical_levels, symbol_alignment
 from linkelf.core.noise import declarations as NS
 from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.types import Stimulus, TimeBase
+from linkelf.blocks.paths import nonlinear_blocks
 from linkelf.engines.statistical.engine import StatisticalEngine
-from linkelf.engines.statistical.patterns import by_patterns
 from linkelf.engines.timedomain import TimeDomainEngine
 from linkelf.profiles.design import design_profile
 from linkelf.system import configure
 from linkelf.system.tdecq import run_tdecq
 
-M = 8
+M = 32
 PAM4 = design_profile("pam4", values={"n_levels": 4})
 tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=M)
 tia = Tia("tia", tb, z_t_ohm=1000.0, bandwidth_hz=35e9, noise_a_per_rthz=15e-12)
@@ -112,51 +112,53 @@ phase = max(range(M * 100), key=lambda p: np.corrcoef(y[k * M + p], symbols[k])[
 print(f"sampling phase: sample {phase}")
 
 # %%
-# The pattern path, the screen and the time domain
-# ------------------------------------------------
+# The time domain
+# ---------------
 #
-# The statistical engine sees that a curve of the link is not linear (:func:`~linkelf.engines.statistical.patterns.by_patterns`)
-# and takes it by its patterns. A first pass with no slicer gives the levels at the slicer, where a receiver would put its own; the
-# second gives the symbol error ratio. ``nonlinear="linearized"`` asks instead for the small-signal screen, which linearizes the
-# curves about their operating point: fast, labelled approximate, and on this link optimistic. The time domain runs the same
-# link with its noise drawn and counts.
+# The modulator's and the photodiode's curves are not linear (:func:`~linkelf.blocks.paths.nonlinear_blocks` names them), so the
+# statistical engine refuses the link and names the time-domain engine. The slicer's levels are where the received samples sit for
+# each symbol, read from the short run above at the sampling phase; the time domain then runs the link with its noise drawn and
+# counts its errors against the symbols sent, with their 99 % interval, widened where the errors come in bursts.
 
-stat, td = StatisticalEngine(), TimeDomainEngine()
+td = TimeDomainEngine()
+print("curves that are not linear:", nonlinear_blocks(conf.link))
+try:
+    StatisticalEngine().run(conf)
+except NotImplementedError as e:
+    print("the statistical engine refuses the link:", e)
+levels8 = np.array([y[k * M + phase][symbols[k] == s].mean() for s in range(4)])
 
 
 def with_slicer(loss_db):
-    """The link at an attenuation, its slicer at the levels a first pattern pass finds."""
-    return link_of(float(phase), loss_db, stat.run(link_of(float(phase), loss_db)).values["levels_v"])
+    """The link at an attenuation, its slicer at the levels read at 8 dB moved with the light (the photocurrent follows the power)."""
+    return link_of(float(phase), loss_db, levels8 * 10 ** (-(loss_db - 8.0) / 10))
 
 
-print("taken by patterns:", by_patterns(conf.link))
-at8 = with_slicer(8.0)
-pat = stat.run(at8)
-screen = stat.run(at8, nonlinear="linearized")
-count = td.run(at8, Stimulus("random"), 200_000, seed=3).values["errors"]
-lo, hi = binomial_interval(count.symbol_errors, count.n_symbols, 0.99)
-print(f"pattern path: SER {pat.values['ser']:.2e} ({pat.values['window'].n_samples} decisions in its window)")
-print(f"linearized screen ({screen.values['label']}): SER {screen.values['ser']:.2e}, "
-      f"{screen.values['ser'] / pat.values['ser']:.2f} of the pattern path's")
-print(f"time domain: SER {count.symbol_errors / count.n_symbols:.2e}, 99 % interval {lo:.2e} to {hi:.2e} "
-      f"({count.symbol_errors} errors in {count.n_symbols:,})")
+def counted(loss_db, n, seed):
+    """The time domain's count at an attenuation: (SER, low, high, errors), the interval at 99 %."""
+    r = td.run(with_slicer(loss_db), Stimulus("random"), n, seed=seed)
+    e = r.values["errors"]
+    lo, hi = clustered_interval(e.symbol_errors, e.n_symbols, count_dispersion(r.values), 0.99)
+    return e.symbol_errors / e.n_symbols, lo, hi, e.symbol_errors
+
+
+ser8, lo, hi, n_err = counted(8.0, 200_000, 3)
+print(f"time domain at 8 dB: SER {ser8:.2e}, 99 % interval {lo:.2e} to {hi:.2e} ({n_err} errors in 200,000 symbols)")
 
 # %%
 # How much light the receiver needs
 # ---------------------------------
 #
-# Sweep the attenuator: less light, a smaller signal against the TIA's noise, more errors. Each point is two pattern passes (a
-# fraction of a second); the time domain checks two of them.
+# Sweep the attenuator: less light, a smaller signal against the TIA's noise, more errors. Each point is a count of 100,000 symbols;
+# where it holds no error it gives only a bound, the ratio below the interval's upper end, and is drawn so. A lower ratio needs a
+# longer count: about 100 errors make a ratio good to some 25 %.
 
-losses = np.arange(5.0, 9.51, 0.5)
+losses = np.arange(6.0, 9.51, 0.5)
 oma_dbm = 10 * np.log10(received.oma_w / 1e-3) - (losses - 8.0)               # the received OMA moves dB for dB with the attenuator
-ser = [stat.run(with_slicer(x)).values["ser"] for x in losses]
-checks = []
-for x in (7.0, 9.0):
-    c = td.run(with_slicer(x), Stimulus("random"), 200_000, seed=4).values["errors"]
-    checks.append((x, c.symbol_errors / c.n_symbols, *binomial_interval(c.symbol_errors, c.n_symbols, 0.99)))
-    print(f"{x:.1f} dB: pattern path {ser[list(losses).index(x)]:.2e}, time domain {checks[-1][1]:.2e} "
-          f"(99 % interval {checks[-1][2]:.2e} to {checks[-1][3]:.2e})")
+points = [counted(x, 100_000, 4) for x in losses]
+for x, (r, lo, hi, n_err) in zip(losses, points):
+    print(f"{x:.1f} dB: " + (f"SER {r:.2e} (99 %: {lo:.2e} to {hi:.2e}, {n_err} error{'s' * (n_err > 1)})" if n_err else
+                              f"0 errors in 100,000 symbols, SER below {hi:.1e} at 99 %"))
 
 # %%
 # TDECQ: judging the transmitter
@@ -164,11 +166,11 @@ for x in (7.0, 9.0):
 #
 # An optical PMD judges its transmitter by the transmitter and dispersion eye closure for PAM4 (TDECQ): the transmitter's waveform
 # through the clause's compliance channel and reference receiver, against an ideal transmitter's.
-# :func:`~linkelf.system.tdecq.run_tdecq` runs the transmitter alone (the driver, the modulator and its laser) at 32 samples per UI
-# and judges every quantity of the clause's transmit table it reads, here IEEE Std 802.3-2022 Clause 140, 100GBASE-DR.
+# :func:`~linkelf.system.tdecq.run_tdecq` runs the transmitter alone (the driver, the modulator and its laser), at 32 samples per UI
+# as the rest of this lesson, and judges every quantity of the clause's transmit table it reads, here IEEE Std 802.3-2022 Clause 140, 100GBASE-DR.
 
-run = run_tdecq(transmitter(TimeBase(ui_s=1 / 53.125e9, samples_per_ui=32)), "802.3-2022-140-100GBASE-DR", tx_profiles=(PAM4,))
-rep = run.values["tdecq"]
+tdecq = run_tdecq(transmitter(tb), "802.3-2022-140-100GBASE-DR", tx_profiles=(PAM4,))
+rep = tdecq.values["tdecq"]
 print(f"100GBASE-DR transmitter: {rep.verdict}")
 for c in rep.checks:
     print(f"  {c.quantity:22s} {c.bound:3s} {c.limit:7.2f}  measured {c.measured:7.3f}  margin {c.margin:+.3f}")
@@ -180,12 +182,14 @@ ax[0].plot(drive_levels, curve_w * 1e3, "o", color="#2a78d6", label="the drive's
 ax[0].plot(drive_levels, np.asarray(launched.levels_w) * 1e3, "x", color="#eb6834", ms=8, label="the run's levels")
 ax[0].set(xlabel="drive (V)", ylabel="power after the modulator (mW)", title="The modulator's curve")
 ax[0].legend(fontsize=7, frameon=False)
-ax[1].semilogy(oma_dbm, np.maximum(ser, 1e-30), "o-", color="#2a78d6", label="pattern path")
-for x, s, lo, hi in checks:
-    o = oma_dbm[list(losses).index(x)]
-    ax[1].errorbar(o, s, yerr=[[s - lo], [hi - s]], fmt="s", color="#eb6834", capsize=3)
-ax[1].plot([], [], "s", color="#eb6834", label="time domain, 99 % interval")
-ax[1].set(xlabel="received OMA (dBm)", ylabel="symbol error ratio", title="How much light the receiver needs")
+for o, (r, lo, hi, n_err) in zip(oma_dbm, points):
+    if n_err:
+        ax[1].errorbar(o, r, yerr=[[r - lo], [hi - r]], fmt="s", color="#2a78d6", capsize=3)
+    else:
+        ax[1].plot(o, hi, "v", color="#eb6834")
+ax[1].plot([], [], "s", color="#2a78d6", label="counted, 99 % interval")
+ax[1].plot([], [], "v", color="#eb6834", label="no error: the bound at 99 %")
+ax[1].set(xlabel="received OMA (dBm)", ylabel="symbol error ratio", title="How much light the receiver needs", yscale="log")
 ax[1].legend(fontsize=7, frameon=False)
 fig.tight_layout()
 plt.show()
@@ -194,11 +198,12 @@ plt.show()
 # Where next
 # ----------
 #
-# - :doc:`/guide/optical_link`: the same kind of link through the pattern path, the time domain and TDECQ, as a task.
+# - :doc:`/guide/optical_link`: the same kind of link in the time domain and TDECQ, as a task; :doc:`/guide/time_domain`: how the
+#   time domain runs a link.
 # - :doc:`/guide/nrz_optical_link` and :doc:`/guide/pam4_pluggable`: reference designs held as profiles, each built by
 #   :func:`~linkelf.system.build.build_link` (a design's transmitter alone with ``part="transmitter"``, for TDECQ), run by
 #   :func:`~linkelf.system.run.run_system` and read for its receiver sensitivity and power margin by
 #   :func:`~linkelf.system.link_analysis.optical_sensitivity`.
 # - :doc:`/blocks/mach_zehnder`, :doc:`/blocks/cw_laser`, :doc:`/blocks/single_mode_fiber`, :doc:`/blocks/photodetector`,
-#   :doc:`/blocks/tia`; :doc:`/api/engines.statistical.patterns`, :doc:`/api/system.tdecq`.
+#   :doc:`/blocks/tia`; :doc:`/api/engines.timedomain.engine`, :doc:`/api/system.tdecq`.
 # - The next lesson, :ref:`sphx_glr_auto_examples_tutorials_plot_tutorial_6_judging_a_pmd.py`, judges a whole PMD.

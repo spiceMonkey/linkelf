@@ -10,7 +10,8 @@ runs :data:`BUILDER`'s search and report for a link configured with the profile)
 (:func:`~linkelf.system.reference.reference_link`) so that the profile's noise lands where it is declared:
 
 - ``tx``: a :class:`~linkelf.blocks.transmitter.PamTransmitter` of two levels at A_v, its Tx FFE of c(-1), c(0), c(1), its jitter
-  of the standard's model (``jitter_point="symbol"``) and its noise per symbol, both placed from the profile;
+  as a driver's edges move (``jitter_mode="edge"`` at ``jitter_point="symbol"``, stated; ``jitter_mode="pulse"`` is the standard's
+  model, a whole pulse moved per symbol) and its noise per symbol, both placed from the profile;
 - ``channel``: a :class:`~linkelf.blocks.channel.PackagedChannel` (:func:`nrz_reference_channel`): the device packages of Annex 93A
   closed by the die terminations R_d, the receiver's filter H_r, and between the packages either a synthetic backplane or a
   Touchstone file with its crosstalk files; each crosstalk path its own transmitter at A_fe or A_ne;
@@ -19,7 +20,7 @@ runs :data:`BUILDER`'s search and report for a link configured with the profile)
 - ``sampler``: a :class:`~linkelf.blocks.receiver.Sampler` whose phase a clock recovery steers, with edge samples, its clock's own
   jitter and offset placed from the profile;
 - ``dfe``: a :class:`~linkelf.blocks.receiver.DecisionFeedback` of N_b taps on two levels;
-- ``cdr``: a :class:`~linkelf.blocks.receiver.ClockRecovery`, bang-bang on the DFE's decisions, two levels, second order, at the
+- ``cdr``: a :class:`~linkelf.blocks.clock.digital.DigitalCdr`, bang-bang on the DFE's decisions, two levels, second order, at the
   profile's bandwidth, update interval, latency and phase interpolator (an ideal one of the profile's step, or the profile's
   illustrative table, :func:`~linkelf.profiles.nrz_reference.nrz_reference_interpolator`, the variant ``interpolator="illustrative"``).
 
@@ -53,7 +54,8 @@ settings found.
   clock's offset), and a verdict: ``"pass"`` when the bit error ratio is at most the target, ``"fail"`` otherwise;
 - the time domain: a closed-loop run of PRBS31 (the pattern's period, 2^31 - 1 bits, longer than any run, so its data are as random
   as the link sees them), the bit errors counted after the loop has settled, the bit error ratio with its two-sided 99 % interval
-  and the verdict of :func:`~linkelf.core.analysis.interference_tolerance.error_ratio_verdict` against the target (at 1e-12 a run
+  (widened by the count's own ``dispersion`` where the DFE makes errors in bursts;
+  :func:`~linkelf.core.analysis.measure.clustered_interval`) and the verdict of :func:`~linkelf.core.analysis.interference_tolerance.error_ratio_verdict` against the target (at 1e-12 a run
   proves a fail, never a pass: a pass needs some 4.6e12 bits with no error), the eye at the sampling instant (the slicer's input by
   decided level: its inner edges at the counted ratio), the loop's lock and wander (the mean and the RMS of its phase), its errors'
   bursts (:func:`~linkelf.system.link_analysis.error_bursts`) and, asked (``error_propagation=True``), the DFE's error propagation,
@@ -77,7 +79,8 @@ import numpy as np
 from linkelf.blocks.channel import PackagedChannel, Crosstalk
 from linkelf.blocks.link import Link
 from linkelf.blocks.network import BoardNetwork, NetworkGroup, series_c
-from linkelf.blocks.receiver import ClockRecovery, DecisionFeedback, Sampler
+from linkelf.blocks.clock import DigitalCdr
+from linkelf.blocks.receiver import DecisionFeedback, Sampler
 from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.analysis.interference_tolerance import error_ratio_verdict
 from linkelf.core.operators import distributions as P
@@ -87,6 +90,7 @@ from linkelf.engines.base import Provenance
 from linkelf.profiles.base import Profile, ProfileConflict
 from linkelf.profiles.design import design_profile
 from linkelf.profiles.nrz_reference import nrz_reference_profile, profile_number
+from linkelf.system._designs._ctle import at_circuit_level
 from linkelf.system._designs import Builder
 from linkelf.system.config import ConfiguredLink, at_settings
 from linkelf.system.link_analysis import error_bursts, walk_ber
@@ -237,17 +241,18 @@ def nrz_reference_link(profile: Profile | None = None, channel: PackagedChannel 
         raise ProfileConflict(f"{p.name}: the NRZ reference link has two levels, the profile's L is {L}")
     amplitude = float(np.ravel(par.tx.a_v)[0] if np.size(par.tx.a_v) == 1 else np.ravel(par.tx.a_v)[row])
     n_pre = 1
-    # built with the jitter the profile declares at its clock, as configure places it, so its jittered hold's delay is in the
-    # sampler's phase from the start
+    # built with the jitter the profile declares at its clock, as configure places it; its hold's delay (the same with jitter or
+    # without) is in the sampler's phase from the start
     declared = {d.source_id: d.level for d in (p.value("noise") if "noise" in p.parameters else ())}
     rj = float(declared["tx.rj"].rms) if "tx.rj" in declared else 0.0
     dd = float(declared["tx.dd"].amplitude) if "tx.dd" in declared else 0.0
+    # a driver's edges moved, stated
     tx = PamTransmitter("tx", tb, n_levels=L, amplitude_v=amplitude, ffe_taps=(0.0, 1.0, 0.0), jitter_rj_ui=rj, jitter_dd_ui=dd,
-                        jitter_point="symbol")
+                        jitter_mode="edge", jitter_point="symbol")
     start = float(tx.delay_samples + int(np.argmax(np.abs(ch.taps))) + n_pre * M + M // 2)
     sampler = Sampler("sampler", tb, phase_samples=start, timing_input=True, edge_samples=True, max_offset_ui=0.75)
     dfe = DecisionFeedback("dfe", P.pam_levels(L) * 0.1, tb, taps=(0.0,) * int(par.dfe.n_taps))
-    link = Link.chain(tx, ch, _ctle(par, tb), sampler, dfe)
+    link = Link.chain(tx, ch, at_circuit_level(_ctle(par, tb), p), sampler, dfe)
 
     def lead(i, kind):
         return list(_crosstalk_lead(par, row, i, kind))
@@ -260,7 +265,7 @@ def nrz_reference_link(profile: Profile | None = None, channel: PackagedChannel 
     if interpolator is not None and not math.isclose(float(interpolator.steps_per_ui), steps, rel_tol=1e-12):
         raise ProfileConflict(f"{p.name}: the interpolator has {interpolator.steps_per_ui:g} steps per UI, the profile's "
                               f"cdr_pi_steps_per_ui {steps:g}")
-    link.blocks[CDR] = ClockRecovery(CDR, tb, kp=kp, ki=ki, detector="bb", update_ui=update, latency_ui=latency, n_levels=L,
+    link.blocks[CDR] = DigitalCdr(CDR, tb, kp=kp, ki=ki, detector="bb", update_ui=update, latency_ui=latency, n_levels=L,
                                      pi_steps_per_ui=None if interpolator is not None else steps, interpolator=interpolator,
                                      observe="dfe")
     link.add_route(CDR, "sampler", "timing", latency)
@@ -442,8 +447,9 @@ def _fext_ffe(link: Link, taps) -> dict:
 
 def _aggressor_delays(link: Link, w, M: int) -> dict:
     """Each crosstalk path's delay, so that a time-domain run samples it at the phase the walk takes, its worst (the walk's
-    ``xt_phases``; as a COM search reads crosstalk). A walked pulse counts from its transmitter's start less its jittered hold's
-    delay, which a time-domain run has (a transmitter with jitter delays its hold by ``delay_samples``): the victim's instant,
+    ``xt_phases``; as a COM search reads crosstalk). A walked pulse counts from its transmitter's start less its hold's
+    delay, which a time-domain run has (a transmitter delays its hold by ``delay_samples``, with jitter or without,
+    when it was 0 without): the victim's instant,
     ``cursor`` on its pulse, is ``cursor`` plus the victim transmitter's hold delay in the run, and an aggressor's pulse sample ``k``
     is ``k`` plus its own transmitter's and the path's delay there. So a delay of (cursor + d_victim - d_aggressor - phase) mod M
     samples puts that phase at the victim's instant (whole UIs move no phase of independent symbols). The
@@ -484,22 +490,23 @@ def _known(at: ConfiguredLink) -> ConfiguredLink:
 
 def _time_domain(conf, settings, search, der_target, engine, stimulus, n_symbols, settle_ui, seed, propagation=False) -> SystemResult:
     from linkelf.blocks.base import Probe
-    from linkelf.core.analysis.measure import binomial_interval
+    from linkelf.core.analysis.measure import binomial_interval, clustered_interval, count_dispersion
 
     at = _at(conf, settings)
     r = engine.run(at, stimulus, int(n_symbols) + int(settle_ui), mode="closed_loop", seed=int(seed), skip_ui=int(settle_ui),
                    record=("dfe", CDR, Probe("sampler", "timing")))
     e = r.values["errors"]
     errors, n = int(e.symbol_errors), int(e.n_symbols)
-    lo, hi = binomial_interval(errors, n, 0.99)
-    verdict = error_ratio_verdict(errors, n, der_target, confidence=0.99)
+    spread = count_dispersion(r.values)                         # a DFE's bursts prove less than their number
+    lo, hi = clustered_interval(errors, n, spread, 0.99)
+    verdict = error_ratio_verdict(errors, n, der_target, confidence=0.99, dispersion=spread)
     first, phase = r.values["outputs"].get(CDR, (0, np.zeros(0)))
     phase = np.asarray(phase, dtype=float)
     t_first, timing = r.values.get("observed", {}).get("sampler", {}).get("timing", (0, np.zeros(0)))
     timing = np.asarray(timing, dtype=float)[max(int(settle_ui) - int(t_first), 0):]
     span = max(len(at.link.blocks["dfe"].taps), 1)
     values = {"target": der_target, "bit_errors": errors, "n_bits": n, "ber": errors / n if n else math.nan, "interval": (lo, hi),
-              "error_ratio": verdict, "eye": _td_eye(r, int(settle_ui), errors / n if n else 0.0),
+              "dispersion": spread, "error_ratio": verdict, "eye": _td_eye(r, int(settle_ui), errors / n if n else 0.0),
               "lock_ui": float(np.mean(timing)) if timing.size else math.nan, "wander_ui": float(np.std(timing)) if timing.size else math.nan,
               "phase_ui": phase, "phase_first_ui": int(first), "sampling_offsets_ui": timing, "bursts": error_bursts(r, span)}
     if propagation:                        # the same run with the DFE fed the symbols sent: its error propagation

@@ -90,6 +90,7 @@ requests==2.34.2
     #   sphinx
 roman-numerals==4.1.0
     # via sphinx
+schemdraw==0.23
 scikit-rf==2.2.0
     # via linkelf
 scipy==1.17.1 ; python_full_version < '3.12'

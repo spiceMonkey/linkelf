@@ -11,7 +11,7 @@ names (:mod:`linkelf.engines.statistical.solvers`):
 - :func:`rx_ffe` solves the Rx FFE (MMSE against the noise spectra, or zero forcing);
 - :func:`dfe` the DFE taps (fixed and floating), with the tail RSS limit;
 - :func:`candidate_noise` the noise terms and their RSS; :func:`figure_of_merit` the FOM;
-- :func:`pdf_bin` the bin of a run's PDFs, which the walk, the pattern path and the final figures take too.
+- :func:`pdf_bin` the bin of a run's PDFs, which the walk and the final figures take too.
 
 Also the Rx FFE and linear FFE helpers the final steps reuse (:func:`ffe_on_pulse`,
 :func:`mmse_rxffe`, :func:`zero_forcing_rxffe`). Hook functions (leading underscore, documented as
@@ -1189,17 +1189,17 @@ def pdf_bin(signal_v, peak_v, bin_v, *, forced=False) -> PdfBin:
     within +-1, spans 2 sum |h_k|, which is at most 2 sum |h_k| / bin + K + 1 bins (a bin a sample for the rounding to the grid).
     The floor holds that at 2 / :data:`PDF_BIN_FLOOR` bins per unit of sum |h_k| over the peak (which is at most the pulse's length
     in UI), and K + 1; a Gaussian of sigma cut at +-k sigma at most 2 k sigma / (:data:`PDF_BIN_FLOOR` peak) + 1 bins. A candidate of a search below the floor is scored on it, not refused;
-    a run says once that the floor set a bin it reports (the walk, the pattern path, a package case's final figures), not per
+    a run says once that the floor set a bin it reports (the walk, a package case's final figures), not per
     candidate.
 
     Parameters
     ----------
     signal_v : float
-        The signal amplitude the rule reads, in V: A_s of Equation (93A-31), or on the pattern path the least distance of a level's
-        mean to its threshold.
+        The signal amplitude the rule reads, in V: A_s of Equation (93A-31), or where levels are read side by side the least
+        distance of a level's mean to its threshold.
     peak_v : float
-        The amplitude the PDFs' support scales with, in V: the largest magnitude of the equalized pulse, or on the pattern path half
-        the spread of the decision samples.
+        The amplitude the PDFs' support scales with, in V: the largest magnitude of the equalized pulse, or half the spread of the
+        decision samples where a run reads samples.
     bin_v : float
         The largest bin, in V (the sheet's ``PDF bin size``).
     forced : bool, default False

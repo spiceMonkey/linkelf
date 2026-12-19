@@ -12,7 +12,7 @@ conflict, not a choice between the two. ``on_conflict="refuse"``, the default, r
 built with and has no knob for, its structure, cannot be replaced, so a conflict there is always reported.
 
 **Names.** A profile names parameters, never knobs: the table takes each name to its knob, so a value reaches a
-block by one road. A dotted name that starts with a block of the link is refused, under either
+block by one road, without exception. A dotted name that starts with a block of the link is refused, under either
 ``on_conflict``. To set a knob directly, a design or a test gives ``settings``, which is not a profile. Whatever acted on
 nothing is listed in :attr:`ConfigRecord.unused`, so nothing is ignored in silence.
 
@@ -27,11 +27,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import reduce
 from operator import attrgetter
-from typing import Literal, Mapping
+from typing import Literal, Mapping, NamedTuple
 
 import numpy as np
 
@@ -43,7 +44,8 @@ from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.network import Network, S2pNetwork, S4pNetwork, SeriesImpedance, TouchstoneNetwork
 from linkelf.blocks.noise import PlacedNoise, place_noise
 from linkelf.blocks.receiver import AdcQuantizer, DecisionFeedback, Sampler, SymbolFFE
-from linkelf.blocks.transmitter import PamTransmitter
+from linkelf.blocks.transmitter import _SKIP_FRAMES, JitterDoubleCountWarning, PamTransmitter
+from linkelf.core.noise.optical.laser import RinDoubleCountWarning, rin_from_xoma
 from linkelf.core.signal.dsp.taps import ctle_qualification, tx_ffe_sweep
 from linkelf.core.parameters import Parameters, reference_options
 from linkelf.io.com_config import ConfigError
@@ -55,10 +57,11 @@ from linkelf.profiles.design import (ADC_CHAIN_NAMES, BANK_BLOCKS, SECTION_RULE_
                                      bank_setting, check_bank_limits, check_profile_banks, ffe_anchor_from_profile, section_rules,
                                      tap_rules_from_profile)
 from linkelf.profiles.standard import profile_record
+from linkelf.system._designs import _devices
 from linkelf.system.reference import channel_differences, package_scenarios, path_amplitudes, sheet_parameters
 from linkelf.system.table import SHEET_BINDINGS, BindingTable, _listed
 
-__all__ = ["ConfigRecord", "ConfiguredLink", "ConfigureError", "configure", "at_settings"]
+__all__ = ["ConfigRecord", "DeviceTableUse", "ConfiguredLink", "ConfigureError", "configure", "at_settings"]
 
 #: what configure reads by name, whatever the table holds: what a run needs from a profile, and what describes it
 _READ = frozenset(s.lower() for s in (
@@ -115,6 +118,38 @@ class ConfigureError(LinkError):
         return "link cannot be configured:\n  - " + "\n  - ".join(self.problems)
 
 
+class DeviceTableUse(NamedTuple):
+    """A device table a design's circuit read, as a run's record names it.
+
+    Attributes
+    ----------
+    block : str
+        The circuit: ``"ctle"``, ``"tia"`` or ``"driver"``.
+    side : str
+        ``"tx"`` or ``"rx"``: the die it sits on.
+    table : str
+        The table's name (:class:`~linkelf.devices.DeviceTable`).
+    digest : str
+        Its digest (:meth:`DeviceTable.digest <linkelf.devices.DeviceTable.digest>`): two runs that read the same figures name the
+        same digest.
+    named_by : str
+        The profile's row that named it and what it holds (``"rx_device_table = example_finfet"``), or ``"the design's own rows"``
+        where none is named.
+    temperature_k : float
+        The circuit's temperature, K: the design's row, else the table's provenance, else 300 K.
+    provenance : tuple of (str, object)
+        The table's provenance block (where its figures were read), as pairs; empty where it has none.
+    """
+
+    block: str
+    side: str
+    table: str
+    digest: str
+    named_by: str
+    temperature_k: float
+    provenance: tuple = ()
+
+
 @dataclass(frozen=True)
 class ConfigRecord:
     """What a run records of how its link was configured. An engine copies this and decides nothing from it.
@@ -137,6 +172,9 @@ class ConfigRecord:
         Parameters and limits that acted on nothing: no binding, no block to take it, or a role with nothing to do here.
     digest : str
         Of the resolved settings, the paths, the engine options and the setting space.
+    device_tables : tuple of DeviceTableUse
+        Each device table a design's circuits read where they are built, with its digest and provenance; empty for
+        a profile that names none (a standard, a sheet, a design at its system level).
     """
 
     names: tuple[str, ...] = ()
@@ -147,6 +185,7 @@ class ConfigRecord:
     changes: tuple[str, ...] = ()
     unused: tuple[str, ...] = ()
     digest: str = ""
+    device_tables: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -225,6 +264,8 @@ def _digest(link: Link, options: EngineOptions, space) -> str:
              None if space is None else space.digest()]
     if link.feeds:                                                  # side chains, and the components configure chose
         state += [sorted(link.feeds.items()), [(n, el.polarizations) for n, el in sorted(link.blocks.items()) if _makes_light(el)]]
+    if link.feed_symbols:                                           # whose symbols a side chain carries
+        state += [sorted(link.feed_symbols.items())]
     return hashlib.sha256(_token(state).encode()).hexdigest()[:16]
 
 
@@ -388,18 +429,18 @@ def _level_disagreements(link: Link) -> list[str]:
 
     Examples
     --------
-    >>> from linkelf.blocks import ClockRecovery, Link, PamTransmitter, Sampler, TxDriver
+    >>> from linkelf.blocks import DigitalCdr, Link, PamTransmitter, Sampler, TxDriver
     >>> from linkelf.core.types import TimeBase
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
     >>> link = Link.chain(PamTransmitter("tx", tb, n_levels=2), TxDriver("drv", tb, bandwidth_hz=2e10, kind="waveform"),
     ...                   Sampler("smp", tb, phase_samples=4.0))
     >>> _level_disagreements(link)                        # a driver of a waveform reads no levels
     []
-    >>> link.blocks["cdr"] = ClockRecovery("cdr", tb, kp=0.01)
+    >>> link.blocks["cdr"] = DigitalCdr("cdr", tb, kp=0.01)
     >>> _level_disagreements(link)
     ['the through path: tx 2, cdr 4']
     """
-    from linkelf.blocks.receiver import ClockRecovery
+    from linkelf.blocks.clock import ClockRecovery
 
     lanes = [("the through path", [*link.through, *(n for n, b in link.blocks.items() if isinstance(b, ClockRecovery))])]
     lanes += [(f"crosstalk path {a.name}", list(a.blocks)) for a in link.aggressors]
@@ -508,6 +549,34 @@ def _check_channels(job: _Job, profile: Profile, table: BindingTable) -> Paramet
             job.conflict(n, "amplitude_v", want[kind], f"the amplitude of package case {row}",
                          LinkError(f"{n}.amplitude_v is {_text(tx.amplitude_v)}, the sheet's package case {row} gives {_text(want[kind])}"))
     return par
+
+
+#: a sheet's transmitter jitter (Table 93A-1) and the transmitter field that holds it on the sheet's link
+_SHEET_JITTER_FIELDS = (("sigma_RJ", "jitter_rj_ui"), ("A_DD", "jitter_dd_ui"))
+
+
+def _sheet_jitter_held(job: _Job, profile: Profile) -> None:
+    """Mark used a profile's ``sigma_RJ`` and ``A_DD`` (a sheet's transmitter jitter, Table 93A-1) that the through path's transmitter
+    holds at the profile's value (a sheet's link carries them on its transmitter,
+    :func:`~linkelf.system.reference.reference_link`), so they reach a block and leave the record's ``unused``. A transmitter that
+    holds another value leaves the profile's out, and a run of the link says so (JitterNotTakenWarning)."""
+    tx = next((job.link.blocks[n] for n in job.link.through if isinstance(job.link.blocks[n], PamTransmitter)), None)
+    if tx is None:
+        return
+    given = {n.lower(): n for n in profile.parameters}
+    for name, held in _SHEET_JITTER_FIELDS:
+        n = given.get(name.lower())
+        if n is None:
+            continue
+        value = np.ravel(np.asarray(profile.parameters[n].value if profile.parameters[n].value is not None else 0.0, dtype=object))
+        try:
+            value = float(value[0]) if value.size == 1 else None
+        except (TypeError, ValueError):
+            value = None
+        if value is None:
+            continue
+        if _same(float(getattr(tx, held)), value):
+            job.used.add(n)
 
 
 def _measured(link: Link) -> list[str]:
@@ -658,7 +727,9 @@ def configure(link: Link, *profiles: Profile, table: BindingTable = SHEET_BINDIN
     noise_options : mapping, optional
         Keywords of :func:`~linkelf.blocks.noise.place_noise`. Where it gives no ``transfers``, a profile's ``noise_through`` (block
         names, such as a photoreceiver's ``("tia",)``) gives them: noise declared at those blocks' inputs is placed through their
-        transfer curves (a TIA's input-referred current noise through its transimpedance).
+        transfer curves (a TIA's input-referred current noise through its transimpedance). Where it gives no ``section_rules``,
+        the profile's (:func:`linkelf.profiles.design.section_rules`), so a measured TIA's input noise is referred through its
+        section as the run cascades it.
 
     Returns
     -------
@@ -673,6 +744,18 @@ def configure(link: Link, *profiles: Profile, table: BindingTable = SHEET_BINDIN
         recoveries, or on one crosstalk path.
     ValueError
         ``on_conflict`` is neither choice.
+
+    Warns
+    -----
+    JitterDoubleCountWarning
+        The through path's transmitter and sampler hold the same jitter: the same timing source, the same duty-cycle distortion or
+        bounded jitter, or the same pair of lumped figures (:func:`~linkelf.core.noise.jitter.shared_between_clocks`):
+        both are applied, so if it is one clock's jitter it is counted twice. A warning only: nothing is refused or changed.
+    RinDoubleCountWarning
+        A profile's laser RIN (a parameter whose name ends in ``rin_db_per_hz``) is marked as taken from a RIN_xOMA figure
+        (:func:`~linkelf.core.noise.optical.laser.rin_from_xoma`: its source names the figure) and the link holds a
+        :class:`~linkelf.blocks.optical.Reflections` block: the figure was measured with a return loss, so the reflection's noise
+        may be counted twice. A warning only.
 
     Notes
     -----
@@ -730,6 +813,56 @@ def configure(link: Link, *profiles: Profile, table: BindingTable = SHEET_BINDIN
     return _resolved(job, profile, table, noise, noise_options, named=bool(profiles))
 
 
+def _jitter_replaced(link: Link, placed: PlacedNoise) -> list:
+    """What a placement's declared jitter replaced at each clock, as lines of
+    :attr:`ConfigRecord.changes`: a random or dual-Dirac figure the block held that the declared one replaced, and each mechanism
+    of its ``jitter_extra`` replaced by a declared one of its kind (those of other kinds stay). A figure replaced by the same value
+    (a builder that built what it declares) is not a change and is not listed."""
+    out = []
+    for name, fields in placed.fields.items():
+        before, after = link.blocks.get(name), placed.link.blocks.get(name)
+        if before is None or after is None or not hasattr(before, "jitter_rj_ui"):
+            continue
+        for f, what in (("jitter_rj_ui", "random jitter"), ("jitter_dd_ui", "dual-Dirac jitter")):
+            old, new = float(getattr(before, f)), float(getattr(after, f))
+            if f in fields and old and old != new:
+                out.append(f"{name}.{f}: {_text(old)} to {_text(new)} (the declared {what} replaces the block's)")
+        if "jitter_extra" in fields:
+            gone = [lv for lv in before.jitter_extra if lv not in after.jitter_extra]
+            out += [f"{name}.jitter_extra: {lv!r} replaced by the declared {type(lv).__name__}" for lv in gone]
+    return out
+
+
+def _jitter_homes(link: Link) -> None:
+    """Warn where the through path's transmitter and sampler hold the same jitter (the one-home rule): a
+    :class:`~linkelf.blocks.transmitter.JitterDoubleCountWarning` per input held on both
+    (:func:`~linkelf.core.noise.jitter.shared_between_clocks`), at the caller's line. It reads the through path's blocks as they
+    are, listing no block's stages."""
+    from linkelf.core.noise.jitter import shared_between_clocks
+
+    through = [link.blocks[n] for n in getattr(link, "through", ()) if n in link.blocks]
+    tx = next((b for b in through if isinstance(b, PamTransmitter)), None)
+    sampler = next((b for b in through if isinstance(b, Sampler)), None)
+    for text in shared_between_clocks(tx, sampler):
+        warnings.warn(text, JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+
+
+def _rin_homes(link: Link, profile: Profile) -> None:
+    """Warn where a profile's laser RIN is marked as taken from a RIN_xOMA figure and the link reflects light: a
+    :class:`~linkelf.core.noise.optical.laser.RinDoubleCountWarning` per such parameter, naming the reflection blocks."""
+    marked = [name for name, par in profile.parameters.items()
+              if name.endswith("rin_db_per_hz") and rin_from_xoma(getattr(par, "source", ""))]
+    if not marked:
+        return
+    reflections = [name for name, block in link.blocks.items() if type(block).__name__ == "Reflections"]
+    for name in marked if reflections else ():
+        warnings.warn(f"{name}: the laser's RIN is taken from a RIN_xOMA figure ({profile.parameters[name].source}), measured with "
+                      f"a stated optical return loss, so it already holds reflection-induced noise; the link also reflects its light "
+                      f"({', '.join(reflections)}): if that reflection is the one the figure was measured with, its noise is counted "
+                      f"twice. Give the laser's own RIN, or leave the reflection out.",
+                      RinDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+
+
 def _refuse_knob_names(job: _Job, profile: Profile) -> None:
     """A profile names parameters, never knobs, so a dotted name that starts with a block of the link is refused,
     under either ``on_conflict``. Any other name goes on, through the table or to ``unused``."""
@@ -754,9 +887,14 @@ def _resolved(job: _Job, profile: Profile, table: BindingTable, noise, noise_opt
             noise_options = {**(noise_options or {}),
                              "transfers": {n: job.link.blocks[n].transfer for n in through if n in job.link.blocks}}
         with job.step():
-            placed = place_noise(job.link, noise, **(noise_options or {}))
+            # a measured TIA's input noise is referred through its section as the run cascades it
+            placed = place_noise(job.link, noise, **{"section_rules": section_rules(profile), **(noise_options or {})})
+            replaced = _jitter_replaced(job.link, placed)
             job.link = placed.link
             job.changes += [f"noise {row['source_id']} at {row['node']}: {row['how']}" for row in placed.record]
+            job.changes += replaced
+    _jitter_homes(job.link)
+    _rin_homes(job.link, profile)
     settled = _settle_gain_controls(job)
     _check_adc_range(job, profile)
     _check_banks(job, profile)
@@ -765,6 +903,7 @@ def _resolved(job: _Job, profile: Profile, table: BindingTable, noise, noise_opt
         job.link.check_section_ends(spans)
     _bind(job, profile, table)
     sheet = _check_channels(job, profile, table)
+    _sheet_jitter_held(job, profile)
     _ac_coupling(job, profile, table)
     space = None
     with job.step():
@@ -780,6 +919,10 @@ def _resolved(job: _Job, profile: Profile, table: BindingTable, noise, noise_opt
         anchor = ffe_anchor_from_profile(profile)
     with job.step():
         about = profile_record(profile)
+    tables = ()
+    with job.step():
+        tables = tuple(DeviceTableUse(*t) for t in _devices.tables_used(profile))     # each table loaded once
+        job.used |= set(_devices.rows_read(profile))
     if job.problems:
         raise ConfigureError(job.problems)
     options = EngineOptions(n_levels=n_levels, section_rules=rules, tap_rules=tap_rules_from_profile(profile), ffe_anchor=anchor,
@@ -787,7 +930,8 @@ def _resolved(job: _Job, profile: Profile, table: BindingTable, noise, noise_opt
     done = dataclasses.replace(job.link, aggressors=list(job.link.aggressors), routes=list(job.link.routes), edits=edits)
     unused = tuple(n for n in dict.fromkeys((*profile.parameters, *profile.limits)) if n.lower() not in _READ and n not in job.used)
     record = ConfigRecord(names=about.names if named else (), annex=about.annex, methods=about.methods, overrides=about.overrides,
-                          noise_set=about.noise_set, changes=tuple(job.changes), unused=unused, digest=_digest(done, options, space))
+                          noise_set=about.noise_set, changes=tuple(job.changes), unused=unused, digest=_digest(done, options, space),
+                          device_tables=tables)
     return ConfiguredLink(done, space, options, {} if sheet is None else reference_options(sheet), record, placed, settled, profile if named else None)
 
 
@@ -804,13 +948,6 @@ def at_settings(conf: ConfiguredLink, settings: Mapping[str, object]) -> Configu
     -------
     ConfiguredLink
         Its record's digest is of these settings, and the rest of its record is the configuration's.
-
-    Warns
-    -----
-    UserWarning
-        A setting turns a transmitter's jitter on or off while the sampler keeps its phase: the jittered hold's delay
-        (:attr:`PamTransmitter.delay_samples <linkelf.blocks.transmitter.PamTransmitter.delay_samples>`, half a UI by default) moves
-        and the sampler does not (:meth:`Link.with_settings <linkelf.blocks.link.Link.with_settings>`).
     """
     link = conf.link.with_settings(settings)
     return dataclasses.replace(conf, link=link, record=dataclasses.replace(conf.record, digest=_digest(link, conf.engine, conf.space)))

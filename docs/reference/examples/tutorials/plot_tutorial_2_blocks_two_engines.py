@@ -48,6 +48,8 @@ def rx_noise(sigma_v):
 
 
 tx = PamTransmitter("tx", tb, n_levels=2, amplitude_v=0.4, ffe_taps=(-0.1, 0.9), jitter_rj_ui=0.01)
+# No clock recovery follows this transmitter's jitter, so each run of this link says so with an UntrackedJitterWarning:
+# the run counts all of the jitter, its slow part too, as a receiver without a clock recovery would see it.
 trace = BoardNetwork("trace", 300.0, 100.0, [0.0, 3.8206e-4, 9.5909e-5], 5.79e-3)
 ctle = Ctle("ctle", tb, CtleStage(F_B / 4, F_B / 4, F_B, tuple(np.arange(-12.0, 1.0, 1.0))), index=6)
 arrival = tx.delay_samples + round(trace.length_mm * trace.tau_ns_per_mm * 1e-9 / tb.dt_s)    # the trace's delay, in samples

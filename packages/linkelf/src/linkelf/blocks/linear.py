@@ -79,6 +79,27 @@ class RationalFilter(Block):
     filters a pulse with this block's own sections whatever the rule, as the time domain runs it (to 1e-15 of the
     pulse's peak), and a noise through it by its analytical form, the same as the sections to within the rule's error
     up to the band where the noise is (a noise flat to f_b within 1.5 % on a pole at 0.4 f_b with every rule at 8 samples per UI).
+
+    **What the bilinear transform costs.** The default rule maps the analog frequency f to (fs / pi) tan(pi f / fs) with no
+    prewarping, so the filter the samples run is the analog one read at a frequency a little higher: its corner sits low by
+    about (pi f_c / fs)^2 / 3 of itself, and the error grows with f and falls four times with each doubling of the samples per
+    UI. Every rational block runs it this way (this one, a :class:`~linkelf.blocks.analog.Tia`'s pole, a
+    :class:`~linkelf.blocks.analog.TxDriver`'s response, a photodiode's pole) but the :class:`~linkelf.blocks.analog.Ctle`,
+    which prewarps at f_b / 2 by default. For one pole, the worst gain error up to f_b / 2 (up to f_b in brackets), from
+    :func:`~linkelf.core.operators.sampled_filters.discretization_error`:
+
+    ===================  =================  =================  =================  =================
+    pole at              8 samples per UI   16                 32                 64
+    ===================  =================  =================  =================  =================
+    0.5 f_b              0.057 dB (0.38)    0.014 dB (0.090)   0.004 dB (0.022)   0.001 dB (0.006)
+    0.75 f_b             0.035 dB (0.30)    0.009 dB (0.072)   0.002 dB (0.018)   0.001 dB (0.004)
+    1.0 f_b              0.023 dB (0.24)    0.006 dB (0.057)   0.001 dB (0.014)   0.000 dB (0.003)
+    ===================  =================  =================  =================  =================
+
+    The phase error up to f_b / 2 is 0.37 degrees at 8 samples per UI and 0.09 at 16 for the pole at 0.5 f_b. A higher-order
+    filter adds its sections' errors. :meth:`discretization_note` gives this filter's own figures, and a time-domain run with
+    jitter notes the worst of its link's in its provenance. Where it matters, give ``discretization="prewarp"``
+    with ``f_match_hz``, or run more samples per UI.
     """
 
     name: str

@@ -13,3 +13,4 @@ linkelf.blocks.noise
    PlacedNoise
    place_noise
    SineInterferer
+   BlockNoiseNotTakenWarning

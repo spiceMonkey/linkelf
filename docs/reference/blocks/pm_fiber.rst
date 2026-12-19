@@ -116,12 +116,9 @@ Engine views
 polarization-dependent, so :func:`~linkelf.system.config.configure` gives the link two components. The delay's samples are
 carried across chunks. It observes ``"power_w"``.
 
-**Statistical engine.** An optical link is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the block runs in a noiseless
-pass of the time-domain engine, and the laser's noise riding on the field crosses it as the field does: the block's own code runs on an
-impulse in each component, its delay and coupling included, and each component's term is summed before the variance. A
-random birefringent phase is the pass's own draw there too. The linearized screen takes it the same way at the mean field:
-its delay and coupling between the components, which make the delayed and the prompt field interfere at a polarizer, turn the
-laser's phase noise into intensity noise there too.
+**Statistical engine.** An optical link's curves are not linear (the modulator's, the photodiode's square law), so the statistical
+engine refuses it, its message naming the curved blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`); there the laser's noise riding on the field crosses the block as the field does, its delay and coupling
+between the components turning the laser's phase noise into intensity noise at a polarizer.
 
 **Linear view.** None: a Jones matrix has no one-component response.
 

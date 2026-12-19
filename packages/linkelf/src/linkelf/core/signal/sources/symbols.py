@@ -9,7 +9,8 @@ stage; the statistical engine's results depend on them and they stay as they are
 49-9): each step's output is the new feedback bit, stage S0 is loaded with it, and PRBS31 inverts it. They reproduce the
 worked examples of 802.3-2022 120.5.11.2.1 and 120.5.11.2.2, IEEE's published SSPRQ sequence (120.5.11.2.3), and the
 transitions of 802.3ck-2022 Table 162-13 (PRBS9Q). :func:`square_wave` is the square wave test pattern of 120.5.11.2.4 (PAM4)
-and 120.5.11.1.3 (NRZ), which has no register.
+and 120.5.11.1.3 (NRZ), which has no register. :func:`sspr` is the NRZ short stress pattern random of OIF-CEI-04.0 Annex 2.D.2,
+built from PRBS28 blocks whose seeds are sent first.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ import numpy as np
 
 __all__ = ["PAM4_LEVELS", "PRBS9_TAPS", "PRBS13_TAPS", "PRBS31_TAPS", "PRBS13Q_SEED", "SSPRQ_SECTIONS", "LfsrChunk",
            "PatternChunk", "lfsr_chunk", "gray_symbols", "prbs_stream_init", "prbs_stream_chunk", "first_run_index",
-           "lfsr_feedback_bits", "prbs9q", "prbs13q", "prbs31q", "ssprq", "SQUARE_WAVE_RUN", "square_wave"]
+           "lfsr_feedback_bits", "prbs9q", "prbs13q", "prbs31q", "ssprq", "SQUARE_WAVE_RUN", "square_wave", "PRBS28_TAPS",
+           "SSPR_SEEDS", "SSPR_BLOCK_BITS", "SSPR_CID_BITS", "prbs28_block", "sspr"]
 
 PAM4_LEVELS = np.array([-1.0, -1.0 / 3, 1.0 / 3, 1.0])
 """Normalized PAM4 levels of symbols 0 to 3."""
@@ -44,6 +46,19 @@ section."""
 SQUARE_WAVE_RUN = 8
 """Symbols in each half of the square wave test pattern (802.3-2022 120.5.11.1.3 and 120.5.11.2.4): eight of the top symbol,
 then eight zeros."""
+
+PRBS28_TAPS = np.array([28, 25])
+"""Feedback stages (1-based) of PRBS28, polynomial x^28 + x^25 + 1 (OIF-CEI-04.0 Annex 2.D.2: taps 25 and 28)."""
+
+SSPR_SEEDS = (0x0080080, 0xFFFFFFF)
+"""The PRBS28 seeds of SSPR's blocks 1 and 3 (OIF-CEI-04.0 Annex 2.D.2), sent first, the most significant bit first."""
+
+SSPR_BLOCK_BITS = 5437
+"""Bits in each of SSPR's PRBS28 blocks (1 and 3); its differentially encoded block 4 has 3 fewer, or as many in the annex's
+32,768-bit option."""
+
+SSPR_CID_BITS = 73
+"""Bits in SSPR's consecutive-identical-digits block (block 2): a one, then 72 zeros."""
 
 
 class LfsrChunk(NamedTuple):
@@ -420,3 +435,86 @@ def square_wave(n_symbols=2 * SQUARE_WAVE_RUN, *, n_levels=4):
         raise ValueError("n_symbols must not be negative")
     period = np.r_[np.full(SQUARE_WAVE_RUN, int(n_levels) - 1), np.zeros(SQUARE_WAVE_RUN, dtype=int)]
     return np.resize(period, int(n_symbols))
+
+
+# ------------------------------------------------------------------ OIF's NRZ short stress pattern
+
+def prbs28_block(seed, n_bits):
+    """``n_bits`` of PRBS28 (x^28 + x^25 + 1) as OIF-CEI-04.0 Annex 2.D.2 draws SSPR's blocks: the 28 bits of the seed first,
+    its most significant bit first, then each bit the XOR of the bits 25 and 28 before it.
+
+    That is IEEE 802.3's form of the register (:func:`lfsr_feedback_bits`) started from the seed with its least significant
+    bit in stage S0 (the newest bit), its output preceded by the seed itself.
+
+    Parameters
+    ----------
+    seed : int
+        28 bits, not 0.
+    n_bits : int
+
+    Returns
+    -------
+    numpy.ndarray
+        Bits (int8).
+
+    Examples
+    --------
+    The opening of SSPR's block 1 (seed 0x0080080): 8 zeros, a one, 11 zeros, a one, 12 zeros, a one.
+
+    >>> "".join(map(str, prbs28_block(0x0080080, 35)))
+    '00000000100000000000100000000000010'
+    """
+    v, n = int(seed), int(n_bits)
+    if not 0 < v < (1 << 28):
+        raise ValueError(f"a PRBS28 seed is 28 bits and not 0, not {seed!r}")
+    if n < 0:
+        raise ValueError("n_bits must not be negative")
+    head = np.array([(v >> (27 - i)) & 1 for i in range(28)], dtype=np.int8)
+    if n <= 28:
+        return head[:n].copy()
+    tail = lfsr_feedback_bits([(v >> i) & 1 for i in range(28)], PRBS28_TAPS, n - 28).bits
+    return np.r_[head, tail].astype(np.int8)
+
+
+def _differential(bits):
+    """Annex 2.D.2's encoding of block 4: a zero changes the output, a one keeps it; the output before the first bit is 0."""
+    return (np.cumsum(1 - np.asarray(bits, dtype=np.int64)) & 1).astype(np.int8)
+
+
+def sspr(n_bits=None, *, long=False):
+    """SSPR, the short stress pattern random of OIF-CEI-04.0 Annex 2.D.2: an NRZ pattern whose baseline wander and clock
+    content stress a link at least as much as 10,000 years of random bits.
+
+    Eight blocks: block 1 is :data:`SSPR_BLOCK_BITS` bits of PRBS28 from seed 0x0080080 (:func:`prbs28_block`); block 2 a one
+    then 72 zeros; block 3 as many bits of PRBS28 from seed 0xFFFFFFF; block 4 block 1 without its last 3 bits, differentially
+    encoded (a zero changes the output, a one keeps it, from an output of 0); blocks 5 to 8 the inverse of blocks 1 to 4.
+    32,762 bits in all, half of them ones, its longest run the 72 zeros of block 2 (and their 72 ones in block 6). ``long``
+    gives the annex's 32,768-bit option for test equipment: blocks 4 and 8 encode the whole of block 1.
+
+    Parameters
+    ----------
+    n_bits : int, optional
+        One period by default; more repeats it, fewer cuts it.
+    long : bool, default False
+        The 32,768-bit option.
+
+    Returns
+    -------
+    numpy.ndarray
+        Bits (int).
+
+    Examples
+    --------
+    >>> s = sspr()
+    >>> s.size, int(s.sum()), sspr(long=True).size
+    (32762, 16381, 32768)
+    >>> "".join(map(str, s[2 * 5437 + 73:2 * 5437 + 73 + 20]))      # block 4 opens
+    '10101010010101010101'
+    """
+    b1 = prbs28_block(SSPR_SEEDS[0], SSPR_BLOCK_BITS)
+    b2 = np.r_[1, np.zeros(SSPR_CID_BITS - 1)].astype(np.int8)
+    b3 = prbs28_block(SSPR_SEEDS[1], SSPR_BLOCK_BITS)
+    b4 = _differential(b1 if long else b1[:-3])
+    half = np.concatenate([b1, b2, b3, b4]).astype(int)
+    period = np.r_[half, 1 - half]
+    return period if n_bits is None else np.resize(period, int(n_bits))

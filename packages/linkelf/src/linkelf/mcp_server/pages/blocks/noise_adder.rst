@@ -86,7 +86,10 @@ This block is the noise: ``noise`` is what it declares and what it realizes. Wha
 - **The slicer** (``shaping`` ``"unity"`` or a declared filter): a ``"samples"`` adder, white per UI with the source's
   slicer RMS. The correlation between UIs is not modelled, as in the standard's slicer-referred noise.
 - **Timing at a clock** (``Node(block, "clock")``): no adder. The block's jitter fields are set to the declared values.
-- **Input-referred** sources of a block in ``transfers`` are referred to its output. Current sources must be.
+- **Input-referred** sources of a block in ``transfers`` are referred to its output. Current sources must be. The noise then does
+  not pass through the block: its density is multiplied by the magnitude squared of the block's own response and a stream of
+  that shape is added after the block, so the block's pole shapes it but a transfer curve on the block does not act on it (a
+  :doc:`Tia <tia>`'s input-referred noise is that of its small-signal gain, not compressed with the signal).
 - **Coherence** between sources at one node is realized. Between sources at different nodes it is an error.
 
 The placement finds the slicer as the first decision block after the sampler, a :doc:`DecisionFeedback <decision_feedback>`

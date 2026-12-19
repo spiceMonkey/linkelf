@@ -1,0 +1,8 @@
+# Spurs of the stand-in LC PLL output (carrier 26.5625 GHz), kept apart from the noise curve.
+# Columns: offset from the carrier in Hz, level of one sideband in dBc (a line, not a density).
+# Pass to PhaseNoiseProfile.from_file(..., spurs=[(156.25e6, -65.0)]); the package turns each into a tone of
+# beta = 2 * 10^(P / 20) rad peak (spur_jitter).
+# Provenance: an assumption, -65 dBc within the range of published SerDes PLLs, -50 to -75 dBc scaled.
+# Illustrative: a stand-in built from published examples, not a measured part.
+offset_hz,level_dBc
+156.25e6,-65.0    # A  reference spur at the 156.25 MHz reference offset (assumption, see above)

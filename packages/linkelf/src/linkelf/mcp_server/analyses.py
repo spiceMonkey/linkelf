@@ -14,46 +14,59 @@ analyses as any link, at its settings, and no result is a COM figure or a verdic
      - the package's function, by link
    * - ``ber``
      - statistical
-     - :func:`~linkelf.system.run.run_system` on a reference design's link (its profile's own receiver search first, unless
+     - :func:`~linkelf.system.run.run_system` on the electrical NRZ reference link (its profile's own receiver search first, unless
        ``settings_from`` names a run's settings, :class:`~linkelf.engines.base.NoSearch`); on a link of blocks or a link a standard's
        sheet configured, the engine's own run at the link's settings, :meth:`StatisticalEngine.run
-       <linkelf.engines.statistical.engine.StatisticalEngine.run>` on the configured link (the walk, or the pattern path where a curve
-       is not linear; never a sheet's search), and on a linear link of two levels :func:`~linkelf.system.link_analysis.walk_ber` of
-       its walk
+       <linkelf.engines.statistical.engine.StatisticalEngine.run>` on the configured link (the walk; never a sheet's search), and on a
+       linear link of equally spaced levels :func:`~linkelf.system.link_analysis.walk_ber` of its walk. The statistical engine judges linear
+       links: a link with a curve that is not linear, every optical design's among them, runs in the time domain
    * - ``ber``
      - time_domain
      - :func:`~linkelf.system.run.run_system` with the time-domain engine: errors counted over ``n_symbols``, with their 99 %
-       interval; with a :class:`~linkelf.core.types.Stimulus` on a link of blocks or a sheet's link
+       interval (an optical design's receiver search counts its candidates first); with a :class:`~linkelf.core.types.Stimulus` on a
+       link of blocks or a sheet's link
    * - ``sensitivity``
-     - statistical
+     - time_domain
      - :func:`~linkelf.system.link_analysis.optical_sensitivity` on the optical designs' links: the receiver sensitivity (OMA at the
-       target) and the power margin
+       target) and the power margin, counted (the optical NRZ reference link's 1e-12 by extrapolation from counted points); where the
+       design names a TDEC profile, the sensitivity against that profile's limit (:func:`~linkelf.system.tdec.judge_sensitivity`)
    * - ``tdecq``
      - time_domain
      - :func:`~linkelf.system.tdecq.run_tdecq` on a design's transmitter (``options`` ``{"part": "transmitter"}``) through the test
-       its profile names (the pluggable's: 100GBASE-DR)
+       its profile names (the 100G pluggable's: 100GBASE-DR; the 200G silicon-photonics pluggable's: 800GBASE-DR4)
+   * - ``tdec``
+     - time_domain
+     - :func:`~linkelf.system.tdec.run_tdec` on the micro-ring co-packaged NRZ design's transmitter (the same option) through the
+       test its profile names (the OCI's), RIN_OMA with the test's reflector at its phases
+       (:func:`~linkelf.system.tdec.rin_test_links`) unless ``rin_test`` is false
    * - ``jitter_transfer``, ``jitter_tolerance``
      - either
      - :func:`~linkelf.system.link_analysis.link_jitter_transfer` and :func:`~linkelf.system.link_analysis.link_jitter_tolerance` on
-       the links with a clock recovery (the two NRZ reference links), the tolerance against the profile's mask
+       the links with a clock recovery (the two NRZ reference links), the tolerance against the profile's mask; the transfer on the
+       micro-ring link too, at the frequencies ``f_hz`` gives
 
 Any other pairing is refused with what to run instead. Before a job is queued, a link the engine would refuse is refused with the
 engine's own reasons (:func:`~linkelf.mcp_server.checks.engine_checks`, as ``check_link`` reads them).
 
-**Memory classes** (:func:`memory_class`, the classes of :data:`~linkelf.mcp_server.jobs.MEMORY_GB`): heavy for the pluggable's
-statistical runs while its link carries the transmitter's jitter or the laser's noise (its full-model run held 9.0 GB as a job, 8.3 GB
-called directly; with the jitter alone 5.3 GB; with neither 2.9 GB, light), for a pattern walk of a link of blocks that carries either
-(taken as the pluggable's, none measured), and for a time-domain count longer than :data:`TD_HEAVY_SYMBOLS` symbols, what it keeps growing with
-its length; light for everything else (the electrical NRZ link's runs under 0.4 GB, the optical NRZ link's up to 2.1 GB, a walk
-through the pulse, the walk of a sheet's link at its settings up to 2.5 GB, TDECQ 0.6 GB, and the jitter sweeps, which run one count or
-one walk at a time). The queue holds each job to its class (:mod:`~linkelf.mcp_server.jobs`). No analysis runs a search over every
-point a sheet permits (:class:`~linkelf.engines.base.GridSearch` evaluates them all at once, beyond a heavy job on a sheet's link).
+**Memory classes** (:func:`memory_class`, the classes of :data:`~linkelf.mcp_server.jobs.MEMORY_GB`): heavy for a time-domain count
+longer than :data:`TD_HEAVY_SYMBOLS` symbols, what it keeps growing with its length; on the micro-ring link for every ``ber``,
+``sensitivity`` and ``jitter_transfer`` (its run with its receiver's search held :data:`MRM_PEAK_GB` GB), and for ``tdec`` on its
+transmitter above :data:`TDEC_SAMPLES_PER_UI` samples per UI, whose memory and time grow with the grid; light for everything else: the electrical NRZ
+link's runs under 0.4 GB, a walk through the pulse, the walk of a sheet's link at its settings up to 2.5 GB, the other optical designs'
+time-domain runs (each count one at a time, its receiver's search and its sensitivity's trials too; the optical NRZ
+reference link's run with its search, its loop's S-curve and its count held :data:`NRZ_OPTICAL_PEAK_GB` GB called directly, light),
+TDECQ 0.6 GB (the silicon-photonics pluggable's 0.7 GB), TDEC :data:`MRM_TX_PEAK_GB` GB on its profile's grid,
+and the NRZ reference links' jitter sweeps, which run one count or one walk at a time. The queue
+holds each job to its class (:mod:`~linkelf.mcp_server.jobs`). No analysis runs a search over every point a sheet permits
+(:class:`~linkelf.engines.base.GridSearch` evaluates them all at once, beyond a heavy job on a sheet's link).
 
 **Estimates** (:func:`estimate`): first the timings measured on this machine and kept in the workspace, the median of the last runs
 of the same key (the analysis, the engine, the link's kind and model, whether it searches, the symbols or frequencies it runs);
 otherwise the package's table (:data:`TIMINGS`), timings measured when this version was built on an arm64 laptop with 16 GB, or stated in
 the package's own notes, combined by what the run does (its receiver's search, its walk, its symbols, its frequencies, its trials);
-where neither gives a basis, none, and the run starts only with ``accept_cost``.
+where neither gives a basis, none, and the run starts only with ``accept_cost``. The two pluggables are one kind of link, each with
+its own timings (the 200G silicon-photonics pluggable's under ``siph_pluggable`` and ``siph_pluggable_tx``), keyed so in the
+measured runs too.
 
 **The snippet** (:func:`snippet`) is the Python that reruns a job without the server: it reads the link's spec from the workspace,
 makes the profile again and calls the same function with the same arguments. The worker runs exactly that text, so a result and its
@@ -70,21 +83,41 @@ __all__ = ["ANALYSES", "ENGINES", "KINDS", "TD_HEAVY_SYMBOLS", "TIMINGS", "link_
            "execute", "ANALYSIS"]
 
 #: the analyses ``run`` takes, with the engines each runs in
-ANALYSES = {"ber": ("statistical", "time_domain"), "sensitivity": ("statistical",),
-            "tdecq": ("time_domain",), "jitter_transfer": ("statistical", "time_domain"),
+ANALYSES = {"ber": ("statistical", "time_domain"), "sensitivity": ("time_domain",),
+            "tdecq": ("time_domain",), "tdec": ("time_domain",), "jitter_transfer": ("statistical", "time_domain"),
             "jitter_tolerance": ("statistical", "time_domain")}
 #: the engines
 ENGINES = ("statistical", "time_domain")
 #: the kinds of link (:func:`link_kind`)
-KINDS = ("reference", "nrz", "nrz_optical", "pluggable", "pluggable_tx", "blocks")
+KINDS = ("reference", "nrz", "nrz_optical", "pluggable", "pluggable_tx", "mrm", "mrm_tx", "blocks")
 #: a time-domain count longer than this, in symbols, is heavy
 TD_HEAVY_SYMBOLS = 8_000_000
+#: the peak memory of the optical designs' time-domain runs with their receiver's search, GB, measured called directly on the machine
+#: this version was built on : each is light
+NRZ_OPTICAL_PEAK_GB, PLUGGABLE_PEAK_GB, SIPH_PEAK_GB = 0.71, 1.13, 1.47
+#: the micro-ring link's: its time-domain runs with their search, and TDEC of its transmitter on its profile's grid of
+#: :data:`TDEC_SAMPLES_PER_UI` samples per UI, with the RIN test's reflector and without
+MRM_PEAK_GB, MRM_TX_PEAK_GB, MRM_TX_BARE_PEAK_GB = 3.53, 2.0, 1.18
+#: the samples per UI TDEC's memory and time were measured at; both are taken in proportion to the grid (at 128 a run held 3.84 GB and
+#: took 439 s, 4 GB and 486 s in proportion), and a finer grid is a heavy job
+TDEC_SAMPLES_PER_UI = 64
 
 #: the kinds the estimates and the memory classes are keyed by: what was measured, by the profile a link was built from
-_DESIGN_KIND = {"nrz-25g-reference": "nrz", "nrz-optical-reference": "nrz_optical", "pam4-100g-pluggable": "pluggable"}
-_PROFILE = {"nrz": ("linkelf.profiles.nrz_reference", "nrz_reference_profile"),
-            "nrz_optical": ("linkelf.profiles.nrz_reference", "nrz_optical_reference_profile"),
-            "pluggable": ("linkelf.profiles.pam4_pluggable", "pam4_pluggable_profile")}
+_DESIGN_KIND = {"nrz-25g-reference": "nrz", "nrz-optical-reference": "nrz_optical", "pam4-100g-pluggable": "pluggable",
+                "pam4-200g-siph-pluggable": "pluggable", "nrz-200g-mrm-cpo": "mrm"}
+#: the kinds whose design builds its transmitter alone, for its transmitter's test: ``<kind>_tx``
+_WITH_TRANSMITTER = ("pluggable", "mrm")
+#: the designs' links a run searches the receiver of, unless ``settings_from`` names a run's settings
+_SEARCHED = ("nrz", "nrz_optical", "pluggable", "mrm")
+#: each design's profile, by its name: the module and the function that make it
+_PROFILE = {"nrz-25g-reference": ("linkelf.profiles.nrz_reference", "nrz_reference_profile"),
+            "nrz-optical-reference": ("linkelf.profiles.nrz_reference", "nrz_optical_reference_profile"),
+            "pam4-100g-pluggable": ("linkelf.profiles.pam4_pluggable", "pam4_pluggable_profile"),
+            "pam4-200g-siph-pluggable": ("linkelf.profiles.siph_pluggable", "siph_pluggable_profile"),
+            "nrz-200g-mrm-cpo": ("linkelf.profiles.mrm_cpo_nrz", "mrm_cpo_nrz_profile")}
+#: a design that shares its kind with another but has its own timings: by its profile id, the key its kind's timings
+#: and this machine's measured runs are read under
+_TIMING_KIND = {"design/pam4-200g-siph-pluggable": {"pluggable": "siph_pluggable", "pluggable_tx": "siph_pluggable_tx"}}
 _TD_DEFAULT_SYMBOLS = 1_000_000
 
 #: the package's table of timings, seconds, measured on the machine this version was built on (an arm64 laptop with 16 GB, one run
@@ -94,22 +127,24 @@ _TD_DEFAULT_SYMBOLS = 1_000_000
 TIMINGS = {
     "nrz": {"search_s": 59.9, "walk_s": {"model": 0.7}, "td_s_per_msym": {"model": 8.2},
             "jitter_transfer_s": {"statistical": 0.7}, "jitter_tolerance_s_per_f": {"statistical": 23.5}},
-    "nrz_optical": {"search_s": 127.2, "walk_s": {"model": 10.1}, "td_s_per_msym": {"model": 7.3}, "sensitivity_s": 53.0},
-    "pluggable": {"search_s": 77.4, "walk_s": {"quiet": 4.3, "jitter": 94.8, "full": 265.0},
-                  "td_s_per_msym": {"quiet": 4.1, "jitter": 6.4, "full": 6.4},
-                  "trials": {"quiet": 7, "jitter": 5, "full": 5}, "trial_s": {"quiet": 3.4, "jitter": 94.8, "full": 264.0}},
-    "pluggable_tx": {"tdecq_s": 26.7},
+    # the optical designs in the time domain at 32 samples per UI: their receiver's search counted at a stressed
+    # point, a count per million symbols at the design point, and the sensitivity's counted trials; the optical NRZ link's search
+    # includes its loop's S-curve and the extrapolation to its target (383 s and 75 s), which its every run makes, and its
+    # sensitivity is that extrapolation, no further run
+    "nrz_optical": {"search_s": 458.4, "td_s_per_msym": {"model": 11.2}, "sensitivity_s": 0.0},
+    "pluggable": {"search_s": 110.0, "td_s_per_msym": {"model": 10.7}, "sensitivity_s": 7.4},
+    # TDECQ on the profiles' TDECQ grid, 64 samples per UI (26.7 s and 35.5 s at 32)
+    "pluggable_tx": {"tdecq_s": 82.3},
+    "siph_pluggable": {"search_s": 84.7, "td_s_per_msym": {"model": 9.1}, "sensitivity_s": 9.7},
+    "siph_pluggable_tx": {"tdecq_s": 168.0},
+    # the micro-ring co-packaged link on its 2.5D crossing at 32 samples per UI, and TDEC on the profile's TDEC grid (64): the two
+    # patterns, then RIN_OMA with the test's reflector at eight phases
+    "mrm": {"search_s": 896.4, "td_s_per_msym": {"model": 126.0}, "sensitivity_s": 612.8,
+            "jitter_transfer_s_per_f": 228.5},
+    "mrm_tx": {"tdec_s": 37.3, "rin_test_s": 205.1},
 }
 #: where an entry of :data:`TIMINGS` does not come from a run measured when this version was built, what it comes from
-TIMING_NOTES = {
-    "pluggable.walk_s.full": "the package's notes: a pattern walk of the full model takes 240 to 290 s, about 264 s a trial",
-    "pluggable.trials.full": "the package's notes: five trials on the full model",
-    "pluggable.trials.quiet": "the package's notes: seven trials in 24 s with the jitter and the laser's noise off",
-    "pluggable.trial_s.full": "the package's notes: about 264 s a trial on the full model",
-    "pluggable.trial_s.quiet": "the package's notes: seven trials in 24 s",
-    "pluggable.trials.jitter": "taken as the full model's five trials, none measured with the jitter alone",
-    "pluggable.td_s_per_msym.jitter": "measured on the full model, none with the jitter alone",
-}
+TIMING_NOTES: dict = {}
 #: the jitter sweeps' frequencies by default (:func:`~linkelf.system.link_analysis.link_jitter_tolerance`: seven)
 _JTOL_DEFAULT_F = 7
 #: a worker's own time, seconds: its start, its imports and its result written, measured on a link of three blocks (a workspace's
@@ -126,8 +161,8 @@ def link_kind(record: dict) -> str:
         return "reference"
     if base["kind"] == "profile":
         kind = _DESIGN_KIND[ref["name"]]
-        if kind == "pluggable" and base.get("options", {}).get("part") == "transmitter":
-            return "pluggable_tx"
+        if kind in _WITH_TRANSMITTER and base.get("options", {}).get("part") == "transmitter":
+            return f"{kind}_tx"
         return kind
     return "blocks"
 
@@ -141,33 +176,48 @@ def _model(link) -> str:
 
 
 def _laser_noise(link) -> bool:
-    return any((getattr(b, "linewidth_hz", 0) or 0) > 0 or getattr(b, "rin_db_per_hz", None) is not None for b in link.blocks.values())
+    return any((getattr(b, "linewidth_hz", 0) or 0) > 0 or getattr(b, "rin_db_per_hz", None) is not None
+               or getattr(b, "phase_noise", None) is not None for b in link.blocks.values())
 
 
 def _tx_jitter(link) -> bool:
     return any(bool(getattr(b, "has_jitter", False)) for b in link.blocks.values() if type(b).__name__ == "PamTransmitter")
 
 
-def _by_patterns(link) -> bool:
-    from linkelf.engines.statistical.patterns import by_patterns
-
-    return bool(by_patterns(link))
-
-
 # ------------------------------------------------------------------ the plan: what a job runs
 
 def _refuse_pairing(analysis: str, engine: str, kind: str) -> None:
-    where = {"sensitivity": "the optical reference designs (design/nrz-optical-reference, design/pam4-100g-pluggable)",
-             "tdecq": "the pluggable's transmitter (create_link from='profile', profile design/pam4-100g-pluggable, options "
-                      "{'part': 'transmitter'})",
-             "jitter_transfer": "the NRZ reference links (design/nrz-25g-reference, design/nrz-optical-reference)",
+    where = {"sensitivity": "the optical reference designs (design/nrz-optical-reference, design/pam4-100g-pluggable, "
+                            "design/pam4-200g-siph-pluggable, design/nrz-200g-mrm-cpo)",
+             "tdecq": "a pluggable's transmitter (create_link from='profile', profile design/pam4-100g-pluggable or "
+                      "design/pam4-200g-siph-pluggable, options {'part': 'transmitter'})",
+             "tdec": "an NRZ design's transmitter (create_link from='profile', profile design/nrz-200g-mrm-cpo, options {'part': "
+                     "'transmitter'})",
+             "jitter_transfer": "the NRZ reference links (design/nrz-25g-reference, design/nrz-optical-reference), and, in the time "
+                                "domain at frequencies given (f_hz), design/nrz-200g-mrm-cpo's link",
              "jitter_tolerance": "the NRZ reference links (design/nrz-25g-reference, design/nrz-optical-reference)",
              "ber": "a reference design's link, a link of blocks or a sheet's link"}
+    # what another analysis judges is said first, whatever engine was asked for
+    if analysis == "ber" and kind == "mrm_tx":
+        raise ToolError("the micro-ring link's transmitter alone ends in light, with no receiver: judge it by analysis='tdec', or run "
+                        "the link end to end (options {'part': 'link'})")
+    if analysis == "tdecq" and kind in ("mrm", "mrm_tx"):
+        raise ToolError("TDECQ is the test of a PAM4 transmitter and the micro-ring link sends NRZ: run analysis='tdec' on its "
+                        "transmitter (options {'part': 'transmitter'})")
+    if analysis == "tdec" and kind in ("pluggable", "pluggable_tx"):
+        raise ToolError("TDEC is the test of an NRZ transmitter and the pluggable sends PAM4: run analysis='tdecq' on its transmitter "
+                        "(options {'part': 'transmitter'})")
+    if analysis == "jitter_tolerance" and kind == "mrm":
+        raise ToolError(f"{analysis} runs on {where[analysis]}: the micro-ring link's profile holds no jitter mask to judge it against; "
+                        "jitter_transfer (f_hz given) reads its loop's transfer")
     if engine not in ANALYSES[analysis]:
         raise ToolError(f"{analysis} runs with engine={' or '.join(repr(e) for e in ANALYSES[analysis])}, not {engine!r}")
-    ok = {"ber": ("nrz", "nrz_optical", "pluggable", "blocks", "reference"),
-          "sensitivity": ("nrz_optical", "pluggable"), "tdecq": ("pluggable_tx",), "jitter_transfer": ("nrz", "nrz_optical"),
-          "jitter_tolerance": ("nrz", "nrz_optical")}[analysis]
+    if engine == "statistical" and kind in _CURVED_KINDS:
+        raise ToolError(f"{_KIND_WORDS[kind]} has curves that are not linear, and the statistical engine judges linear links only: "
+                        f"run {analysis} with engine='time_domain'")
+    ok = {"ber": ("nrz", "nrz_optical", "pluggable", "mrm", "blocks", "reference"),
+          "sensitivity": ("nrz_optical", "pluggable", "mrm"), "tdecq": ("pluggable_tx",), "tdec": ("mrm_tx",),
+          "jitter_transfer": ("nrz", "nrz_optical", "mrm"), "jitter_tolerance": ("nrz", "nrz_optical")}[analysis]
     if analysis == "ber" and kind == "pluggable_tx":
         raise ToolError("the pluggable's transmitter alone ends in light, with no receiver: judge it by analysis='tdecq', or run "
                         "the link end to end (options {'part': 'link'})")
@@ -175,8 +225,11 @@ def _refuse_pairing(analysis: str, engine: str, kind: str) -> None:
         raise ToolError(f"{analysis} runs on {where[analysis]}; this link is {_KIND_WORDS[kind]}")
 
 
+#: the kinds of link whose curves are not all linear: they run in the time domain
+_CURVED_KINDS = ("nrz_optical", "pluggable", "pluggable_tx", "mrm", "mrm_tx")
 _KIND_WORDS = {"reference": "a link a standard's sheet configured", "nrz": "the NRZ reference link", "nrz_optical": "the optical NRZ reference link",
-               "pluggable": "the pluggable's end-to-end link", "pluggable_tx": "the pluggable's transmitter", "blocks": "a link of blocks"}
+               "pluggable": "the pluggable's end-to-end link", "pluggable_tx": "the pluggable's transmitter", "mrm": "the micro-ring co-packaged NRZ link",
+               "mrm_tx": "the micro-ring co-packaged NRZ link's transmitter", "blocks": "a link of blocks"}
 
 
 def plan(ws, entry: dict, link, analysis: str, engine: str, args: dict, settings_job: dict | None = None) -> dict:
@@ -201,9 +254,19 @@ def plan(ws, entry: dict, link, analysis: str, engine: str, args: dict, settings
         allowed |= {"n_symbols", "seed"} | ({"pattern"} if kind in ("blocks", "reference") else set())
     if analysis in ("jitter_transfer", "jitter_tolerance"):
         allowed.add("f_hz")
-    if kind in ("nrz", "nrz_optical", "pluggable") and analysis in ("ber", "sensitivity", "jitter_transfer", "jitter_tolerance"):
+    if kind in _SEARCHED and analysis in ("ber", "sensitivity", "jitter_transfer", "jitter_tolerance"):
         allowed.add("settings_from")
+    if analysis == "tdec":
+        allowed |= {"seed", "rin_test"}
+        from linkelf.system.tdec import RIN_REFLECTOR
+
+        if RIN_REFLECTOR in link.blocks:
+            raise ToolError(f"this transmitter holds the RIN test's reflector ({RIN_REFLECTOR}) already, which would change its other "
+                            "figures: make it without the option rin_test; tdec adds the reflector for RIN_OMA by itself")
     given = {k for k, v in args.items() if v is not None}
+    if analysis == "jitter_transfer" and kind == "mrm" and "f_hz" not in given:
+        raise ToolError("jitter_transfer on the micro-ring link needs f_hz: its profile holds no loop bandwidth to take the frequencies "
+                        "from")
     if given - allowed:
         raise ToolError(f"{analysis} in the {engine} engine on {_KIND_WORDS[kind]} takes {sorted(allowed) or 'no arguments'}; not "
                         f"{sorted(given - allowed)}")
@@ -212,9 +275,8 @@ def plan(ws, entry: dict, link, analysis: str, engine: str, args: dict, settings
             raise ToolError(f"settings_from {settings_job['job']} ran on another design's link: give a job of a link of the same design")
     model = _model(link) if kind in ("pluggable", "blocks", "reference") else "model"
     at_settings = kind in ("blocks", "reference") and engine == "statistical"
-    patterns = _by_patterns(link) if at_settings else None
-    p = {"analysis": analysis, "engine": engine, "kind": kind, "model": model, "link": entry["handle"], "patterns": patterns,
-         "walk_ber": bool(at_settings and not patterns and _two_levels(link)), "arguments": {},
+    p = {"analysis": analysis, "engine": engine, "kind": kind, "model": model, "link": entry["handle"],
+         "walk_ber": bool(at_settings and _walk_gives_ber(link, kind)), "arguments": {},
          "settings_from": None if settings_job is None else settings_job["job"],
          "profile_id": L.profile_id_of(record["profile"])}
     a = p["arguments"]
@@ -226,6 +288,11 @@ def plan(ws, entry: dict, link, analysis: str, engine: str, args: dict, settings
             a["pattern"] = str(args.get("pattern") or "random")
             a["mode"] = "closed_loop" if link.routes else "open_loop"
             a.setdefault("seed", 1)
+    if analysis == "tdec":
+        a["rin_test"] = True if args.get("rin_test") is None else bool(args["rin_test"])
+        p["samples_per_ui"] = int(next(b.timebase.samples_per_ui for b in link.blocks.values() if getattr(b, "timebase", None) is not None))
+        if args.get("seed") is not None:
+            a["seed"] = int(args["seed"])
     if analysis in ("jitter_transfer", "jitter_tolerance") and args.get("f_hz") is not None:
         a["f_hz"] = [float(f) for f in args["f_hz"]]
     p["function"] = _function(analysis, kind, engine)
@@ -240,17 +307,24 @@ def _same_design(ws, job: dict, record: dict) -> bool:
     return link_kind(other) == link_kind(record) and (other["profile"] or {}).get("name") == (record["profile"] or {}).get("name")
 
 
-def _two_levels(link) -> bool:
-    """Whether the link's transmitter sends two levels (NRZ), which :func:`~linkelf.system.link_analysis.walk_ber` reads."""
+def _walk_gives_ber(link, kind) -> bool:
+    """Whether :func:`~linkelf.system.link_analysis.walk_ber` reads the link's walk: a link of blocks whose transmitter sends equally
+    spaced levels, a power of two of them, to a slicer with no thresholds set; a sheet's link of two levels."""
+    from linkelf.engines.statistical.walk import by_sides
+
     tx = link.blocks.get(link.through[0]) if link.through else None
-    return getattr(tx, "n_levels", None) == 2
+    n = getattr(tx, "n_levels", None)
+    if kind != "blocks" or not n or n == 2:
+        return n == 2
+    last = link.blocks.get(link.through[-1])
+    return not n & (n - 1) and hasattr(last, "levels_v") and not hasattr(last, "depth") and not by_sides(link)
 
 
 def _function(analysis: str, kind: str, engine: str = "statistical") -> str:
     if kind in ("blocks", "reference"):
         return ("linkelf.engines.statistical.engine.StatisticalEngine.run" if engine == "statistical" else
                 "linkelf.system.run_system")
-    return {"tdecq": "linkelf.system.run_tdecq", "jitter_transfer": "linkelf.system.link_jitter_transfer",
+    return {"tdecq": "linkelf.system.run_tdecq", "tdec": "linkelf.system.run_tdec", "jitter_transfer": "linkelf.system.link_jitter_transfer",
             "jitter_tolerance": "linkelf.system.link_jitter_tolerance", "sensitivity": "linkelf.system.optical_sensitivity",
             "ber": "linkelf.system.run_system"}[analysis]
 
@@ -259,33 +333,45 @@ def _function(analysis: str, kind: str, engine: str = "statistical") -> str:
 
 def memory_class(p: dict) -> tuple[str, str]:
     """``(class, why)`` of a planned job (module notes)."""
-    kind, engine, model = p["kind"], p["engine"], p["model"]
+    kind, engine, analysis = p["kind"], p["engine"], p["analysis"]
     n = p["arguments"].get("n_symbols")
     if engine == "time_domain" and n is not None and n > TD_HEAVY_SYMBOLS:
         return "heavy", f"a time-domain count of {n:,} symbols, more than {TD_HEAVY_SYMBOLS:,}: what it keeps grows with its length"
-    if engine == "statistical" and p["analysis"] in ("ber", "sensitivity") and kind == "pluggable" and model != "quiet":
-        what = "the laser's noise" if model == "full" else "the transmitter's jitter"
-        return "heavy", (f"the pluggable's pattern walk with {what} (its full model held 9.0 GB as a job, the transmitter's jitter alone "
-                         "5.3 GB)")
-    if engine == "statistical" and kind in ("blocks", "reference") and p.get("patterns") and model != "quiet":
-        return "heavy", ("a pattern walk of a link that carries the transmitter's jitter or a laser's noise: taken as the pluggable's "
-                         "(up to 9.0 GB), none measured")
+    if kind == "mrm":
+        return "heavy", (f"the micro-ring link's time-domain runs with their search held {MRM_PEAK_GB:g} GB, more than a light job's "
+                         "3 GB: one count at a time")
+    if analysis == "tdec":
+        grid = p["samples_per_ui"]
+        held = (MRM_TX_PEAK_GB if p["arguments"]["rin_test"] else MRM_TX_BARE_PEAK_GB) * grid / TDEC_SAMPLES_PER_UI
+        why = f"TDEC of a transmitter at {grid} samples per UI holds some {held:.3g} GB"
+        return ("heavy", why + f", more than {TDEC_SAMPLES_PER_UI} samples per UI") if grid > TDEC_SAMPLES_PER_UI else ("light", why)
     return "light", {"reference": "one walk of a sheet's link at its settings (the 802.3ck KR link of a recorded channel held 2.5 GB)",
                      "nrz": "the NRZ reference link's runs held under 0.4 GB",
-                     "nrz_optical": "the optical NRZ reference link's runs held up to 2.1 GB",
-                     "pluggable": "the pluggable's runs with the transmitter's jitter and the laser's noise off held 2.9 GB",
-                     "pluggable_tx": "TDECQ of a transmitter", "blocks": "a walk through the pulse, or a short count"}[kind]
+                     "nrz_optical": f"the optical NRZ reference link's time-domain run with its search held {NRZ_OPTICAL_PEAK_GB:g} GB",
+                     "pluggable": (f"the pluggable's time-domain run with its search held {PLUGGABLE_PEAK_GB:g} GB (the 200G "
+                                   f"silicon-photonics pluggable's {SIPH_PEAK_GB:g} GB): one count at a time"),
+                     "pluggable_tx": "TDECQ of a transmitter",
+                     "blocks": "a walk through the pulse, or a short count"}[kind]
 
 
 # ------------------------------------------------------------------ estimates
 
+def _timing_kind(p: dict) -> str:
+    """The key the planned job's timings are read under: its kind, or a design's own (:data:`_TIMING_KIND`)."""
+    return _TIMING_KIND.get(p.get("profile_id"), {}).get(p["kind"], p["kind"])
+
+
 def _key(p: dict) -> str:
     a = p["arguments"]
-    parts = [p["analysis"], p["engine"], p["kind"], p["model"], "settings" if p["settings_from"] else "search"]
+    parts = [p["analysis"], p["engine"], _timing_kind(p), p["model"], "settings" if p["settings_from"] else "search"]
     if "n_symbols" in a:
         parts.append(f"{a['n_symbols']}sym")
     if "f_hz" in a:
         parts.append(f"{len(a['f_hz'])}f")
+    if "rin_test" in a:
+        parts.append("reflector" if a["rin_test"] else "no_reflector")
+        if p["samples_per_ui"] != TDEC_SAMPLES_PER_UI:
+            parts.append(f"{p['samples_per_ui']}spui")
     return "/".join(parts)
 
 
@@ -299,8 +385,9 @@ def _entry(kind: str, name: str, model: str):
 
 def _table(p: dict, record: dict) -> tuple[float | None, str]:
     """The package's table read for a planned job (module notes): ``(seconds or None, basis)``."""
-    kind, model, a, analysis, engine = p["kind"], p["model"], p["arguments"], p["analysis"], p["engine"]
-    none = (None, f"the package's table has no timing of {analysis} on {_KIND_WORDS[kind]} in the {engine.replace('_', '-')} engine")
+    kind, model, a, analysis, engine = _timing_kind(p), p["model"], p["arguments"], p["analysis"], p["engine"]
+    none = (None, f"the package's table has no timing of {analysis} on {_KIND_WORDS[p['kind']]} in the {engine.replace('_', '-')} "
+                  "engine")
     terms, notes = [], []
 
     def take(name, what, times=1.0, unit=""):
@@ -312,25 +399,26 @@ def _table(p: dict, record: dict) -> tuple[float | None, str]:
             notes.append(note)
 
     try:
-        if kind in ("nrz", "nrz_optical", "pluggable") and not p["settings_from"]:
+        if p["kind"] in _SEARCHED and not p["settings_from"]:
             take("search_s", "its receiver's search")
         if analysis == "ber" and engine == "statistical":
             take("walk_s", "one walk")
         elif analysis == "ber":
             take("td_s_per_msym", "the count", a["n_symbols"] / 1e6, " per million symbols")
         elif analysis == "sensitivity":
-            take("walk_s", "one walk")
-            if kind == "nrz_optical":
-                take("sensitivity_s", "its sensitivity search")
-            else:
-                trials, note = _entry(kind, "trials", model)
-                if note:
-                    notes.append(note)
-                take("trial_s", f"{trials} trials,", trials, " each")
+            take("td_s_per_msym", "the design point's count", _TD_DEFAULT_SYMBOLS / 1e6, " per million symbols")
+            take("sensitivity_s", "its sensitivity's counted trials")
         elif analysis == "tdecq":
             take("tdecq_s", "TDECQ")
+        elif analysis == "tdec":
+            grid, per = p["samples_per_ui"] / TDEC_SAMPLES_PER_UI, f" at {TDEC_SAMPLES_PER_UI} samples per UI"
+            take("tdec_s", "TDEC and the other rows", grid, per)
+            if a["rin_test"]:
+                take("rin_test_s", "RIN_OMA with the test's reflector at its phases", grid, per)
         elif analysis == "jitter_transfer" and engine == "statistical":
             take("jitter_transfer_s", "the loop's transfer")
+        elif analysis == "jitter_transfer" and kind == "mrm":
+            take("jitter_transfer_s_per_f", "the loop's transfer", len(a["f_hz"]), " per frequency")
         elif analysis == "jitter_tolerance" and engine == "statistical":
             n = len(a.get("f_hz") or ()) or _JTOL_DEFAULT_F
             take("jitter_tolerance_s_per_f", "the tolerance", n, " per frequency")
@@ -374,6 +462,15 @@ def _tdecq_profile(ref) -> str:
     return design.tdecq_profile
 
 
+def _tdec_profile(ref) -> str:
+    """The TDEC profile a design's transmitter, and its receiver's sensitivity, are judged against, as its builder names it; empty
+    where it names none."""
+    from linkelf.system._designs import builder_of
+
+    design = None if ref is None or ref["family"] != "design" else builder_of(L.make_profile(None, ref))
+    return "" if design is None else design.tdec_profile
+
+
 def _engine_line(engine: str) -> tuple[str, str]:
     if engine == "statistical":
         return "from linkelf.engines.statistical.engine import StatisticalEngine", "StatisticalEngine()"
@@ -382,7 +479,8 @@ def _engine_line(engine: str) -> tuple[str, str]:
 
 def snippet(ws, p: dict, record: dict, workers: int) -> str:
     """The Python that reruns the planned job without the server (module notes); it leaves its result in ``result``, and on a
-    linear link of two levels run at its settings the walk's bit error ratio in ``ber``. ``workers`` is the queue's worker count, which
+    linear link run at its settings the walk's bit error ratio in ``ber``, after a sensitivity of a design that names a
+    TDEC profile its standing against that profile's limit in ``standing``. ``workers`` is the queue's worker count, which
     no analysis's call takes today."""
     kind, analysis, engine, a = p["kind"], p["analysis"], p["engine"], p["arguments"]
     fn = p["function"].rpartition(".")[2]
@@ -398,7 +496,7 @@ def snippet(ws, p: dict, record: dict, workers: int) -> str:
         imports.append("from linkelf.profiles import catalog_profile")
         body.append(f"profile = catalog_profile({ref['name']!r}, {ref['sheet']['path']!r}, values={ref['values']!r})")
     else:
-        module, maker = _PROFILE[_DESIGN_KIND[ref["name"]]]
+        module, maker = _PROFILE[ref["name"]]
         imports.append(f"from {module} import {maker}")
         body.append(f"profile = {maker}(**{{k: decode(v) for k, v in kept['profile']['values'].items()}})")
     if p["settings_from"]:
@@ -421,6 +519,13 @@ def snippet(ws, p: dict, record: dict, workers: int) -> str:
     elif fn == "run_tdecq":
         imports.append("from linkelf.system import run_tdecq")
         call = f"run_tdecq(link, {_tdecq_profile(ref)!r})"
+    elif fn == "run_tdec":
+        name = _tdec_profile(ref)
+        if not name:
+            raise ToolError("tdec runs on a design's transmitter whose profile names its TDEC test")
+        imports.append("from linkelf.system import " + ("rin_test_links, run_tdec" if a["rin_test"] else "run_tdec"))
+        call = (f"run_tdec(link, {name!r}" + (f", seed={a['seed']!r}" if "seed" in a else "")
+                + (", rin_links=rin_test_links(link, profile))" if a["rin_test"] else ")"))
     else:                                                # a design profile's link: the generic call, configured with its profile
         imports.append(f"from linkelf.system import configure, {fn}")
         body.append("conf = configure(link, profile)")
@@ -437,6 +542,9 @@ def snippet(ws, p: dict, record: dict, workers: int) -> str:
         if "f_hz" in a:
             kw.append(f"f_hz={a['f_hz']!r}")
         call = f"{fn}(conf, {eng}{''.join(', ' + k for k in kw)})"
+        if analysis == "sensitivity" and _tdec_profile(ref):
+            imports.append("from linkelf.system import judge_sensitivity")
+            after.append(f"standing = judge_sensitivity(result, {_tdec_profile(ref)!r})")
     return "\n".join([*imports, "", *body, f"result = {call}", *after, ""])
 
 
@@ -458,7 +566,8 @@ def execute(ctx) -> None:
     ctx.phase(f"running {p['function']} in the {p['engine'].replace('_', '-')} engine")
     namespace: dict = {"__name__": "linkelf_mcp_job"}
     _, said = L.captured(exec, compile(code, f"<{rec['job']}>", "exec"), namespace)
-    results.write(ctx, namespace["result"], said, record, namespace.get("link"), namespace.get("profile"), ber=namespace.get("ber"))
+    results.write(ctx, namespace["result"], said, record, namespace.get("link"), namespace.get("profile"), ber=namespace.get("ber"),
+                  standing=namespace.get("standing"))
 
 
 #: the analysis every ``run`` job is: the package's function its plan names, run by :func:`execute`

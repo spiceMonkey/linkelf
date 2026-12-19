@@ -16,6 +16,9 @@ linkelf.core.signal.dsp.cdr
    mm_lock_point
    bb_pd_gain
    bb_transition_density
+   vote_mean
+   vote_gain
+   vote_variance
    Cdr
    CdrChunk
    cdr_new

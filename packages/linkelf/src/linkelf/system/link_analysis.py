@@ -27,10 +27,11 @@ import warnings
 from typing import Mapping, NamedTuple
 
 import numpy as np
-from scipy.special import ndtr, ndtri
 
 from linkelf.blocks.link import Link
-from linkelf.blocks.receiver import ClockRecovery, DecisionFeedback, Sampler
+from linkelf.blocks.clock import ClockRecovery
+from linkelf.blocks.clock.base import _require_live
+from linkelf.blocks.receiver import DecisionFeedback, Sampler
 from linkelf.blocks.transmitter import JitterDoubleCountWarning
 from linkelf.core.operators import distributions as P
 from linkelf.core.types import Stimulus
@@ -39,8 +40,6 @@ from linkelf.system.config import ConfiguredLink, at_settings
 __all__ = ["walk_ber", "moved_jitter", "error_bursts", "optical_sensitivity", "JitterTransfer", "link_jitter_transfer",
            "link_jitter_tolerance"]
 
-#: the received power's search: the Q factor within this fraction of the target's, at most this many steps after the first
-_Q_RTOL, _POWER_WALKS = 1e-3, 10
 #: the loop's settings that are design values of its block, not knobs: its detector's gain and its start
 _LOOP_FIELDS = ("pd_gain", "phase0_ui")
 #: a time-domain run's symbols before the count by default (the loop's settling)
@@ -149,6 +148,11 @@ def moved_jitter(result) -> dict | None:
     no clock holds a duty-cycle distortion or a bounded jitter, and none a periodic tone. The transmitter's random jitter stays in the
     Gaussian term, through the slope: a Gaussian's tail is taken in closed form there.
 
+    **A clock path's phases**: a clock recovery's clock path of more than two phases puts
+    each UI's sampling instant at one of its offsets (the budget's ``timing.clock_phases_ui``, centred), as many UIs at each: the
+    sampler's shifts take them, with its bounded jitter's distribution about each, as the walk's own figure does. Two phases are
+    the sampler's duty-cycle distortion already.
+
     **A clock's tone**: what the loop leaves of each periodic tone on a clock (the budget's
     ``timing.clock_tones``, a sinusoid of that peak at the sampling instants) moves the sampling instant against every symbol's pulse,
     as the time domain samples it, by the sinusoid's arcsine law (:func:`~linkelf.core.noise.jitter.timing_distribution`, the tones
@@ -156,51 +160,24 @@ def moved_jitter(result) -> dict | None:
     A slow tone moves every cursor alike against the sampler (at 124 MHz, a symbol ten UIs away moves 0.3 rad of the tone apart, which
     is left out). On the reference link at its jitter tolerance (a residual of 0.2 to 0.4 UI) the slope's first order misses the main
     cursor's fall over the offset and reads the tolerance up to 27 % high."""
-    from linkelf.core.analysis.jitter_to_voltage import BOUNDED_POINTS, clock_offsets
-    from linkelf.core.noise.jitter import PeriodicJitter, timing_distribution
+    from linkelf.engines.statistical import _error_ratio as ER      # here, so that a time-domain run loads no statistical engine
 
-    t = result.budget.get("timing")
-    if t is None:
-        return None
-    tx_dd = float(t.tx_dd_ui) if t.tx_moves else 0.0
-    offsets = clock_offsets(tx_dd, t.tx_bounded) if t.tx_moves else None
-    alternating = float(t.tx_alternating_ui) if t.tx_moves else 0.0
-    shifts = clock_offsets(0.0, t.sampler_bounded)
-    tones = tuple((abs(float(b)), float(f)) for b, f in (t.get("clock_tones") or ()) if b)
-    if tones:
-        sine = timing_distribution(PeriodicJitter(tones), n_bins=BOUNDED_POINTS)
-        shifts = sine if shifts is None else _combined(shifts, sine, BOUNDED_POINTS)
-    if offsets is None and not alternating and shifts is None and not t.sampler_alternating_ui:
-        return None
-    dd = float(result.jitter_ui[1]) if result.jitter_ui is not None else 0.0
-    return {"offsets_ui": offsets, "alternating_ui": alternating, "shifts_ui": shifts,
-            "alternating_shift_ui": float(t.sampler_alternating_ui), "sampling_dd_ui": max(dd - tx_dd - sum(b for b, _ in tones), 0.0),
-            "tx_rj_ui": float(t.get("tx_rj_ui", 0.0)) if t.tx_moves else 0.0}
-
-
-def _combined(a, b, points) -> tuple:
-    """The sum of two independent offsets' distributions ``(values, probabilities)``, binned onto ``points`` equal bins over its range,
-    each at its mean (the variance kept to the bins' widths)."""
-    x = (np.asarray(a[0], dtype=float)[:, None] + np.asarray(b[0], dtype=float)[None, :]).ravel()
-    p = (np.asarray(a[1], dtype=float)[:, None] * np.asarray(b[1], dtype=float)[None, :]).ravel()
-    edges = np.linspace(x.min(), x.max(), int(points) + 1)
-    k = np.clip(np.searchsorted(edges, x, side="right") - 1, 0, int(points) - 1)
-    w = np.bincount(k, weights=p, minlength=int(points))
-    m = np.bincount(k, weights=p * x, minlength=int(points))
-    keep = w > 0
-    return m[keep] / w[keep], w[keep] / w[keep].sum()
+    return ER.moved_jitter(result)
 
 
 def walk_ber(result, *, levels_v=None) -> float:
-    """The bit error ratio of an NRZ link at its sampling instant, from a walk (:class:`~linkelf.engines.statistical.walk.WalkResult`).
+    """The bit error ratio of a link at its sampling instant, from a walk (:class:`~linkelf.engines.statistical.walk.WalkResult`): the
+    walk's own ``ber``, for a number of equally spaced levels that is a power of two (NRZ, PAM4, PAM8).
 
     The walk's interference at the decision (the residual ISI after the DFE, the crosstalk, the dual-Dirac jitter) is its binned PDF;
     its Gaussian terms (the receiver's and the transmitter's noise, the random jitter, any baseline wander) are taken in closed form,
-    sigma_G, so that a tail far beyond the binned Gaussian's span is counted. Each level errs past the threshold half-way between the
-    two: BER = (sum_x q(x) [Q((A_s + x) / sigma_G) + Q((A_s - x) / sigma_G)]) / 2, with q the binned PDF and Q the Gaussian tail; one
-    bit per error.
+    sigma_G, so that a tail far beyond the binned Gaussian's span is counted. Each level errs past the thresholds half-way to its
+    neighbours: SER = (L - 1) / L sum_x q(x) [Q((A_s + x) / sigma_G) + Q((A_s - x) / sigma_G)], with L the number of levels, A_s half
+    the spacing of two of them, q the binned PDF and Q the Gaussian tail; BER = SER / log2(L), one bit per error to a neighbouring
+    level of Gray-coded levels. On a link that precodes it is the detector's, not the decoded one.
 
-    **The transmitter's jitter as the pulses move**. Where the walk's transmitter moves each symbol's pulse by its offset
+    **The transmitter's jitter as the pulses move** (two levels; on more, a pulse-mode transmitter's jitter is taken to first order,
+    through the slope). Where the walk's transmitter moves each symbol's pulse by its offset
     (:func:`~linkelf.engines.statistical.walk.moves_pulses`; the reference link's does) and holds a dual-Dirac, or a clock holds a
     duty-cycle distortion or a bounded uncorrelated jitter, the interference is read with each pulse moved
     (:func:`~linkelf.core.analysis.jitter_to_voltage.moved_pulse_pdf`, :func:`moved_jitter`): the transmitter's dual-Dirac, its
@@ -218,6 +195,26 @@ def walk_ber(result, *, levels_v=None) -> float:
     interval at 1e-3, 1e-4 and 1e-5 on both links and the slope's term is orders of magnitude low. The walk's own margin figures keep
     the annex's term.
 
+    **Each clock's jitter through its own kernel**: where the walk took its jitter so (an edge-mode transmitter, a
+    sampler ahead of an Rx FFE; the budget's ``kernels``), the random offsets' error is Gaussian given the symbols, of a variance that
+    depends on them (an edge moves only where the symbols step), so the error ratio holds the decided symbol and the neighbours that
+    matter most, each pattern's interference exact over the bounded offsets and its random error of its own variance
+    (:func:`~linkelf.engines.statistical._jitter_kernels.kernel_error_ratio`); the white offsets of the edges nearest the instant are
+    read exactly over their range, since an edge's step bends there, and so is each Rx FFE tap's white sampling offset, since the
+    decided symbol's sample falls off the pulse's peak whichever way it moves. Read apart from the decided symbol, with one Gaussian of the
+    average variance, an edge-mode link's ratio is low wherever the jitter matters (a transition into the decided symbol both lowers
+    the eye and moves with its edge): about half the time domain's count with a dual-Dirac alone, and orders of magnitude low with
+    the random jitter dominant, where the error ratio given the symbols lies inside the time domain's 99 % interval from 1e-3 to
+    1e-5. A tone the walk took (a clock's sinusoid,
+    or what a clock recovery leaves of one) is read there by its arcsine law, as the moved pulses read a clock's tones:
+    the largest at 16 to 128 phases over its period, as many as its swing over the noise needs
+    (:func:`~linkelf.engines.statistical._jitter_kernels.tone_phases`), each phase's offsets moved per edge and per Rx FFE tap where
+    the tone puts them, the error ratio their mean, the other tones at their peaks; the walk's own PDF and margin keep each tone at its
+    peak, to first order through the slope (the annexes' form, not a bound: pessimistic against the phase, optimistic against the exact
+    moves). On a one-pole link at 1e-3 a tone of 0.25 UI read at its peak gives half the time domain's count, the arcsine law lies
+    inside its 99 % interval. Where a tone dominates, judge a BER
+    target by this error ratio, not by the margin.
+
     Parameters
     ----------
     result : WalkResult
@@ -232,66 +229,31 @@ def walk_ber(result, *, levels_v=None) -> float:
     Raises
     ------
     ValueError
-        A walk of other than two levels, or one whose PDF was changed after the budget (an ADC's quantization or clipping), which
-        this closed form does not hold.
+        A number of levels that is not a power of two (the bits an error costs are then the mapping's; the walk's ``ser`` holds), a
+        walk of more than two levels read at a level table or set thresholds (its own ``ser`` and ``ber`` hold), ``levels_v`` on a walk
+        of more than two levels, or a PDF changed after the budget (an ADC's quantization or clipping; the same).
     """
     b = result.budget
     if "isi_and_xtalk_pdf" not in b or "p_DD" not in b:
         raise ValueError("the walk's budget holds no interference PDF")
-    if b.get("pdf_before_quantization") is not None and b["pdf_before_quantization"] is not result.pdf:
-        raise ValueError("an ADC changed the walk's PDF after its budget: read its error ratios from its PDF")
-    lv = np.array([-result.A_s, result.A_s]) if levels_v is None else np.asarray(levels_v, dtype=float)
-    if lv.size != 2:
-        raise ValueError(f"walk_ber is for two levels, not {lv.size}")
-    moved = moved_jitter(result) if levels_v is None else None
-    if moved is not None:
-        return _moved_ber(result, moved)
-    q = P.pdf_convolve(b.isi_and_xtalk_pdf, b.p_DD)
-    y = np.asarray(q.y, dtype=float)
-    y = y / y.sum()
-    x = q.x_v
-    sigma = float(np.real(b.sigma_G))
-    threshold = 0.5 * (lv[0] + lv[1])
-    up, down = threshold - lv[0], lv[1] - threshold                   # each level's distance to the threshold
-    if sigma > 0:
-        low = ndtr(-(up - x) / sigma)                                   # the lower level crosses up: x + g > up
-        high = ndtr(-(down + x) / sigma)                                # the upper level crosses down: x + g < -down
-    else:
-        low, high = (x >= up).astype(float), (x < -down).astype(float)
-    return float(0.5 * (np.dot(y, low) + np.dot(y, high)))
+    from linkelf.engines.statistical import _error_ratio as ER
 
-
-def _moved_ber(result, moved: dict) -> float:
-    """:func:`walk_ber` with the pulses moved (its notes): the top level's error ratio over the moved interference, the crosstalk, the
-    slope's dual-Dirac and the Gaussian terms."""
-    from linkelf.core.analysis.jitter_to_voltage import moved_pulse_eyes
-
-    b, t = result.budget, result.budget.timing
-    sbr = np.asarray(result.fom.sbr, dtype=float)
-    bin_v = float(result.pdf.bin_v)
-    kw = {k: v for k, v in moved.items() if k not in ("sampling_dd_ui", "tx_rj_ui")}
-    # the random jitter through the slopes where the pulses are moved to, in place of the slope at the unmoved instant: the
-    # transmitter's own on the other cursors with their offsets (its points), the rest of it and the decision's own in closed form
-    rj = float(result.jitter_ui[0]) if result.jitter_ui is not None else 0.0
-    rj_tx = min(float(moved["tx_rj_ui"]), rj)
-    rj_rest = math.sqrt(max(rj ** 2 - rj_tx ** 2, 0.0))
-    eyes = moved_pulse_eyes(sbr, int(result.cursor), int(t.samples_per_ui), 2, bin_v, cancelled_v=t.cancelled_v, interp=t.interp,
-                            drop_small_cursors=t.drop_small_cursors, random_ui=rj_tx, **kw)
-    dd = P.pdf_peak_distortion(moved["sampling_dd_ui"] * np.asarray(result.fom.h_J, dtype=float), 2, bin_v,
-                               drop_small_cursors=t.drop_small_cursors)
-    rest = dd if "cci_pdf" not in b else P.pdf_convolve(b.cci_pdf, dd)
-    base = max(float(np.real(b.sigma_G)) ** 2 - float(np.real(b.get("sigma_rjit", 0.0))) ** 2, 0.0)
-    a = float(result.A_s)
-    ber = 0.0
-    for e in eyes:
-        q = P.pdf_convolve(e.others, rest)
-        y = np.asarray(q.y, dtype=float)
-        y = y / y.sum()
-        for v, w, s in zip(e.own_v, e.own_p, e.own_slope_v_per_ui):
-            sigma = math.sqrt(base + rj ** 2 * s ** 2 + rj_rest ** 2 * e.slope2_v2_per_ui2)
-            tail = ndtr(-(a + v + q.x_v) / sigma) if sigma > 0 else (q.x_v < -(a + v)).astype(float)
-            ber += e.weight * w * float(np.dot(y, tail))
-    return float(ber)
+    if ER.pdf_changed(result):
+        raise ValueError("an ADC changed the walk's PDF after its budget: read the walk's own ser and ber, summed from its PDF")
+    n_levels = result.fom.get("n_levels") if result.fom is not None else None
+    n_levels = 2 if n_levels is None else int(n_levels)
+    if levels_v is not None:
+        lv = np.asarray(levels_v, dtype=float)
+        if lv.size != 2 or n_levels != 2:
+            raise ValueError(f"given levels are for a walk of two levels, not {lv.size} on a walk of {n_levels}")
+        threshold = 0.5 * (lv[0] + lv[1])
+        return ER.gaussian_ser(b, threshold - lv[0], lv[1] - threshold)
+    if n_levels & (n_levels - 1):
+        raise ValueError(f"the bits a symbol error costs with {n_levels} levels are the mapping's, over more than one symbol: read the "
+                         "walk's symbol error ratio, its ser")
+    if n_levels > 2 and result.margins is not None:
+        raise ValueError("the walk was read at its own levels and thresholds: read its ser and ber")
+    return ER.error_ratios(result)[1]
 
 
 # ------------------------------------------------------------------ a time-domain run's error bursts
@@ -347,60 +309,6 @@ def error_bursts(r, span_ui: int) -> dict:
 
 # ------------------------------------------------------------------ the receiver's sensitivity and the power margin
 
-def _q(ber: float) -> float:
-    """The Q factor of a bit error ratio, -ndtri(ber); inf at 0."""
-    return math.inf if ber <= 0 else float(-ndtri(min(float(ber), 0.5)))
-
-
-def _power_secant(ber_at, der_target: float, ber0: float) -> dict:
-    """The received power's change x (dB, optical: 10 log10 of the power's ratio) at which a link's bit error ratio is the target
-    ``der_target``: a secant on the Q factor, -ndtri(ber), against the received power on a linear scale, 10^(x / 10) (Q is linear in
-    it while a receiver's own noise dominates), from x = 0, where the ratio is ``ber0``, to :data:`_Q_RTOL` of the target's Q, with at
-    most :data:`_POWER_WALKS` steps after the first. ``ber_at(x)`` gives the bit error ratio at a change x; the first trial is
-    10 log10(Q_target / Q_0), exact where Q is proportional to the power; a ratio of 0 (Q infinite) steps 3 dB down, a step that
-    reaches no new Q 3 dB up. :func:`optical_sensitivity` takes it, whichever way a link's received power is moved.
-
-    Returns ``{"x_db": x, "q": Q there, "trials": ((x, ber), ...) from (0, ber0), "converged": Q within the tolerance}``.
-
-    Examples
-    --------
-    A Q proportional to the received power, twice the target's at x = 0: the target half the power away, 10 log10(1/2) dB, in
-    one step.
-
-    >>> from scipy.special import ndtr
-    >>> q_t = _q(1e-12)
-    >>> s = _power_secant(lambda x: float(ndtr(-2 * q_t * 10 ** (x / 10))), 1e-12, float(ndtr(-2 * q_t)))
-    >>> round(s["x_db"], 4), len(s["trials"]), s["converged"]
-    (-3.0103, 2, True)
-    """
-    q_t = _q(der_target)
-    trials = [(0.0, float(ber0))]
-
-    def q_at(x):
-        b = float(ber_at(x))
-        trials.append((float(x), b))
-        return _q(b)
-
-    x0, q0 = 0.0, _q(ber0)
-    if not math.isfinite(q0) or q0 <= 0:
-        x1 = -3.0 if not math.isfinite(q0) else 3.0
-    else:
-        x1 = float(np.clip(10 * np.log10(q_t / q0), -15.0, 15.0))
-    q1 = q_at(x1)
-    for _ in range(_POWER_WALKS):
-        if math.isfinite(q1) and abs(q1 - q_t) <= _Q_RTOL * q_t:
-            break
-        if not math.isfinite(q1) or not math.isfinite(q0) or q1 == q0:
-            x0, q0, x1 = x1, q1, x1 - 3.0 if not math.isfinite(q1) else x1 + 3.0
-        else:
-            u0, u1 = 10.0 ** (x0 / 10.0), 10.0 ** (x1 / 10.0)
-            u2 = u1 + (q_t - q1) * (u1 - u0) / (q1 - q0)
-            x0, q0 = x1, q1
-            x1 = float(10 * np.log10(u2)) if u2 > 0 else x1 - 3.0
-        q1 = q_at(x1)
-    return {"x_db": float(x1), "q": float(q1), "trials": tuple(trials), "converged": bool(abs(q1 - q_t) <= _Q_RTOL * q_t)}
-
-
 def _light_source(link: Link) -> str:
     """The block that makes the link's light and holds its power (``power_dbm``): a laser, an EML."""
     found = [n for n, b in link.blocks.items() if b.output_domain == "field" and hasattr(b, "power_dbm")]
@@ -410,11 +318,9 @@ def _light_source(link: Link) -> str:
     return found[0]
 
 
-def _ber_at_power(at: ConfiguredLink, engine, x_db: float) -> float:
-    """The bit error ratio with the light's power moved by ``x_db`` and the slicer's levels and thresholds with it, as a photocurrent
-    scales: the link at its settings otherwise (any link with one source of light and a slicer that holds its levels)."""
-    from linkelf.system.run import _run_link
-
+def _at_power(at: ConfiguredLink, x_db: float) -> ConfiguredLink:
+    """The link with the light's power moved by ``x_db`` and the slicer's levels and thresholds with it, as a photocurrent scales: the
+    link at its settings otherwise (any link with one source of light and a slicer that holds its levels)."""
     k = 10.0 ** (x_db / 10.0)
     src = _light_source(at.link)
     blocks = dict(at.link.blocks)
@@ -425,35 +331,92 @@ def _ber_at_power(at: ConfiguredLink, engine, x_db: float) -> float:
             if getattr(b, "thresholds_v", None) is not None:
                 change["thresholds_v"] = tuple(float(v) * k for v in np.ravel(b.thresholds_v))
             blocks[n] = b.with_settings(**change)
-    moved = dataclasses.replace(at, link=dataclasses.replace(at.link, blocks=blocks, aggressors=list(at.link.aggressors),
-                                                             routes=list(at.link.routes)))
-    return float(_run_link(moved, engine).values["ber"])
+    return dataclasses.replace(at, link=dataclasses.replace(at.link, blocks=blocks, aggressors=list(at.link.aggressors),
+                                                            routes=list(at.link.routes)))
+
+
+def _settle_ui(link: Link) -> int:
+    """The UIs a time-domain run of ``link`` leaves out of its count by default: 1,000, or the settling it can know
+    (a training schedule, a clock recovery's lock, a slow corner's five time constants), so a run of that many UIs more counts the
+    symbols asked for."""
+    from linkelf.engines.timedomain.engine import _SKIP_FLOOR_UI, _settling_ui
+
+    loops = {"loops": [{"source": s} for s in dict.fromkeys(r.source for r in link.routes)]}
+    return max(_SKIP_FLOOR_UI, int(_settling_ui(link, loops)[0]))
+
+
+def _mode(link: Link) -> str:
+    return "closed_loop" if link.routes else "open_loop"
+
+
+def _count_at_power(at: ConfiguredLink, engine, x_db: float, n_symbols: int, target: float, seed: int = 1,
+                    settle_ui: int | None = None):
+    """The time domain's count with the light's power moved by ``x_db`` (:func:`_at_power`), about ``n_symbols`` counted: after
+    ``settle_ui`` where it is given, else after the engine's own default skip, the run that much longer (:func:`_settle_ui`); closed
+    loop where the link wires one."""
+    from linkelf.system._designs._counted import counted
+
+    moved = _at_power(at, x_db)
+    skip = None if settle_ui is None else int(settle_ui)
+    extra = _settle_ui(moved.link) if skip is None else skip
+    r = engine.run(moved, Stimulus("random"), int(n_symbols) + extra, mode=_mode(moved.link), seed=int(seed), skip_ui=skip)
+    return counted(r, target)
+
+
+def _start_db(values: Mapping, ratio: float) -> float:
+    """The received power's first trial, dB, for a search towards ``ratio`` from a run's own count (``values["errors"]``): where it
+    holds errors, the change that takes its Q to the ratio's were Q proportional to the received power; with none, 3 dB less
+    power; at a ratio of a half or more, 3 dB more."""
+    from linkelf.system._designs._counted import _q
+
+    e = values.get("errors")
+    k, n = (int(getattr(e, "bit_errors", 0)), int(getattr(e, "n_bits", 0))) if e is not None else (0, 0)
+    if k <= 0 or n <= 0:
+        return -3.0
+    q0 = _q(k / n)
+    return 3.0 if q0 <= 0 else float(np.clip(10 * np.log10(_q(ratio) / q0), -15.0, 15.0))
 
 
 def optical_sensitivity(conf: ConfiguredLink, engine=None, *, settings: Mapping[str, object] | None = None,
                         target: float | None = None):
-    """An optical link's receiver sensitivity and power margin at its target bit error ratio, in the statistical engine.
+    """An optical link's receiver sensitivity and power margin at its target bit error ratio, counted in the time-domain engine.
 
-    The link is run (:func:`~linkelf.system.run.run_system`: a design profile's link by its profile's own receiver search unless
-    ``settings`` are given), then its received power is moved until the bit error ratio is the target: a secant on the Q factor,
-    -ndtri(BER), against the received power on a linear scale, from the run's own ratio, to 1e-3 of the target's Q. Q is
-    proportional to the received power where the receiver's own noise sets it, so the first step is often the last; where noise that
-    scales with the signal holds Q up (an ADC's quantization, the link's distortion) the first steps reach no positive power, and the
-    trials step 3 dB down until they pass the target.
+    An optical link's curves are not linear (a photodiode's square law, a modulator's transmission), so it runs in the time domain
+    and the statistical engine refuses it. The link is run first (:func:`~linkelf.system.run.run_system`): a design
+    profile's link by its profile's own receiver search unless ``settings`` are given; any other link at the settings it holds or is
+    given, on random symbols, long enough for 100 errors at the target (or at 1e-6 where the target is deeper) after the engine's own
+    settling skip, closed loop where it wires one. Then its received power is moved until the counted bit error ratio is the target:
+    each trial a count long enough for 100 errors at the target, a secant on the Q factor, -ndtri(BER), against the received power on
+    a linear scale, stopped at the first trial whose 99 % interval holds the target
+    (:func:`~linkelf.system._designs._counted.power_search`). The change is read on the line through that trial and its
+    neighbour, with an approximate interval: it combines the trial's count and its neighbour's (an end of the neighbour's interval
+    within one standard deviation of the trial's ratio left out), stops each side at the next trial beyond the change whose count
+    lies wholly on that side of the target, and held the true change in 97.45 % of synthetic repeats against the
+    nominal 99 %.
 
-    **How the power moves.** A design profile says how its receiver follows: the 100G PAM4 pluggable takes the loss in its fiber's
-    attenuation and solves its receiver again at each trial, as a module's host receiver holds its ADC's swing to the signal it gets;
+    **A target too deep to count** (below 1e-6, the optical NRZ reference link's 1e-12): the received power at which the count reads
+    1e-3, 3e-4 and 1e-4, each found as above, and the straight line of Q against the received power on a linear scale through those
+    three points, extended to the target's Q: an extrapolation, labelled so (``method``), with the interval its points' counts give
+    it (the fit's covariance; it held the true change in 99.6 % of synthetic repeats). That interval leaves out the line itself. Q is
+    linear in the received power where the receiver's own noise sets it; where a noise that grows with the light (a laser's relative
+    intensity noise, a photodiode's shot noise) or the link's distortion holds Q back, Q bends below the line at high power and the
+    extrapolation reads optimistic, by more the further it reaches (on the optical NRZ reference link a count where its line reads 1e-6 found the line 0.05 dB optimistic there, and a
+    line through that count and the three points reads its 1e-12 margin 0.07 dB lower). A design's run that made its extrapolation at the same target
+    gives it as it is; at another deep target its counted points are read again; a countable target is searched as above.
+
+    **How the power moves.** A design profile says how its receiver follows: the pluggables take the loss in their fiber's
+    attenuation and solve their receiver again at each trial, as a module's host receiver holds its ADC's swing to the signal it gets;
     the optical NRZ reference link moves its laser's power with its slicer's levels. Any other link moves the power of its one source
     of light (a block with ``power_dbm``), and its slicer's levels and thresholds with the photocurrent, at the settings it holds or
-    is given. Either is one real scalar on the optical field, so a fiber's dispersion and a laser's relative noise stay as they are,
-    and a photodiode's shot noise follows the light.
+    is given, each trial counted after the engine's own settling skip. Either is one real scalar on the optical field, so a fiber's
+    dispersion and a laser's relative noise stay as they are, and a photodiode's shot noise follows the light.
 
     Parameters
     ----------
     conf : ConfiguredLink
         An optical link: one with a source of light, a photodiode and a slicer.
     engine : Engine, optional
-        The statistical engine (the default); the search is its own.
+        The time-domain engine (the default).
     settings : mapping, optional
         ``"block.knob"`` settings to run at, such as another run's ``settings``. None: a design profile's search finds them, and
         any other link runs at the settings it holds.
@@ -465,40 +428,74 @@ def optical_sensitivity(conf: ConfiguredLink, engine=None, *, settings: Mapping[
     SystemResult
         The run's (its ``values``, ``settings``, ``link``, ``verdict``, ``target`` and ``search``), with ``values["sensitivity"]``:
         ``power_margin_db`` (the extra optical loss before the photodiode that takes the link to the target, positive where the
-        link has room), ``trials`` (the received power's change, dB, and the bit error ratio there, from the run's own) and
-        ``converged``; and where the received power is known (a design profile gives it, from its launch and losses, as
-        ``values["power"]``) ``rx_oma_at_target_dbm`` (the receiver's sensitivity, the received optical modulation amplitude, outer,
-        at the target) and ``rx_power_at_target_dbm`` (the average received power there).
+        link has room), ``power_margin_interval_db`` (a counted target's approximate interval from its trials' counts; an
+        extrapolation's from its points' counts, the line's own model not in it), ``method`` (``"counted"`` or the
+        extrapolation's), ``target``, ``trials`` (the received power's change, dB, the errors, the bits, the ratio and its
+        interval), ``converged``, and for an extrapolation ``extrapolation`` (the line, its points and the target it was read at);
+        and where the received power is known (a design profile gives it, from its launch and losses, as ``values["power"]``)
+        ``rx_oma_at_target_dbm`` (the receiver's sensitivity, the received optical modulation amplitude, outer, at the target) and
+        ``rx_power_at_target_dbm`` (the average received power there).
 
     Raises
     ------
+    NotImplementedError
+        The statistical engine on a link whose curves are not all linear: the message names the curved blocks and
+        the time-domain engine.
     ValueError
-        An engine other than the statistical one, no target, or a link with no single source of light.
+        An engine other than the time-domain one, no target, a link with no single source of light, or settings given without
+        what the design's run reads (the optical NRZ reference link's DFE levels, ``dfe.levels_v``).
     """
-    from linkelf.engines.statistical.engine import StatisticalEngine
+    from linkelf.engines.timedomain import TimeDomainEngine
+    from linkelf.system._designs import _counted as C
     from linkelf.system.run import NoSearch, run_system
 
-    engine = StatisticalEngine() if engine is None else engine
-    if engine.name != "statistical":
-        raise ValueError(f"optical_sensitivity searches in the statistical engine, not {engine.name!r}")
+    engine = TimeDomainEngine() if engine is None else engine
+    if engine.name == "statistical":
+        from linkelf.engines.statistical.engine import _refuse_curved_link
+
+        _refuse_curved_link(conf.link)
+    if engine.name != "time_domain":
+        raise ValueError(f"optical_sensitivity counts in the time-domain engine, not {engine.name!r}")
     goal = _target(conf, target)
+    countable = max(goal, C.COUNT_FLOOR)
     design = _design(conf)
-    r = run_system(conf, engine, optimizer=None if settings is None else NoSearch(dict(settings)))
+    optimizer = None if settings is None else NoSearch(dict(settings))
+    tx = conf.link.blocks.get(conf.link.through[0]) if conf.link.through else None
+    bits = max(int(round(math.log2(int(getattr(tx, "n_levels", 2) or 2)))), 1)
+    if design is not None and design.run is not None:
+        r = run_system(conf, engine, optimizer=optimizer)
+    else:                                   # a link of blocks: a count of its own at the settings it holds or is given
+        _light_source(conf.link)
+        r = run_system(conf, engine, optimizer=optimizer, stimulus=Stimulus("random"),
+                       n_symbols=C.symbols_for(countable, bits) + _settle_ui(conf.link), seed=1, mode=_mode(conf.link))
     at = r.link
-    ber0 = float(r.values["ber"])
-    if design is not None and design.ber_at_power is not None:
-        ber_at = lambda x: design.ber_at_power(conf, dict(r.settings), conf.profile, engine, x)      # noqa: E731
+    if design is not None and design.count_at_power is not None:
+        count_at = lambda x, n: design.count_at_power(conf, dict(r.settings), conf.profile, engine, x, n, 1)   # noqa: E731
     else:
         _light_source(at.link)
-        ber_at = lambda x: _ber_at_power(at, engine, x)                                # noqa: E731
-    s = _power_secant(ber_at, goal, ber0)
-    x = s["x_db"]                                   # the received power's change at the target: minus the extra loss
-    sens = {"power_margin_db": -x, "trials": s["trials"], "converged": s["converged"]}
+        count_at = lambda x, n: _count_at_power(at, engine, x, n, countable)   # noqa: E731
+    stressed = (r.search or {}).get("stressed") if isinstance(r.search, Mapping) else None
+    first = C.STRESS_POINTS[0] if goal < C.COUNT_FLOOR else goal
+    start = -float(stressed["loss_db"]) if stressed else _start_db(r.values, first)
+    e = r.values.get("extrapolation")
+    if goal < C.COUNT_FLOOR:                # an extrapolation: the run's own at this target, its points read again, or made here
+        if e is None or e.get("target") != goal:
+            e = (C.reread(e, goal) if e is not None and len(e.get("points") or ()) >= 2
+                 else C.extrapolated(count_at, goal, bits, start_db=start))
+        x = e["x_db"]
+        lo, hi = e.get("x_interval_db", (math.nan, math.nan))
+        sens = {"power_margin_db": -x, "power_margin_interval_db": (-hi, -lo), "method": e["method"], "extrapolation": e,
+                "trials": e["searches"], "converged": e["converged"], "target": goal}
+    else:
+        s = C.power_search(lambda x_db: count_at(x_db, C.symbols_for(goal, bits)), goal, start_db=start)
+        x = s["x_db"]
+        lo, hi = s["x_interval_db"]
+        sens = {"power_margin_db": -x, "power_margin_interval_db": (-hi, -lo), "method": "counted", "trials": s["trials"],
+                "converged": s["converged"], "seconds": s["seconds"], "target": goal}
     power = r.values.get("power")
     if power is not None:
         sens = {"rx_power_at_target_dbm": float(power["rx_avg_dbm"]) + x, "rx_oma_at_target_dbm": float(power["rx_oma_dbm"]) + x, **sens}
     return dataclasses.replace(r, values={**dict(r.values), "sensitivity": sens})
-
 
 
 # ------------------------------------------------------------------ the clock recovery's jitter transfer and tolerance
@@ -556,23 +553,21 @@ _GOLDEN = math.pi * (3.0 - math.sqrt(5.0))
 
 def _operating(at: ConfiguredLink, der_target: float):
     """The bang-bang loop's operating point as the statistical engine takes the link: the walk's (each crosstalk path where its delay
-    puts it), or the pattern path's on a link that is not linear."""
-    from linkelf.engines.statistical.patterns import by_patterns, pattern_walk
+    puts it). A link whose curves are not all linear is refused."""
+    from linkelf.engines.statistical.engine import _refuse_curved_link
     from linkelf.engines.statistical.walk import walk
 
-    if by_patterns(at.link):
-        return pattern_walk(at, der_target=der_target).clock.operating
+    _refuse_curved_link(at.link)
     return walk(at, der_target=der_target, crosstalk_phase="stated").clock
 
 
 def _statistical_ber(at: ConfiguredLink, der_target: float) -> float:
-    """The bit error ratio as the statistical engine takes the link: :func:`walk_ber` of the walk, or the pattern path's on a link
-    that is not linear."""
-    from linkelf.engines.statistical.patterns import by_patterns, pattern_walk
+    """The bit error ratio as the statistical engine takes the link: :func:`walk_ber` of the walk. A link whose curves are not all
+    linear is refused."""
+    from linkelf.engines.statistical.engine import _refuse_curved_link
     from linkelf.engines.statistical.walk import walk
 
-    if by_patterns(at.link):
-        return float(pattern_walk(at, der_target=der_target).ber)
+    _refuse_curved_link(at.link)
     return walk_ber(walk(at, der_target=der_target, crosstalk_phase="stated"))
 
 
@@ -599,7 +594,7 @@ def _loop_delays(at: ConfiguredLink, names: _Clock) -> tuple:
     cdr = at.link.blocks[names.cdr]
     delay = cdr.decision_delay_ui if cdr.decision_delay_ui is not None else wired_decision_delay(at.link, names.sampler,
                                                                                                  cdr.observe or names.dfe)
-    return int(cdr.update_ui), int(cdr.latency_ui), int(delay)
+    return int(cdr.loop_design().update_ui), int(cdr.latency_ui), int(delay)
 
 
 def _crossing(f, mag) -> float:
@@ -626,13 +621,12 @@ def link_jitter_transfer(conf: ConfiguredLink, engine, *, settings: Mapping[str,
     detector's edges; a larger one is tracked at its own describing gain (:func:`~linkelf.core.analysis.clock_path.bb_describing_gain`),
     which a walk with the sinusoid on its transmitter takes.
 
-    **A link that is not linear** (an optical link's photodiode, a modulator's curve): the statistical engine takes it by its symbol
-    patterns, as it dispatches (:func:`~linkelf.engines.statistical.patterns.by_patterns`), so the operating point is the pattern
-    path's (:attr:`~linkelf.engines.statistical.patterns.PatternClock.operating`); the time domain's runs need a ``settle_ui`` past
-    its loop's training (``train_ui``).
+    **A link that is not linear** (an optical link's photodiode, a modulator's curve): the statistical engine refuses it, naming its
+    curved blocks, and the time domain's runs give its transfer; they need a ``settle_ui`` past its loop's training
+    (``train_ui``).
 
     **What it reads of the link**: its transmitter (the through path's first block), its one clock recovery
-    (:class:`~linkelf.blocks.receiver.ClockRecovery`), the sampler that loop steers and the decision it observes. The settings, when
+    (:class:`~linkelf.blocks.clock.base.ClockRecovery`), the sampler that loop steers and the decision it observes. The settings, when
     not given, are those a design profile's search finds (the NRZ reference links' search and their loop's lock), or the link's own.
 
     **The time domain's**: a sinusoid of peak ``amplitude_ui`` on the transmitter (its jittered hold moves the symbols under the
@@ -673,6 +667,9 @@ def link_jitter_transfer(conf: ConfiguredLink, engine, *, settings: Mapping[str,
     ValueError
         An engine that is neither of the two, a link with no clock recovery routed to a sampler, no target, no frequencies and no
         loop bandwidth in the profile, or a sinusoid larger than the transmitter's reach (its ``max_offset_ui``).
+    NotImplementedError
+        The statistical engine on a link whose curves are not all linear: the message names the curved blocks and
+        the time-domain engine, which runs it.
 
     Notes
     -----
@@ -692,6 +689,10 @@ def link_jitter_transfer(conf: ConfiguredLink, engine, *, settings: Mapping[str,
 
     if engine.name not in ("statistical", "time_domain"):
         raise ValueError(f"link_jitter_transfer runs the statistical or the time-domain engine, not {engine.name!r}")
+    if engine.name == "statistical":
+        from linkelf.engines.statistical.engine import _refuse_curved_link
+
+        _refuse_curved_link(conf.link)                          # a curved link: the time domain's
     names = _clock(conf.link)
     der_target = _target(conf, target)
     bw = _profile_number(conf.profile, "cdr_bandwidth_hz")
@@ -726,7 +727,7 @@ def link_jitter_transfer(conf: ConfiguredLink, engine, *, settings: Mapping[str,
     h = np.asarray(hs)
     mag = np.abs(h)
     return JitterTransfer("time_domain", f, h, np.asarray(ses), np.asarray(phs), _crossing(f, mag), float(20 * np.log10(np.max(mag))),
-                          float(amplitude_ui), math.nan, float(cdr.kp), float(cdr.ki), U, L, c)
+                          float(amplitude_ui), math.nan, float(cdr.loop_design().kp), float(cdr.loop_design().ki), U, L, c)
 
 
 def _measured_h(engine, at, stimulus, f_hz, peak_ui, phase_rad, n, settle, seed, names: _Clock) -> complex:
@@ -782,13 +783,11 @@ def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str
     the sinusoid on its transmitter is the target, bracketed from the mask's amplitude (or the frequency before's tolerance) by
     doubling and halving, then bisected geometrically to ``rtol``. The walk takes the sinusoid as it takes a clock's tone: tracked at
     its own describing gain, what the loop leaves of it, A |1 - H(f)|, on the dual-Dirac bound
-    (:func:`~linkelf.core.analysis.clock_path.bb_operating_point`). Deterministic: a trial's ``(amplitude, ber, verdict)``. On a link
-    that is not linear (an optical link) each trial's bit error ratio is the pattern path's, which takes the sinusoid as it takes a
-    clock's tone with a loop, as :func:`link_jitter_transfer` says; the time domain's ``skip_ui`` must pass its
-    loop's training. A trial whose sinusoid leaves the bang-bang loop with no lock (its detector's curve, dithered by what the loop
-    leaves of the sinusoid, has no falling zero: the statistical engine refuses such a link, its loop slipping, which only a time-domain
-    run shows) fails: its bit error ratio is taken as 1/2 (on the optical NRZ reference link at 1e-12, four times the mask's corner,
-    from 0.8 UI peak to peak, where 0.7 UI reads 1.3e-3).
+    (:func:`~linkelf.core.analysis.clock_path.bb_operating_point`). Deterministic: a trial's ``(amplitude, ber, verdict)``. A link
+    that is not linear (an optical link) is refused by the statistical engine, naming its curved blocks: its tolerance
+    is the time domain's, whose ``skip_ui`` must pass its loop's training. A trial whose sinusoid leaves the bang-bang loop with no
+    lock (its detector's curve, dithered by what the loop leaves of the sinusoid, has no falling zero: the statistical engine refuses
+    such a link, its loop slipping, which only a time-domain run shows) fails: its bit error ratio is taken as 1/2.
 
     **The time domain's**: :func:`~linkelf.core.analysis.jtol.jtol_sweep` on closed-loop runs, the sinusoid on the transmitter moving
     its symbols under the transmitter's own ``jitter_mode`` (each symbol's whole pulse, the standard's model and
@@ -797,7 +796,7 @@ def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str
     :func:`~linkelf.system.rx_jitter_tolerance.jitter_tolerance_link` starts a clause's loops; ``sj_runner`` starts it where it is
     given, from which a slow sinusoid's peak can make it slip); each amplitude a trial of batches of at least ``periods`` periods and
     ``min_symbols`` UI, decided by a Clopper-Pearson interval at ``confidence``. Choose a target a run can count: where a trial cannot
-    decide in ``max_batches`` batches the point estimate does.
+    decide in ``max_batches`` batches the point estimate does. A bang-bang loop under a large sinusoid beyond its bandwidth has a false lock: its edge curve averaged over the sinusoid gains a second stable zero once the peak passes about 0.707 UIpp, so a loop started 0.27 to 0.40 UI off its lock can stay there with many errors. Started at its lock, as here, the figures hold.
 
     Parameters
     ----------
@@ -833,11 +832,22 @@ def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str
     ValueError
         An engine that is neither of the two, a ``dfe_feedback`` that is neither, a link with no clock recovery routed to a sampler,
         no target, or no mask.
+    NotImplementedError
+        The statistical engine on a link whose curves are not all linear: the message names the curved blocks and
+        the time-domain engine, which runs it.
+    LinkError
+        A link whose clock recovery is not live (a locked or stated loop has no slew limit or slip, which a jitter
+        tolerance exists to find).
     """
     from linkelf.core.analysis.jtol import JtolCurve, jtol_sweep
 
+    _require_live(conf.link, "a jitter tolerance")
     if engine.name not in ("statistical", "time_domain"):
         raise ValueError(f"link_jitter_tolerance runs the statistical or the time-domain engine, not {engine.name!r}")
+    if engine.name == "statistical":
+        from linkelf.engines.statistical.engine import _refuse_curved_link
+
+        _refuse_curved_link(conf.link)                          # a curved link: the time domain's
     if dfe_feedback not in ("decisions", "known"):
         raise ValueError(f'dfe_feedback is "decisions" or "known", not {dfe_feedback!r}')
     names = _clock(conf.link)

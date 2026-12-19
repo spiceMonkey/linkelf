@@ -61,7 +61,8 @@ rate). No IEEE 802.3 clause sets an NRZ optical PMD at 64 Gb/s, and no optical c
 - ``eml_chirp_alpha`` 1: an EAM's chirp factor at its bias, positive (the frequency rises with the power), which with the fiber's
   positive dispersion below closes the eye (the intensity response cos(theta) - alpha sin(theta) falls).
 - ``eml_bandwidth_hz`` 45 GHz: the electrode's pole, 0.7 f_b at 64 GBd, a 64 GBd EML's.
-- ``eml_rin_db_per_hz`` -145 and ``eml_linewidth_hz`` 1 MHz: a DFB laser's relative intensity noise and linewidth.
+- ``eml_rin_db_per_hz`` -145 and ``eml_linewidth_hz`` 1 MHz: a DFB laser's relative intensity noise and linewidth. Each takes a
+  number, or the name of a spectrum in :mod:`linkelf.profiles.laser_noise` (a RIN spectrum, a frequency-noise spectrum).
 - ``fiber_length_m`` 10 km and ``fiber_attenuation_db_per_km`` 0.4: a cabled single-mode fiber's planning loss in the O band.
 - ``fiber_zero_dispersion_wavelength_nm`` 1300 and ``fiber_zero_dispersion_slope_ps_per_nm2_km`` 0.092: the low end of the zero-
   dispersion wavelength a standard single-mode fiber holds (about 1300 to 1324 nm) with its largest slope, D = +0.91 ps/(nm km) at
@@ -75,7 +76,26 @@ rate). No IEEE 802.3 clause sets an NRZ optical PMD at 64 Gb/s, and no optical c
 - ``ac_corner_hz`` 2 MHz: the AC coupling after the TIA, H(s) = s tau / (1 + s tau), a fifth of the clock recovery's bandwidth: its
   baseline wander on random data is 1 % of the signal (sqrt(T / (2 tau))), and a time-domain run's start from rest settles in some
   eight time constants (40,000 UI at 64 GBd), over which the builder trains the clock recovery and the DFE.
-- ``M`` 16: samples per UI, the grid's Nyquist frequency at 8 f_b, far above every pole of the link.
+- ``M`` 32: samples per UI, the time domain's default and the rate below which it warns on a link with jitter (16 before), the grid's Nyquist frequency at 16 f_b, far above every pole of the link.
+
+**Its electrical pieces as S-parameters** (:data:`OPTICAL_SPARAMS`). The reference design drives the EML from the
+transmitter and the receiver from the TIA directly, with no electrical piece between them. Each of its two electrical joins takes,
+in place of that direct join, one or more Touchstone files cascaded in signal order (a driver's package, a board trace and a bond
+to the EML's electrode; the TIA's output through a board and a connector to the receiver):
+
+- ``tx_channel_sparams``: between the transmitter and the EML, the files' block ``tx_channel`` between a source of
+  ``electrical_port_ohm`` per leg (``tx_out``) and a load of the same (``eml_in``), whose voltage drives the EML; the EML's drive is
+  single-ended, so each file reads as one leg's data unless its entry says how (``s2p_as``, as the 100G design's
+  single-ended pieces);
+- ``rx_channel_sparams``: between the TIA and the AC coupling, ``rx_channel`` between ``tia_out`` and ``rx_in``, each file read as
+  a piece's are (a 2-port as the pair's differential mode);
+- ``electrical_port_ohm`` 50: the two ends' resistance per leg, matched to the files' usual reference, so that a matched through
+  joins as the direct join does.
+
+Empty, the reference design's, the join is direct and no port is built. The files are read as a piece's ``sparams=`` are (:class:`~linkelf.blocks.network.PackageNetwork`), each a :class:`~linkelf.blocks.network.TouchstoneFile` (a path or a
+mapping of its fields), cascaded in order as one block. This design's sheet path is another thing: the electrical NRZ reference
+design takes its channel's files through the sheet (``nrz_reference_channel(files=...)``), whole channels with their packages, as a
+sheet's case does.
 
 The noise where it physically is: the laser's RIN and linewidth on the EML, the photodiode's shot noise of its own current, the TIA's
 input-referred current noise at the TIA's input (a declaration of the profile; a configure places it through the TIA's
@@ -92,11 +112,12 @@ from linkelf.core.noise.devices import tx_noise_rms_v
 from linkelf.core.operators.filters import butterworth_zpk, zpk_response
 from linkelf.profiles import noise as PN
 from linkelf.profiles.base import Profile
-from linkelf.profiles.design import design_profile
+from linkelf.profiles.design import _ctle_circuit_rows, design_profile
 from linkelf.profiles.standard import _numbers
 
 __all__ = ["NRZ_REFERENCE", "F_BAUD_HZ", "TABLE_93_8", "DESIGN", "nrz_reference_profile", "profile_number", "rx_filter_hz",
-           "tx_noise_v", "noise_declarations", "NRZ_OPTICAL_REFERENCE", "OPTICAL_F_BAUD_GBD", "OPTICAL_DESIGN", "OPTICAL_RECEIVER",
+           "tx_noise_v", "noise_declarations", "NRZ_OPTICAL_REFERENCE", "OPTICAL_F_BAUD_GBD", "OPTICAL_DESIGN", "OPTICAL_SPARAMS",
+           "OPTICAL_RECEIVER",
            "nrz_optical_reference_profile", "optical_noise_declarations", "JTOL_CORNER_DIVISOR", "PI_TABLE", "PI_UI_PER_TURN",
            "nrz_jtol_mask", "nrz_reference_interpolator"]
 
@@ -138,6 +159,10 @@ DESIGN = {
     "cdr_latency_ui": (16, "UI"), "cdr_pi_steps_per_ui": (64, ""), "rx_clock_rj_ui": (0.005, "UI"), "rx_clock_offset_ppm": (100.0, "ppm"),
 }
 _DESIGN_SOURCE = "LinkElf's NRZ reference design, each value's reason in linkelf.profiles.nrz_reference"
+#: the CTLE's circuit level (:mod:`linkelf.profiles.design`'s notes), ``{name: (value, unit, why)}``: the system level by
+#: default; the statistical engine searches and judges this link, so its pair's large-signal law is off by default, and Table 93-8's
+#: eta_0 is the receiver's noise at the CTLE's input, so its pair's own noise is off by default too
+_CTLE_CIRCUIT = _ctle_circuit_rows(25.78125e9, compression=False, noise=False)
 
 
 def profile_number(profile: Profile, name: str) -> np.ndarray:
@@ -215,7 +240,8 @@ def nrz_reference_profile(*, der_0: float = 1e-12, **design) -> Profile:
     der_0 : float, default 1e-12
         The target bit error ratio, the sheet's ``DER_0`` (one bit per NRZ symbol); 1e-5 is Table 93-8's.
     **design
-        A design value of :data:`DESIGN` to change, by its name (``rx_clock_offset_ppm=0``, say); the noise follows.
+        A design value of :data:`DESIGN` to change, by its name (``rx_clock_offset_ppm=0``, say); the noise follows. Or a row of
+        the CTLE's circuit level (``ctle_topology="source_degenerated"``, say; :mod:`linkelf.profiles.design`'s notes).
 
     Returns
     -------
@@ -235,15 +261,16 @@ def nrz_reference_profile(*, der_0: float = 1e-12, **design) -> Profile:
     >>> [d.source_id for d in p.value("noise")]
     ['tx_noise', 'rx_eta0', 'tx.rj', 'tx.dd', 'sampler.rj', 'sampler.ppm']
     """
-    unknown = sorted(set(design) - set(DESIGN))
+    unknown = sorted(set(design) - set(DESIGN) - set(_CTLE_CIRCUIT))
     if unknown:
-        raise ValueError(f"not design values of the NRZ reference link: {unknown}; they are {sorted(DESIGN)}")
+        raise ValueError(f"not design values of the NRZ reference link: {unknown}; they are {sorted({**DESIGN, **_CTLE_CIRCUIT})}")
     if not 0.0 < float(der_0) < 0.5:
         raise ValueError(f"DER_0 is a ratio in (0, 0.5), not {der_0!r}")
     values = {k: (v, u, s) for k, (v, u, s) in TABLE_93_8.items()}
     values["DER_0"] = (float(der_0), "", f"the target bit error ratio; {_T}'s DER_0 is 1e-5")
     chosen = {k: (design.get(k, v), u) for k, (v, u) in DESIGN.items()}
     values.update({k: (v, u, _DESIGN_SOURCE) for k, (v, u) in chosen.items()})
+    values.update({k: (design.get(k, v), u, f"{_DESIGN_SOURCE}: {why}") for k, (v, u, why) in _CTLE_CIRCUIT.items()})
     noise = noise_declarations({**{k: TABLE_93_8[k][0] for k in ("f_b", "f_r", "A_v", "SNR_TX", "eta_0", "sigma_RJ", "A_DD")},
                                 "rx_clock_rj_ui": chosen["rx_clock_rj_ui"][0], "rx_clock_offset_ppm": chosen["rx_clock_offset_ppm"][0]})
     values["jtol_mask"] = _mask_value(values["f_b"][0])
@@ -259,7 +286,7 @@ OPTICAL_F_BAUD_GBD = 64.0
 
 #: The optical design's own values, none a clause's (module notes give each reason): ``{name: (value, unit)}``.
 OPTICAL_DESIGN = {
-    "M": (16, ""),
+    "M": (32, ""),
     "eml_wavelength_nm": (1310.0, "nm"), "eml_absorption_db_per_v2": (3.75, "dB/V^2"), "eml_bias_v": (-1.0, "V"),
     "eml_extinction_ratio_db": (5.0, "dB"), "eml_oma_dbm": (2.0, "dBm"), "eml_chirp_alpha": (1.0, ""),
     "eml_bandwidth_hz": (45e9, "Hz"), "eml_rin_db_per_hz": (-145.0, "dB/Hz"), "eml_linewidth_hz": (1e6, "Hz"),
@@ -270,6 +297,9 @@ OPTICAL_DESIGN = {
     "tia_z_t_ohm": (1000.0, "ohm"), "tia_bandwidth_hz": (45e9, "Hz"), "tia_noise_a_per_rthz": (20e-12, "A/rtHz"),
     "ac_corner_hz": (2e6, "Hz"),
 }
+#: The optical link's electrical joins as S-parameters (module notes): ``{name: (value, unit)}``; each ``*_sparams``
+#: empty (the reference design's: a direct join), or Touchstone file entries cascaded in the join's place in signal order
+OPTICAL_SPARAMS = {"tx_channel_sparams": ((), ""), "rx_channel_sparams": ((), ""), "electrical_port_ohm": (50.0, "ohm")}
 #: The receiver the optical link takes from the electrical one, Table 93-8's (its CTLE's DC gains, its 14 DFE taps and their limit,
 #: the transmitter's jitter): ``{name: (value, unit)}``; the CTLE's zero and poles are set from the rate.
 OPTICAL_RECEIVER = {
@@ -277,6 +307,8 @@ OPTICAL_RECEIVER = {
 }
 _OPTICAL_SOURCE = "LinkElf's optical NRZ reference design, each value's reason in linkelf.profiles.nrz_reference"
 _R174 = "the optical NRZ link's rate, a parameter of its profile"
+_OPTICAL_SPARAMS_SOURCE = ("LinkElf's optical NRZ reference design: its electrical joins as S-parameters, each value's reason "
+                           "in linkelf.profiles.nrz_reference")
 
 
 def optical_noise_declarations(values: dict) -> tuple:
@@ -325,9 +357,11 @@ def nrz_optical_reference_profile(*, f_b_gbd: float = OPTICAL_F_BAUD_GBD, der_0:
     der_0 : float, default 1e-12
         The target bit error ratio, ``DER_0`` (one bit per NRZ symbol).
     **design
-        A value of :data:`OPTICAL_DESIGN`, of :data:`DESIGN` (the clock recovery and the receiver's clock), or ``sigma_RJ`` and
+        A value of :data:`OPTICAL_DESIGN`, of :data:`OPTICAL_SPARAMS` (the electrical joins as Touchstone files), of
+        :data:`DESIGN` (the clock recovery and the receiver's clock), or ``sigma_RJ`` and
         ``A_DD`` of :data:`OPTICAL_RECEIVER` (the transmitter's jitter) to change, by its name (``fiber_length_m=0``, say); the noise
-        follows.
+        follows. Or a row of the CTLE's circuit level (``ctle_topology="source_degenerated"``, say; :mod:`linkelf.profiles.design`'s
+        notes), its loading by default the one for this rate's f_p2.
 
     Returns
     -------
@@ -347,8 +381,9 @@ def nrz_optical_reference_profile(*, f_b_gbd: float = OPTICAL_F_BAUD_GBD, der_0:
     >>> [d.source_id for d in p.value("noise")]
     ['tia.input_noise', 'tx.rj', 'tx.dd', 'sampler.rj', 'sampler.ppm']
     """
-    changeable = {**OPTICAL_DESIGN, **DESIGN, "sigma_RJ": OPTICAL_RECEIVER["sigma_RJ"], "A_DD": OPTICAL_RECEIVER["A_DD"]}
-    unknown = sorted(set(design) - set(changeable))
+    changeable = {**OPTICAL_DESIGN, **OPTICAL_SPARAMS, **DESIGN, "sigma_RJ": OPTICAL_RECEIVER["sigma_RJ"], "A_DD": OPTICAL_RECEIVER["A_DD"]}
+    circuit = _ctle_circuit_rows(float(f_b_gbd) * 1e9) if float(f_b_gbd) > 0 else {}
+    unknown = sorted(set(design) - set(changeable) - set(circuit))
     if unknown:
         raise ValueError(f"not design values of the optical NRZ reference link: {unknown}; they are {sorted(changeable)}")
     if not float(f_b_gbd) > 0:
@@ -369,6 +404,8 @@ def nrz_optical_reference_profile(*, f_b_gbd: float = OPTICAL_F_BAUD_GBD, der_0:
                                                          ", the magnitude limit" if k == "b_max" else ""))
     values.update({k: (chosen[k], u, _DESIGN_SOURCE) for k, (_, u) in DESIGN.items()})
     values.update({k: (chosen[k], u, _OPTICAL_SOURCE) for k, (_, u) in OPTICAL_DESIGN.items()})
+    values.update({k: (chosen[k], u, _OPTICAL_SPARAMS_SOURCE) for k, (_, u) in OPTICAL_SPARAMS.items()})
+    values.update({k: (design.get(k, v), u, f"{_OPTICAL_SOURCE}: {why}") for k, (v, u, why) in circuit.items()})
     noise = optical_noise_declarations({k: chosen[k] for k in ("tia_noise_a_per_rthz", "sigma_RJ", "A_DD", "rx_clock_rj_ui",
                                                                 "rx_clock_offset_ppm")})
     values["jtol_mask"] = _mask_value(f_b)

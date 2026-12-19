@@ -262,7 +262,7 @@ def write_touchstone(path: str | Path, s, f_hz, z_ref_ohm: float = 50.0, *, fmt:
         chunks = [row[j: j + pairs_per_line] for row in rows for j in range(0, len(row), pairs_per_line)]
         lines.append(f"{fk:{number}} " + " ".join(chunks[0]))
         lines.extend(" ".join(chunk) for chunk in chunks[1:])
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")          # the same bytes on every platform
     return path
 
 

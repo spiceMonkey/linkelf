@@ -47,6 +47,7 @@ from scipy.linalg import expm, solve_continuous_lyapunov
 from scipy.special import erfc, erfcinv
 
 from linkelf.core.operators.filters import bessel_thomson_zpk
+from linkelf.warn import LinkElfWarning
 from linkelf.core.signal.dsp.taps import (MainTapRule, RatioTapRule, constraint_violation, mmse_ffe_dfe)
 
 __all__ = ["CapturedWaveform", "TdecqMethod", "TdecqResult", "TdecqSearch", "TdecqNotConvergedWarning", "TDECQ_FAMILIES",
@@ -72,7 +73,7 @@ _BT4_3DB = 2.1139176749042154
 _MIN_OMA_OF_SPAN = 0.01
 
 
-class TdecqNotConvergedWarning(RuntimeWarning):
+class TdecqNotConvergedWarning(LinkElfWarning, RuntimeWarning):
     """:func:`min_tdecq` stopped without meeting its tolerance; its result is the best point found."""
 
 
@@ -899,8 +900,12 @@ def _system(st: _PhaseStats, n_taps, main, n_dfe, sigma, rho, i_lo):
 
 def _cost(R, h0, Hb, symbol_corr, w, b):
     """1 / SINR of taps (w, b): the error power left beside the decided symbol over that symbol's power, the gain on it
-    ``h0 . w - b . symbol_corr`` (the fed-back symbols carry part of the decided one when they correlate)."""
+    ``h0 . w - b . symbol_corr`` (the fed-back symbols carry part of the decided one when they correlate). Infinite where that gain
+    is zero or below it: a feedback tap held at a value the taps can meet only by giving the symbol no gain, or taps that turn the
+    decided symbol over (the ratio would read such taps by the gain's square, as if they kept its sign)."""
     g = float(h0 @ w) - (float(b @ symbol_corr) if symbol_corr is not None and b.size else 0.0)
+    if g <= 0.0:
+        return np.inf
     power = float(w @ R @ w + b @ b - 2 * w @ Hb.T @ b)
     return (power - g * g) / (g * g)
 

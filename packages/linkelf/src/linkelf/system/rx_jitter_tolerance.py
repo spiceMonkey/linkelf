@@ -76,7 +76,9 @@ from typing import Callable, Mapping
 import numpy as np
 
 from linkelf.blocks.link import Link, LinkError
-from linkelf.blocks.receiver import ClockRecovery, DecisionFeedback, MlseDetector, Sampler
+from linkelf.blocks.clock import ClockRecovery, DigitalCdr
+from linkelf.blocks.clock.base import _require_live
+from linkelf.blocks.receiver import DecisionFeedback, MlseDetector, Sampler
 from linkelf.blocks.transmitter import JitterDoubleCountWarning, PamTransmitter
 from linkelf.core.analysis import interference_tolerance as IT
 from linkelf.core.analysis import tx_characterization as X
@@ -85,6 +87,7 @@ from linkelf.core.noise.jitter import PeriodicJitter
 from linkelf.core.signal.dsp.cdr import loop_gains
 from linkelf.core.signal.sources.stimulus import edge_filter
 from linkelf.core.types import Stimulus, TimeBase
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Optimizer, Result
 from linkelf.engines.statistical.engine import StatisticalEngine
 from linkelf.engines.timedomain.objective import Check
@@ -209,14 +212,15 @@ def case_transmitter(tx: PamTransmitter, case: JitterCase, *, max_offset_ui: flo
 def pattern_generator(table: Profile, tx: RI.TxSheetValues, *, name: str = "tx") -> PamTransmitter:
     """A test transmitter with the numbers COM takes: the COM table's symbol rate, levels and A_v, at preset 1 (one tap), its edge
     the Gaussian H_t of the measured T_r (Equation (93A-46), :func:`~linkelf.core.signal.sources.stimulus.edge_filter`), its noise
-    SNR_TX and its jitter A_DD and sigma_RJ (dual Dirac, as COM's model). The pattern generator whose jitter
-    :func:`stressed_tx_values` and :func:`measure_case_jitter` measure.
+    SNR_TX and its jitter A_DD and sigma_RJ (dual Dirac, as COM's model), each symbol's whole pulse moved (``jitter_mode="pulse"``,
+    the standard's per-symbol term). The pattern generator whose jitter :func:`stressed_tx_values` and
+    :func:`measure_case_jitter` measure.
     """
     par = sheet_parameters(table)
     tb = TimeBase(ui_s=float(par.signal.ui_s), samples_per_ui=int(par.signal.samples_per_ui))
     amp = float(path_amplitudes(par, 0)["thru"])
     return PamTransmitter(name, tb, n_levels=int(par.signal.n_levels), amplitude_v=amp, snr_tx_db=float(tx.snr_tx_db),
-                          jitter_rj_ui=float(tx.sigma_rj_ui), jitter_dd_ui=float(tx.a_dd_ui), jitter_point="output",
+                          jitter_rj_ui=float(tx.sigma_rj_ui), jitter_dd_ui=float(tx.a_dd_ui), jitter_mode="pulse", jitter_point="output",
                           edge=edge_filter("gaussian", float(tx.t_r_s), tb.dt_s))
 
 
@@ -226,6 +230,7 @@ def _with_edge(tx: PamTransmitter, t_r_s) -> PamTransmitter:
     return dataclasses.replace(tx, edge=edge_filter("gaussian", float(t_r_s), tx.timebase.dt_s))
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def measure_case_jitter(profile, transmitter: PamTransmitter, case, *, t_r_s=None, periods: float = 1.0, min_repetitions: int = 24,
                         seed: int = 0, engine=None) -> X.SinusoidalJitter:
     """The sinusoidal jitter of a case measured back at the clause's test point: ``transmitter`` (the test transmitter without the
@@ -274,6 +279,7 @@ def measure_case_jitter(profile, transmitter: PamTransmitter, case, *, t_r_s=Non
                                reach_ui=max(0.5, 2.0 * c.peak_ui + 0.5))
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def stressed_tx_values(profile, tx: RI.TxSheetValues, case, *, transmitter: PamTransmitter, periods=None, captures=1, seed: int = 0,
                        engine=None) -> RI.TxSheetValues:
     """The transmitter's numbers in COM with a case's jitter on: the jitter spread and RMS the clause names (J3u and J_RMS for 162
@@ -377,6 +383,7 @@ class JitterCalibration:
         return all(c.passed for c in self.checks)
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def margin_with_no_noise(profile, channel: RI.ToleranceChannel, tx: RI.TxSheetValues, table: Profile, *, cls=None, tx_model="instrument",
                       search: Optimizer | Callable | None = None, sheet_values=None, workers: int = 1, work_dir=None):
     """The test channel's COM with no added noise, by the interference tolerance test's COM table and exceptions
@@ -506,7 +513,7 @@ def _base_receiver(base: Link) -> Link:
     names = list(base.through)
     after = names[_com_channel_index(base) + 1:]
     return Link(blocks={n: base.blocks[n] for n in after}, through=tuple(after), aggressors=[], routes=list(base.routes),
-                adapters=dict(base.adapters), feeds=dict(base.feeds))
+                adapters=dict(base.adapters), feeds=dict(base.feeds), feed_symbols=dict(base.feed_symbols))
 
 
 def _test_transmitter(calibration: JitterCalibration, base: Link, transmitter: PamTransmitter | None) -> PamTransmitter:
@@ -534,7 +541,8 @@ def _assemble(calibration: JitterCalibration, tx: PamTransmitter, receiver: Link
         through.append(RI.NOISE_BLOCK)
     blocks.update(receiver.blocks)
     return Link(blocks=blocks, through=tuple(through + list(receiver.through)), aggressors=[], routes=list(receiver.routes),
-                adapters=dict(receiver.adapters), feeds=dict(receiver.feeds))
+                adapters=dict(receiver.adapters), feeds=dict(receiver.feeds),
+                feed_symbols=dict(receiver.feed_symbols))
 
 
 def _table_detector(calibration: JitterCalibration) -> str:
@@ -549,19 +557,19 @@ def reference_receiver(calibration: JitterCalibration, *, bandwidth_hz: float | 
                        seed: int = 0, detector: str | None = None, mlse_depth: int = 64) -> Link:
     """The reference receiver of a jitter tolerance test: the COM link's receiver after its channel at the settings COM chose (CTLE,
     any Rx FFE, sampler, and the deciding block the COM table names), its sampler's phase steered by a clock recovery loop
-    (:class:`~linkelf.blocks.receiver.ClockRecovery`, :data:`CDR_BLOCK`; Mueller-Muller, second order). A receiver of LinkElf's:
+    (:class:`~linkelf.blocks.clock.base.ClockRecovery`, :data:`CDR_BLOCK`; Mueller-Muller, second order). A receiver of LinkElf's:
     the clauses' receiver tests treat the receiver as a black box and state no reference receiver for jitter tolerance, so this one is
     built as the clause's COM receiver is. The loop observes the deciding block, which decides each UI as many UI after its sample as
     the Rx FFEs after the sampler have cursors (6 UI behind the Rx FFE of Clauses 178 and 179, 0 with no Rx FFE), and a sequence
-    detector's depth more; the loop declares no ``decision_delay_ui``, so every engine takes that delay from the wiring (until then the receiver declared it).
+    detector's depth more; the loop declares no ``decision_delay_ui``, so every engine takes that delay from the wiring.
 
     ``detector``, the deciding block. None, the default: the one the COM table of the calibration's link names, so
     the receiver is the one the clause's COM assumes. Where the table sets MLSE (Clauses 178 and 179) that is the MLSD reference
     receiver: IEEE P802.3dj D3.3 178A.1.10 (a draft) lets a reference receiver be specified with a maximum likelihood sequence
-    detector in place of the DFE, and these tables specify it. Elsewhere it is the DFE. ``"dfe"`` builds the DFE receiver on every
-    clause (on 178 and 179 the receiver of earlier recorded runs); ``"mlse"`` the MLSD, refused where
-    the table sets no MLSE. None reads the table as a clock recovery's ``decision_delay_ui`` of None reads the wiring:
-    the default is derived from what is given, and each receiver keeps its name.
+    detector in place of the DFE, and these tables specify it. Elsewhere it is the DFE. ``"dfe"`` builds the DFE receiver on
+    every clause; ``"mlse"`` the MLSD, refused where the table sets no MLSE. None reads the table as a clock
+    recovery's ``decision_delay_ui`` of None reads the wiring: the default is derived from what is given, and
+    each receiver keeps its name.
 
     The MLSD: an :class:`~linkelf.blocks.receiver.MlseDetector` in the DFE's place, whose target is the DFE's one tap (178A.1.10
     computes it with N_b set to 1) at the DFE's levels, deciding ``mlse_depth`` UI late, and the clock recovery observing it, its
@@ -623,10 +631,11 @@ def reference_receiver(calibration: JitterCalibration, *, bandwidth_hz: float | 
     kp, ki = loop_gains(bw, fb, int(loop["update_ui"]), damping=loop["damping"])
     n_levels = int(getattr(base.blocks[base.through[0]], "n_levels", 4))
     # the loop's decisions' delay (the Rx FFEs' cursors after the sampler, a sequence detector's depth) from the wiring
-    cdr = ClockRecovery(CDR_BLOCK, s.timebase, kp=kp, ki=ki, detector="mm", update_ui=int(loop["update_ui"]),
+    cdr = DigitalCdr(CDR_BLOCK, s.timebase, kp=kp, ki=ki, detector="mm", update_ui=int(loop["update_ui"]),
                         latency_ui=int(loop["latency_ui"]), n_levels=n_levels, observe=rx.through[-1])
     blocks[CDR_BLOCK] = cdr
-    out = Link(blocks=blocks, through=rx.through, aggressors=[], routes=list(rx.routes), adapters=dict(rx.adapters), feeds=dict(rx.feeds))
+    out = Link(blocks=blocks, through=rx.through, aggressors=[], routes=list(rx.routes), adapters=dict(rx.adapters), feeds=dict(rx.feeds),
+               feed_symbols=dict(rx.feed_symbols))
     out.add_route(CDR_BLOCK, s.name, "timing", int(loop["latency_ui"]))
     probe = _link(calibration, _NO_JITTER, out, _test_transmitter(calibration, base, None).quiet(), False)
     curve = measure_s_curve(configure(probe), Stimulus("PRBS31Q", convention="802.3"), int(s_curve_symbols),
@@ -658,13 +667,15 @@ def jitter_tolerance_link(calibration: JitterCalibration, case, *, receiver: Lin
     Raises
     ------
     LinkError
-        A receiver that holds names of the test system's blocks.
+        A receiver that holds names of the test system's blocks; a receiver whose clock recovery is not live (a
+        locked or stated loop has no slew limit or slip, which the test exists to find).
     ValueError
         Noise asked of a clause that adds none.
     """
     p = _profile(calibration.profile)
     c = jitter_case(p, case)
     rx = reference_receiver(calibration) if receiver is None else receiver
+    _require_live(rx, "a jitter tolerance test")
     return _link(calibration, c, rx, transmitter, bool(p.value("jtol_noise")) if noise is None else bool(noise), phase_rad)
 
 
@@ -846,6 +857,7 @@ def _calibrations(p: Profile, calibration, labels) -> dict:
     return out
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_jitter_tolerance(calibration, *, receiver: Link | Callable | None = None, cases=None, transmitter: PamTransmitter | None = None,
                          training=None, precoding: bool = False, stimulus: Stimulus | None = None, n_symbols: int | None = None,
                          settle_ui: int = 20000, max_symbols: int | None = None, seed: int = 0, engine=None, profiles=(),
@@ -862,7 +874,10 @@ def run_jitter_tolerance(calibration, *, receiver: Link | Callable | None = None
         its sampler, if it has one), or a function of a calibration giving it; default :func:`reference_receiver` with the deciding
         block the COM table names: the MLSD of 178A.1.10 on Clauses 178 and 179, whose tables set MLSE, the DFE
         elsewhere. The DFE receiver on 178 or 179: ``receiver=lambda cal: reference_receiver(cal, detector="dfe")``. Every case's
-        sinusoid starts at its zero, where the receiver's loop starts, at its lock (:func:`jitter_tolerance_link`).
+        sinusoid starts at its zero, where the receiver's loop starts, at its lock (:func:`jitter_tolerance_link`). A bang-bang
+        loop under a large sinusoid beyond its bandwidth has a false lock: past about 0.707 UIpp its
+        averaged edge curve gains a second stable zero, where a loop started 0.27 to 0.40 UI off can stay; started at its lock, the
+        figures hold.
     cases : sequence of str, optional
         The cases to run (default all of the table's); a run of some only is never a pass.
     transmitter : PamTransmitter, optional

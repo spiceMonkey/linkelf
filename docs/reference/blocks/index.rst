@@ -10,17 +10,19 @@ A link's through path, in signal order:
 - transmit: :doc:`PamTransmitter <pam_transmitter>`, the reference transmitter, assembled from the transmit DSP's blocks:
   :doc:`PamMapper <pam_mapper>` (the level table), :doc:`TxFfe <tx_ffe>` (the FFE, or the DPD FFE as a 2D LUT),
   :doc:`MemorylessDpd <memoryless_dpd>` (the memoryless DPD, a 1D LUT) and :doc:`TxDac <tx_dac>`, with the lane's
-  :doc:`TxPrecoder <precoding>` ahead of the levels; or :doc:`TxDriver <tx_driver>`;
+  :doc:`TxPrecoder <precoding>` ahead of the levels, or in place of the TxFfe the driver's own FFE, :doc:`DriverFfe <driver_ffe>`; or
+  :doc:`TxDriver <tx_driver>`, or a ring modulator's driver as its circuit, :doc:`SwitchingDriver <switching_driver>`;
 - channel: :doc:`S-parameter networks <networks>`, with passive parts among them, or a plain :doc:`ConvolutionFIR <channel>`;
-- analog receive: :doc:`Tia <tia>`, :doc:`Vga <vga>`, :doc:`Ctle <ctle>`;
+- analog receive: :doc:`Tia <tia>`, :doc:`Vga <vga>`, :doc:`Ctle <ctle>`, and an analog FFE, :doc:`AnalogFfe <analog_ffe>`;
 - sample and convert: :doc:`Sampler <sampler>`, :doc:`AdcQuantizer <adc_quantizer>`;
 - digital receive: :doc:`SymbolFFE <symbol_ffe>`, then :doc:`DecisionFeedback <decision_feedback>` (whose slicer thresholds are a
-  setting) or :doc:`MlseDetector <mlse_detector>`, and a precoded lane's :doc:`RxPrecodingDecoder <precoding>` last.
+  setting) or :doc:`MlseDetector <mlse_detector>`, and a precoded lane's :doc:`RxPrecodingDecoder <precoding>` last;
+  or, right after the sampler, the analog :doc:`AnalogDfe <analog_dfe>`, a DFE whose feedback is a summer's.
 
-An optical link puts its optics between the driver and the TIA: an electrical-to-optical block, :doc:`MachZehnder <mach_zehnder>` or :doc:`MicroRing <micro_ring>` fed by a
+An optical link puts its optics between the driver and the TIA: an electrical-to-optical block, :doc:`MachZehnder <mach_zehnder>`, :doc:`DepletionMachZehnder <depletion_mach_zehnder>` or :doc:`MicroRing <micro_ring>` fed by a
 :doc:`CwLaser <cw_laser>` through an optional :doc:`PmFiber <pm_fiber>` and a :doc:`Coupler <coupler>` on a side chain, or an
 :doc:`Eml <eml>`; then :doc:`SingleModeFiber <single_mode_fiber>`, :doc:`Reflections <reflections>` and
-:doc:`OpticalAttenuator <coupler>`; then the :doc:`Photodetector <photodetector>`, whose current goes into the :doc:`Tia <tia>`.
+:doc:`OpticalAttenuator <coupler>`, and a demultiplexer's :doc:`RingFilter <ring_filter>`; then the :doc:`Photodetector <photodetector>`, whose current goes into the :doc:`Tia <tia>`.
 A driver reaches a modulator straight, or through a network: a :doc:`TxPort <networks>` and network blocks into the modulator's
 electrical port, a :doc:`lumped or travelling-wave electrode <modulator_electrodes>`, as the photodiode reaches the TIA.
 Every optical block observes ``"power_w"``, the power at its optical port, from which :mod:`linkelf.core.analysis.optical.measure` reads
@@ -90,6 +92,8 @@ are common to all of them.
    dpd_adaptation
    tx_dac
    tx_driver
+   switching_driver
+   driver_ffe
    channel
    networks
    packaged_channel
@@ -98,23 +102,28 @@ are common to all of them.
    gain_control
    ctle
    ctle_adaptation
+   analog_ffe
    noise_adder
    sine_interferer
    sampler
    adc_quantizer
    symbol_ffe
    decision_feedback
+   analog_dfe
    mlse_detector
    clock_recovery
+   digital_cdr
    equalizer_adaptation
    cw_laser
    coupler
    mach_zehnder
+   depletion_mach_zehnder
    eml
    single_mode_fiber
    reflections
    pm_fiber
    micro_ring
+   ring_filter
    modulator_electrodes
    photodetector
 
@@ -144,7 +153,9 @@ and leaves the old one as it was.
      - :meth:`Link.insert <linkelf.blocks.link.Link.insert>`, ``after=`` or ``before=`` a named block, on the through path, an aggressor's,
        or a side chain (``path="mzm.carrier"``).
    * - Feed a block's second input
-     - :meth:`Link.add_feed <linkelf.blocks.link.Link.add_feed>`, or ``Link.chain(..., feeds={"mzm.carrier": [laser, coupler]})``.
+     - :meth:`Link.add_feed <linkelf.blocks.link.Link.add_feed>`, or ``Link.chain(..., feeds={"mzm.carrier": [laser, coupler]})``. A side
+       chain may carry an aggressor's own symbols, ``add_feed(..., symbols_of="a1")``, starting with a transmitter: a block on the
+       victim's light driven by a neighbour's data, such as a transmit bus's other modulator rings.
    * - Take a block out
      - :meth:`Link.remove <linkelf.blocks.link.Link.remove>`, with the routes it sends. It refuses what a path or a route depends on.
    * - Swap a block
@@ -186,7 +197,7 @@ Selection does not live in a block.
 
 #. **Blocks** expose settings and observables. They hold no selection criterion and no algorithm: a CTLE provides knobs, and an
    FFE holds its taps and takes updates.
-#. **Loops** are separate and optional, and each joins the link by a route. :class:`~linkelf.blocks.receiver.ClockRecovery` is a loop block,
+#. **Loops** are separate and optional, and each joins the link by a route. :class:`~linkelf.blocks.clock.digital.DigitalCdr` is a loop block,
    which is Live by being on the link: Off and Fixed are a sampler without one. The rest are adapters, algorithms of the optimization
    engine and not blocks: :class:`~linkelf.engines.adapters.GainControl`, :class:`~linkelf.engines.adapters.EqualizerAdaptation` and
    :class:`~linkelf.engines.adapters.CtleAdaptation`, each with a ``mode`` field with the Off, Fixed and Live. A loop that is not
@@ -220,8 +231,8 @@ Every analog block supplies a transfer curve (:class:`~linkelf.blocks.stages.Tra
 replaces it (:meth:`Block.with_curve <linkelf.blocks.base.Block.with_curve>`), while an optical block holds its device's own curve, a
 modulator's transmission or a photodetector's square law. In the transmit DSP, the level table, the memoryless DPD and the DPD FFE
 shape the symbols before the DAC. The statistical engine walks a link's pulse while every curve is linear and
-takes it by its symbol patterns otherwise (:func:`~linkelf.engines.statistical.patterns.pattern_walk`). What a block leaves out of its
-device's behaviour, its page says under "Not modelled".
+refuses it otherwise, naming the curved blocks and the time-domain engine, which runs each block's filter and then its curve
+(:doc:`/guide/time_domain`). What a block leaves out of its device's behaviour, its page says under "Not modelled".
 
 Reading a page
 --------------
@@ -239,9 +250,8 @@ takes :class:`~linkelf.engines.statistical.setup.SheetSetup` and searches, and n
 does. On a :class:`~linkelf.system.config.ConfiguredLink` it searches nothing and reads the settings the blocks hold, through their stages
 (:func:`~linkelf.engines.statistical.walk.walk`): a Filter shapes the pulse and the spectrum of whatever enters before it, a Source becomes a spectrum or a jitter
 level, a TransferCurve must be linear, and the sampler and the decision build the PDF. A link with any other curve (an
-optical device's, or a characterized curve given to an analog block) is taken by its symbol patterns
-(:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the blocks run in a noiseless pass of the time-domain engine, and the noise
-is given pattern by pattern. :mod:`~linkelf.blocks.paths` holds what both engines read
+optical device's, or a characterized curve given to an analog block) is refused, its message naming the curved blocks and the
+time-domain engine, which runs it. :mod:`~linkelf.blocks.paths` holds what both engines read
 of a link, so a time-domain run of a solve sees the noise of a statistical run. A sheet's run with a link goes through
 :func:`~linkelf.system.lower.lower`, which reads the blocks back into the parameters. The ADC's range and the VGA's gain are also given to both engines by a
 design profile, which :func:`~linkelf.system.config.configure` checks against the blocks.

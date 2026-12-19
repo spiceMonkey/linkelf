@@ -24,3 +24,4 @@ Methods
    PamTransmitter.small_signal
    PamTransmitter.symbol_response
    TxDac.convert
+   TxDac.output_peak_v

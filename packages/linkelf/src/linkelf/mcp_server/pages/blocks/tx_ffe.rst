@@ -9,7 +9,10 @@ What it models
 The transmitter's FFE, in one of two forms: ``"taps"``, the linear **FFE**, or ``"2d_lut"``, the **DPD FFE**, a 2D LUT
 over the pattern of symbols in its span. With the common ``bypass`` it has three states a search can try: bypassed (no Tx
 equalization), taps, and 2D LUT. :doc:`PamTransmitter <pam_transmitter>` holds one, given as ``ffe`` or built from ``ffe_taps``; on its
-own it works on a ``"samples"`` chunk of levels, one per UI.
+own it works on a ``"samples"`` chunk of levels, one per UI. A bypassed FFE passes the levels as they are in both views, inside a
+transmitter too.
+It speaks the equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`, role ``"tx_ffe"``)
+as the ideal FIR; its taps come from its design's solve, not from an :doc:`EqualizerAdaptation <equalizer_adaptation>`.
 
 The DPD FFE is a DPD with memory: a neighbour's correction may depend on the main symbol and on the other neighbours, which a sum of
 taps cannot do. With entries equal to the taps' sums it is the FFE itself. It holds every function of the symbols in its span, a
@@ -117,8 +120,8 @@ Engine views
 that is none of ``levels_v``.
 
 **Statistical engine, on a link.** Read from the transmitter. Form ``"taps"`` and a linear table are its taps on the pulse. A table
-that is not linear is a :class:`~linkelf.blocks.stages.Filter` that is not linear (form ``"lut"``), so the link is taken by its
-patterns: each pattern's drive is the table's, and the small-signal passes stand the table's linear part in for it.
+that is not linear is a :class:`~linkelf.blocks.stages.Filter` that is not linear (form ``"lut"``), so the statistical engine refuses
+the link, naming the time-domain engine, which runs the table on each window of symbols (:doc:`/guide/time_domain`).
 
 **Statistical engine, on a sheet.** A sheet's Tx FFE is its taps, the search's own (set again at every candidate and given back
 as the block's). Its other settings are compared with the sheet's reference transmitter's (``ffe.<field>``) and one
@@ -144,7 +147,8 @@ cannot hold), and banks (``floating_banks``, ``n_fixed``), which the standard's 
    * - ``form``, ``table``
      - The lookup.
      - The linear part, when linear.
-     - On a link, linear: its taps; otherwise the pattern path. On a sheet, form ``"2d_lut"`` is refused, linear or not.
+     - On a link, linear: its taps; otherwise refused (the time domain runs it). On a sheet, form ``"2d_lut"`` is refused, linear or
+       not.
 
 Loop and modes
 --------------
@@ -165,7 +169,7 @@ Validation
 - Tests: the FFE alone is the transmitter's; the 2D LUT of linear entries equals the FFE bit for bit on exact
   arithmetic, and per window otherwise (only a chunk's start may differ, by at most 2 ulp); a table that is not linear; the three
   states; the transmitter assembled with it.
-- Tests: a linear table walked by its taps, one that is not by its patterns.
+- Tests: a linear table walked by its taps.
 - the probe through the blocks, the 2D LUT on 20,000 and 100,000 fitting symbols
   (command ``probe``).
 

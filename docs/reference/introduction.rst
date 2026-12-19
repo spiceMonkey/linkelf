@@ -54,11 +54,12 @@ PMD's profile and runs the tests its list names (:doc:`guide/judge_pmd`).
   the noise and interference at the slicer, by the method of IEEE 802.3 Annexes 93A and 178A for a linear link, and reads from it
   the bathtub, the eye at any probability, the bit error ratio at the slicer and the margin at a target. It reaches the low error
   ratios a link is judged at (1e-12 and below), which no count of symbols can, and it is fast, so it is also the engine for
-  searches. A link whose curves are not linear, a modulator's cosine or a photodiode's square law, it takes by its symbol patterns
-  (the pattern path) instead of a single pulse.
+  searches. It judges links whose curves are all linear: a link with a curve that is not, a modulator's cosine or a photodiode's
+  square law, has no pulse response, and the statistical engine refuses it, naming the time-domain engine.
 - the *time-domain engine* runs symbols through every block's code, chunk by chunk, with the noise drawn, and counts the errors. It
-  runs what a probability cannot hold: loops that close (clock recovery, adaptation), a loop's acquisition, a sequence detector's
-  own decisions, a deterministic interferer, and the waveforms the measurement builders read.
+  runs what a probability cannot hold: every link with a curve that is not linear, an optical link among them, loops that close
+  (clock recovery, adaptation), a loop's acquisition, a sequence detector's own decisions, a deterministic interferer, and the
+  waveforms the measurement builders read (:doc:`guide/time_domain`).
 
 **Why two engines.** Each sees what the other cannot. A distribution holds every pattern of symbols at once, each at its
 probability, so the statistical engine reads a tail at 1e-15 as readily as one at 1e-3 and evaluates a setting in a fraction of a
@@ -71,13 +72,13 @@ and each answers where the other cannot.
 **One declaration, read by both.** A block declares its stages once, and each engine reads that declaration its own way. The
 statistical engine is fed the stages' responses as a pulse response, the sources' noise as spectra and the jitter in UI, and carries
 them to the slicer. The time domain is fed streams: the symbols, the noise drawn from the same spectra and the jitter as offsets of
-each instant, passed chunk by chunk through the same stages. A transfer curve that is not linear the statistical engine takes by the
-symbol patterns that pass through it, and the time domain sample by sample. No block is written twice, so both engines run one
-model.
+each instant, passed chunk by chunk through the same stages, each block's filter and then its curve. A transfer curve that is not
+linear the time domain takes sample by sample, on the signal and its noise together; the statistical engine, whose pulse holds only
+linear curves, leaves such a link to it. No block is written twice, so both engines run one model.
 
 **Each engine is checked.** The statistical engine is benchmarked against the IEEE 802.3 COM reference code: run on the same sheets
 and channel files, with the reference code's forms of a few steps put back for the benchmark alone, it gives the reference code's
-results on 104 of 104 recorded cases, every reported field. The two engines are checked against each other on the same links (the statistical engine's distributions against
+results on 104 of 104 recorded cases, every reported field. The two engines are checked against each other on the same linear links (the statistical engine's distributions against
 the time domain's counts), against closed-form answers (Gaussian noise alone, shot noise, a fiber's dispersion), and against the
 standard's text, read independently of the code. The checks run before every change; each block's page says how the block was
 validated and what it leaves out.
@@ -117,14 +118,15 @@ Which engine for what
    * - The distribution at the slicer, the eye or the bit error ratio of a link of blocks at its settings, or a search over them
      - The statistical engine's walk of the blocks (:doc:`guide/block_link`)
    * - The same for a link that is not linear: a modulator, a photodiode, a driver that compresses
-     - The statistical engine's pattern path (:doc:`guide/optical_link`)
+     - The time-domain engine's count (:doc:`guide/time_domain`, :doc:`guide/optical_link`)
    * - An error count, the eye, the waveform at a stage, a loop's acquisition, adaptation that runs
      - The time-domain engine (:doc:`guide/block_link`, :doc:`guide/nrz_link`)
    * - A clock recovery's lock, jitter transfer and jitter tolerance
      - Both: the statistical engine at the loop's lock, the time domain closed loop (``link_jitter_transfer``,
        ``link_jitter_tolerance``; :doc:`guide/nrz_link`)
    * - An optical link's receiver sensitivity and power margin
-     - The statistical engine (``optical_sensitivity``; :doc:`guide/nrz_optical_link`, :doc:`guide/pam4_pluggable`)
+     - The time-domain engine, counted (``optical_sensitivity``; :doc:`guide/nrz_optical_link`, :doc:`guide/pam4_pluggable`,
+       :doc:`guide/siph_pluggable`, :doc:`guide/mrm_cpo_link`)
    * - A PMD's requirements, judged
      - The builders of :mod:`linkelf.system` and the compliance report (:doc:`guide/judge_pmd`)
 
@@ -140,7 +142,8 @@ What it does not do yet
 - A walk evaluates the taps a block holds and does not solve them; a sheet's run solves the receiver's taps as the annex does, and
   an adapter adapts them in the time domain.
 - What each engine does with a block, and what it refuses, is on that block's page.
-- LinkElf runs on Python 3.13; it is written to run on macOS, Windows and Linux, and has been run on macOS.
+- LinkElf takes Python 3.11 to 3.13. It is developed and tested on 3.13 on macOS, and runs on Windows; it is written to run on Linux
+  too.
 
 How this manual is laid out
 ---------------------------

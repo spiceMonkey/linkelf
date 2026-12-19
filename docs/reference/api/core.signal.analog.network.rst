@@ -24,3 +24,7 @@ linkelf.core.signal.analog.network
    move_response
    impulse_of_response
    response_too_short
+   s2p_to_abcd
+   cascade_abcd
+   Norton
+   norton_at_port

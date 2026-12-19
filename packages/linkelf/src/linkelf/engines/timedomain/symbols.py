@@ -15,9 +15,12 @@ Patterns (a :class:`~linkelf.core.types.Stimulus`):
 - ``"SQUARE_WAVE"``: the square wave test pattern of 802.3-2022 120.5.11.2.4 (PAM4: eight threes, eight zeros) or 120.5.11.1.3
   (NRZ: eight ones, eight zeros) (:func:`~linkelf.core.signal.sources.symbols.square_wave`), 16 symbols repeated, a pattern of the
   transition time, the wavelength and RIN of the 2022 optical clauses; ``start_state`` as SSPRQ's;
+- ``"SSPR"``: the NRZ short stress pattern random of OIF-CEI-04.0 Annex 2.D.2 (:func:`~linkelf.core.signal.sources.symbols.sspr`),
+  32,762 bits repeated, two-level runs only; ``start_state`` as SSPRQ's (the annex's 32,768-bit option is ``"symbols"`` given
+  ``sspr(long=True)``);
 - ``"random"``: independent, uniform symbols, seeded (keyed blocks, so any read sizes give the same
   sequence), as the statistical engine assumes;
-- ``"symbols"``: the given sequence, repeated.
+- ``"symbols"``: the given sequence, repeated; an aggressor sends it from a random symbol of its own.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ import numpy as np
 from linkelf.core.noise.streams import iid_noise_new, noise_read
 from linkelf.core.signal.sources.stimulus import PRBS_TAPS, prbs_symbols_new, prbs_symbols_read
 from linkelf.core.signal.sources.symbols import (PRBS13_TAPS, PRBS13Q_SEED, PRBS31_TAPS, SQUARE_WAVE_RUN, gray_symbols,
-                                                 lfsr_feedback_bits, prbs13q, square_wave, ssprq)
+                                                 lfsr_feedback_bits, prbs13q, square_wave, sspr, ssprq)
 from linkelf.core.types import Stimulus
 
 __all__ = ["SymbolSource", "symbol_source_new", "symbol_source_read", "pattern_period"]
@@ -68,6 +71,13 @@ def _ssprq() -> np.ndarray:
     return period
 
 
+@lru_cache(maxsize=1)
+def _sspr() -> np.ndarray:
+    period = sspr()
+    period.setflags(write=False)
+    return period
+
+
 def pattern_period(stimulus: Stimulus) -> int | None:
     """The number of symbols after which the stimulus repeats, or None when it does not (``"random"``).
 
@@ -75,12 +85,14 @@ def pattern_period(stimulus: Stimulus) -> int | None:
     --------
     >>> pattern_period(Stimulus("SSPRQ")), pattern_period(Stimulus("PRBS13Q", convention="802.3")), pattern_period(Stimulus("SQUARE_WAVE"))
     (65535, 8191, 16)
-    >>> pattern_period(Stimulus("random")) is None
-    True
+    >>> pattern_period(Stimulus("SSPR")), pattern_period(Stimulus("random")) is None
+    (32762, True)
     """
     pat = stimulus.pattern.upper()
     if pat == "SSPRQ":
         return _ssprq().size
+    if pat == "SSPR":
+        return _sspr().size
     if pat == "SQUARE_WAVE":
         return 2 * SQUARE_WAVE_RUN
     if pat == "SYMBOLS":
@@ -121,14 +133,16 @@ def _ieee_source(pat: str, stimulus: Stimulus, n_levels: int, rng: np.random.Gen
 def symbol_source_new(stimulus: Stimulus, n_levels: int, rng: np.random.Generator, *, aggressor=False):
     """The symbol source of one path; ``rng`` seeds it (random symbols, an aggressor's PRBS start)."""
     pat = stimulus.pattern.upper()
-    if stimulus.convention is not None and pat not in (*_IEEE, "SSPRQ", "SQUARE_WAVE"):
-        raise ValueError(f'convention "{stimulus.convention}" draws PRBS13Q, PRBS31Q and SSPRQ, and takes the square wave, not '
-                         f'{stimulus.pattern!r}')
+    if stimulus.convention is not None and pat not in (*_IEEE, "SSPRQ", "SQUARE_WAVE", "SSPR"):
+        raise ValueError(f'convention "{stimulus.convention}" draws PRBS13Q, PRBS31Q and SSPRQ, and takes the square wave and SSPR, '
+                         f'not {stimulus.pattern!r}')
     if pat == "SYMBOLS":
         sym = np.asarray(stimulus.symbols, dtype=np.int64).ravel()
         if sym.size == 0 or sym.min() < 0 or sym.max() >= n_levels:
             raise ValueError(f"given symbols must be in 0 .. {n_levels - 1}")
-        return SymbolSource("symbols", sym, 0)
+        # an aggressor sends the same sequence from a start of its own, as with every other pattern: from the
+        # victim's start it sent the victim's own symbols, crosstalk as coherent ISI
+        return SymbolSource("symbols", sym, int(rng.integers(0, sym.size)) if aggressor else 0)
     if pat == "SSPRQ":
         if n_levels != 4:
             raise ValueError(f"SSPRQ is a PAM4 pattern; the run has {n_levels} levels")
@@ -139,6 +153,17 @@ def symbol_source_new(stimulus: Stimulus, n_levels: int, rng: np.random.Generato
             start = 0 if stimulus.start_state is None else int(stimulus.start_state)
             if not 0 <= start < period.size:
                 raise ValueError(f"start_state of SSPRQ is the symbol of its period to start at, 0 to {period.size - 1}")
+        return SymbolSource("symbols", period, start)
+    if pat == "SSPR":
+        if n_levels != 2:
+            raise ValueError(f"SSPR is an NRZ pattern; the run has {n_levels} levels")
+        period = _sspr()
+        if aggressor:
+            start = int(rng.integers(0, period.size))
+        else:
+            start = 0 if stimulus.start_state is None else int(stimulus.start_state)
+            if not 0 <= start < period.size:
+                raise ValueError(f"start_state of SSPR is the bit of its period to start at, 0 to {period.size - 1}")
         return SymbolSource("symbols", period, start)
     if pat == "SQUARE_WAVE":
         if n_levels not in (2, 4):
@@ -157,7 +182,7 @@ def symbol_source_new(stimulus: Stimulus, n_levels: int, rng: np.random.Generato
         return SymbolSource("random", iid_noise_new(np.arange(n_levels, dtype=float), np.ones(n_levels), rng), 0)
     m = re.fullmatch(r"PRBS(\d+)(Q?)", pat)
     if not m or int(m.group(1)) not in PRBS_TAPS:
-        raise ValueError(f"unknown pattern {stimulus.pattern!r}: PRBS<n>[Q] (n in {sorted(PRBS_TAPS)}), SSPRQ, SQUARE_WAVE, "
+        raise ValueError(f"unknown pattern {stimulus.pattern!r}: PRBS<n>[Q] (n in {sorted(PRBS_TAPS)}), SSPRQ, SSPR, SQUARE_WAVE, "
                          "'random' or 'symbols'")
     order, quaternary = int(m.group(1)), bool(m.group(2))
     if quaternary and n_levels != 4:

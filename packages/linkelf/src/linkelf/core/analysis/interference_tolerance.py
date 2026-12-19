@@ -54,7 +54,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from linkelf.core.analysis.measure import binomial_interval
+from linkelf.core.analysis.measure import clustered_interval
 
 __all__ = ["Q3D", "Q4D", "FEC_SYMBOL_BITS", "ON_BOUND_DB", "NsdTemplate", "NsdCheck", "LossCheck", "ErrorRatioVerdict", "nsd_template",
            "nsd_mask", "nsd_average", "check_nsd", "channel_noise_rms", "highpass_power_fraction", "highpass_noise_rms",
@@ -623,7 +623,8 @@ def fec_symbol_errors(bit_errors, bits_per_symbol=FEC_SYMBOL_BITS) -> np.ndarray
 class ErrorRatioVerdict(NamedTuple):
     """A count of errors against a limit (:func:`error_ratio_verdict`): ``ratio`` (counted), ``bounds`` (one-sided Clopper-Pearson
     lower and upper at ``confidence``), ``limit``, ``verdict`` (``"pass"``, ``"fail"``, ``"not proven"``), ``errors``, ``n``, and
-    ``n_needed``: the trials an error-free run would need to prove a pass."""
+    ``n_needed``: the trials an error-free run would need to prove a pass. ``dispersion``: the count's dispersion the bounds
+    were widened by, 1 for independent errors."""
 
     ratio: float
     bounds: tuple
@@ -633,14 +634,26 @@ class ErrorRatioVerdict(NamedTuple):
     n: int
     n_needed: int
     confidence: float
+    dispersion: float = 1.0
 
 
-def error_ratio_verdict(errors, n, limit, *, confidence=0.99) -> ErrorRatioVerdict:
+def error_ratio_verdict(errors, n, limit, *, confidence=0.99, dispersion=1.0) -> ErrorRatioVerdict:
     """A counted error ratio against a requirement "less than ``limit``", with whether the run proves it.
 
     A pass is proven when the one-sided upper bound at ``confidence`` is under the limit, a fail when the lower bound is at or above
     it; otherwise the run is not proven either way. A short error-free run proves nothing: it needs ``n_needed`` trials, the
     least n with 1 - (1 - confidence)^(1/n) below the limit.
+
+    The bounds take the errors as independent unless the count's dispersion is given: errors in bursts, a DFE's
+    or a sequence detector's, hold less information than their number, and a bound that takes them as independent is too narrow
+    (a nominal 95 % interval covered the true ratio in 76 % of runs at a dispersion of 2.9). With ``dispersion`` above 1 the
+    bounds are :func:`~linkelf.core.analysis.measure.clustered_interval`'s, so a count near the limit is "not proven" sooner.
+
+    A verdict from fewer than about 20 error events, or from none, is in effect binomial and not conservative where errors
+    propagate: a measured dispersion needs events to measure, an error-free run has none, and ``n_needed`` is
+    not scaled by any. With the true ratio at the limit and bursts of 2 errors on average an error-free run of ``n_needed``
+    trials occurs with probability 0.10, with bursts of 3.3 with 0.25, against the nominal 1 - ``confidence`` of 0.01; with 5
+    events expected a nominal 95 % interval covers in 91 to 92 % of runs. Read such a pass as "no error in n trials".
 
     Parameters
     ----------
@@ -649,6 +662,9 @@ def error_ratio_verdict(errors, n, limit, *, confidence=0.99) -> ErrorRatioVerdi
     limit : float
         The requirement, in (0, 1).
     confidence : float, default 0.99
+    dispersion : float, default 1
+        The variance over the mean of the errors counted (:func:`~linkelf.core.analysis.measure.error_clustering`, a time-domain
+        run's ``values["error_clustering"].dispersion``); 1 or less: independent errors.
 
     Returns
     -------
@@ -661,6 +677,8 @@ def error_ratio_verdict(errors, n, limit, *, confidence=0.99) -> ErrorRatioVerdi
     >>> v = error_ratio_verdict(50, 10_000, 1e-3)
     >>> v.verdict, v.n_needed
     ('fail', 4603)
+    >>> error_ratio_verdict(22, 10_000, 1e-3).verdict, error_ratio_verdict(22, 10_000, 1e-3, dispersion=3.0).verdict
+    ('fail', 'not proven')
     """
     k, n = int(errors), int(n)
     if n < 1 or not 0 <= k <= n:
@@ -671,7 +689,8 @@ def error_ratio_verdict(errors, n, limit, *, confidence=0.99) -> ErrorRatioVerdi
     c = float(confidence)
     if not 0.5 < c < 1.0:
         raise ValueError("confidence is in (0.5, 1)")
-    lo, hi = binomial_interval(k, n, 2 * c - 1)
+    d = max(float(dispersion), 1.0)
+    lo, hi = clustered_interval(k, n, d, 2 * c - 1)
     verdict = "pass" if hi < lim else ("fail" if lo >= lim else "not proven")
     need = int(math.floor(math.log(1.0 - c) / math.log1p(-lim))) + 1
-    return ErrorRatioVerdict(k / n, (lo, hi), lim, verdict, k, n, need, c)
+    return ErrorRatioVerdict(k / n, (lo, hi), lim, verdict, k, n, need, c, d)

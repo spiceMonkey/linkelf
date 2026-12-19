@@ -9,8 +9,8 @@ What it models
 A transmitter output stage: a gain and one pole, or a Bessel-Thomson response, with a compression in its curve slot
 where one is given. It sits at the head of the through path in one of
 two forms. With ``kind="symbols"`` it is the first block, takes symbols and holds each level for the UI. With
-``kind="waveform"`` it follows a :doc:`PamTransmitter <pam_transmitter>`, which then owns the Tx FFE, noise and
-jitter.
+``kind="waveform"`` it follows a :doc:`PamTransmitter <pam_transmitter>`, which then owns the Tx FFE and jitter. Its own noise,
+input- or output-referred, it draws itself (the driver half; the Noise section).
 
 Model and equations
 -------------------
@@ -39,7 +39,17 @@ or to a data sheet's total harmonic distortion at full swing (:meth:`TransferCur
 <linkelf.blocks.stages.TransferCurve.compression_from_thd>`): the harmonics' RMS over the fundamental's for a tone of peak A at the
 curve's input, a function of A / L alone (:func:`~linkelf.core.operators.transfer_curves.tanh_thd`, about (A / L)^2 / 12 for a small
 swing). A linear EML driver's 2 % puts the full swing at 0.505 of the limit, its 4 % at about 0.74. A curve that is not linear sends
-the link to the statistical engine's pattern path.
+the link to the time-domain engine: the statistical engine refuses it (:doc:`/guide/time_domain`).
+
+A 1 dB compression point given to :meth:`TransferCurve.compression <linkelf.blocks.stages.TransferCurve.compression>`
+(``input_1db_v``) is the static curve's: the input at which the curve itself is 1 dB under the linear gain. A data sheet's P1dB is
+usually a tone's, the amplitude at which the tone's fundamental is 1 dB down, which for a tanh is 1.164 times the static point:
+divide a tone's figure by 1.164 before giving it. The time domain applies the curve to each sample at the grid's rate, with no
+oversampling before it and no filter after it, so what the curve makes above half the sample rate folds back into the band. At
+this driver's point (2 % THD at the full swing, after the 45 GHz Bessel-Thomson response) the folded products are 5e-6 of the outer
+level (RMS, below :math:`f_b`) at 8 samples per UI, 9e-8 at 16 and none at 32, beside a compression of 4.7 %; what the grid costs
+the filter itself is larger, 0.9 %, 0.2 % and 0.04 % against 64 samples per UI. A hard limiter, or a curve on a waveform that
+fills the band, folds more.
 
 With ``kind="symbols"``, g is the output swing: the outer levels settle at plus and minus g, peak to peak 2 g.
 With ``kind="waveform"``, g is a gain in V/V; a negative one is taken as given, an inverting stage, so the link's cursor is
@@ -117,7 +127,7 @@ Knobs
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Sources at its output, output-referred: drawn after its response and curve, weighed by a walk (the Noise section).
    * - ``filter``
      - —
      - derived
@@ -153,26 +163,87 @@ Knobs
      - ``4``
      - 1 or more; keyword only
      - The Bessel-Thomson's order, with ``response="bessel-thomson"``.
+   * - ``noise_v_per_rthz``
+     - V/√Hz
+     - ``0.0``
+     - 0 or more; ``kind="waveform"``; keyword only
+     - Its own noise, input-referred and flat: through its response and its curve.
+   * - ``noise_input_v2_per_hz``
+     - V²/Hz
+     - ``None``
+     - a Psd, a table ``(f_hz, density)`` or a callable; ``kind="waveform"``; keyword only
+     - Its own noise, input-referred, a one-sided spectrum, summed with ``noise_v_per_rthz`` into one source.
+   * - ``noise_output_v2_per_hz``
+     - V²/Hz
+     - ``None``
+     - a Psd, a table or a callable; keyword only
+     - Its own noise, output-referred: the density of the voltage it drives into a matched load (an open-circuit figure is four
+       times it), added after its response and its curve.
+   * - ``quoted_load``
+     - —
+     - ``None``
+     - :class:`~linkelf.core.signal.analog.driver_circuit.QuotedLoad`; keyword only
+     - The load its response and gain were quoted into: 50 ohm per leg, with or without its own C_out on its pad (the twin of a TIA's
+       quoted source). A port of another resistance warns; quoted with C_out, a capacitance beside it warns, on its
+       output port or on the first shunt element of the piece after it (a package's die pad, a shunt capacitance).
 
 Noise
 -----
 
-It declares none of its own, and the process view adds none. Tx noise and jitter stay in
-:doc:`PamTransmitter <pam_transmitter>`. Noise placed by :func:`~linkelf.blocks.noise.place_noise` at this block's input or output is
-carried by the chain. With ``sparams`` a declared source is an error, because a network section realizes no noise.
+Its own noise (the driver half), in the forms of a TIA's and a CTLE's:
+
+- **input-referred**, ``noise_v_per_rthz`` (flat) and ``noise_input_v2_per_hz`` (a spectrum), summed into one source,
+  ``<name>.input_noise``. It joins the input before the response and the curve, so it is filtered by the response, gain included,
+  and compressed with the signal. A driver of symbols has no input voltage and refuses it;
+- **output-referred**, ``noise_output_v2_per_hz`` (``<name>.output_noise``) and the sources of ``noise``: the density of the voltage
+  the driver drives into a matched load, the waveform's own unit (the :doc:`network section <networks>` after it reads the waveform
+  so; a data sheet's open-circuit density is twice the voltage, four times the power). It joins the output after the response and
+  the curve, so the curve does not compress it.
+
+The block draws them itself (``realizes_noise``): the time domain draws each on a grid of 4,097 points from 0 to fs / 2 with a shaping
+filter of 4,096 points, from the block's own generator, so the driver's noise moves no other block's draws. A statistical walk weighs
+them at its output, the input-referred one through the sampled response:
+
+.. math::
+
+   S_{out}(f) = |H(f)|^2 \left(e_n^2 + S_{in}(f)\right) + S_{o}(f),
+
+and its variance at the driver's output is :math:`\int_0^{f_s/2} S_{out}(f)\,df`. With no form given, nothing is drawn and the
+driver runs as before, to the bit; :meth:`~linkelf.blocks.analog.TxDriver.quiet` gives the same driver with none; a bypassed driver
+draws nothing. With ``sparams`` any form is an error, because a network section realizes no noise.
+
+Once the noise is in the waveform, it moves each edge's crossing by its value over the edge's slope there: a random jitter the run
+holds of itself. It is not a second jitter to state on the transmitter.
+
+**Given twice** (:class:`~linkelf.blocks.analog.TxFrontEndDoubleCountWarning`, the rule: either level, never both):
+two of its forms on the one block warn when it is built; a :doc:`PamTransmitter <pam_transmitter>`'s noise per symbol
+(``noise_rms_v`` or ``snr_tx_db``) with a driver that has noise of its own right after it (its output stage) warns when the link is
+built; a voltage noise placed at its input or output beside its own warns at the placement. A driver behind a channel, a separate
+chip, is not warned. The warning is a :class:`~linkelf.warn.LevelDoubleCountWarning`, so the one filter that
+reaches a CTLE's or a TIA's double count reaches it too.
+
+**Its edge and its C_out, once** (the same warning). A transmitter's own edge (``PamTransmitter.edge``) right before
+the driver warns: a driver right after the transmitter is its output stage, whose response already holds that stage's edge, a DAC's
+response among it. A driver states the load its response was quoted into (``quoted_load``): quoted with its own C_out on the pad, the
+response holds C_out's pole, so a capacitance on its output port (``output_port``, a ``TxPort`` right after it or the source of the
+section after it), or on the first shunt element of the piece after it (a ``PackageNetwork``'s die pad, its ball where it is turned
+round; a shunt capacitance; a section's first piece's), counts C_out twice and warns; quoted without it, the port is where C_out goes.
+A port whose resistance is not the quote's warns too: the response is taken at another load than it was quoted into. The 100G
+pluggable's and the SiPh design's drivers state theirs (their ports' 50 and 45 ohm, the pad inside the response).
 
 Engine views
 ------------
 
 **Time-domain engine (process view).** ``kind="symbols"``: a ``"symbols"`` chunk in, a ``"waveform"`` chunk in V
-out, from sample ``chunk.start * M``. ``kind="waveform"``: a waveform in and out. Another kind of chunk is refused.
+out, from sample ``chunk.start * M``. ``kind="waveform"``: a waveform in and out. Another kind of chunk is refused. Its own noise as
+the Noise section says: the input-referred one before the response, the output-referred ones after the curve.
 
 **Statistical engine, on a sheet.** A sheet's link reaches the engine as the sheet's setup, which :func:`~linkelf.system.lower.lower`
 makes from the link. The sheet has no driver block, so a sheet's link that holds one is refused, naming it. The setup keeps ``R_LM`` as a scale on
 A_s, so ``rlm`` and ``R_LM`` do different things: ``rlm`` shrinks one eye, and R_LM scales every eye in the
 figure of merit. It has no driver gain or pole.
 
-**Statistical engine, on a link.** Behind a :class:`~linkelf.blocks.transmitter.PamTransmitter` (``kind="waveform"``) its response shapes the pulse. Nothing else of it is on the pulse. As a link's first block (``kind="symbols"``) it has no statistical view: the pattern path and a walk refuse it, naming the block, since they read a transmitter's levels, Tx FFE, noise and jitter from a :class:`~linkelf.blocks.transmitter.PamTransmitter`, and the walk's message names the way round. A ``PamTransmitter`` first, with the driver's ``gain`` as its ``amplitude_v`` and its ``n_levels`` (and, for ``rlm != 1``, ``levels=rlm_levels(n_levels, rlm, rlm_direction=...)``, :func:`~linkelf.core.signal.sources.stimulus.rlm_levels`, its R_LM as a level table), and the driver behind it with ``kind="waveform"`` and ``gain=1`` give the same waveform in the time domain, to the bit, and a walk takes that link. A driver of symbols on a crosstalk path is refused the same way.
+**Statistical engine, on a link.** Behind a :class:`~linkelf.blocks.transmitter.PamTransmitter` (``kind="waveform"``) its response shapes the pulse, and its own noise, referred to its output, joins the walk's noise after it, through what follows it to the sampler. Nothing else of it is on the pulse. As a link's first block (``kind="symbols"``) it has no statistical view: a walk refuses it, naming the block, since they read a transmitter's levels, Tx FFE, noise and jitter from a :class:`~linkelf.blocks.transmitter.PamTransmitter`, and the walk's message names the way round. A ``PamTransmitter`` first, with the driver's ``gain`` as its ``amplitude_v`` and its ``n_levels`` (and, for ``rlm != 1``, ``levels=rlm_levels(n_levels, rlm, rlm_direction=...)``, :func:`~linkelf.core.signal.sources.stimulus.rlm_levels`, its R_LM as a level table), and the driver behind it with ``kind="waveform"`` and ``gain=1`` give the same waveform in the time domain, to the bit, and a walk takes that link. A driver of symbols on a crosstalk path is refused the same way.
 
 **Linear view.** The discretized filter; for ``kind="symbols"`` also the hold, so the input is one level per UI.
 With ``rlm != 1`` it raises ``NotImplementedError`` and ``views`` leaves it out. No engine calls it today; tests do.
@@ -202,13 +273,21 @@ starting after it sees.
      - Move the levels.
      - Refused for ``rlm != 1``.
      - On a sheet, the block is refused (the sheet's ``R_LM`` is a scale on A_s, not a level). On a link, a driver of symbols
-       (the only kind ``rlm`` acts on) has no statistical view: the pattern path and a walk refuse it. Give the levels to a
+       (the only kind ``rlm`` acts on) has no statistical view: a walk refuses it. Give the levels to a
        ``PamTransmitter`` first as its level table (``levels=rlm_levels(...)``), the driver behind it as a waveform, or run it in the
        time domain.
    * - ``sparams``
      - Gone: the section runs.
      - Gone: the section gives it.
      - On a sheet, the block is refused. On a link, in the section a walk builds, as in a time-domain run.
+   * - ``noise_v_per_rthz``, ``noise_input_v2_per_hz``, ``noise_output_v2_per_hz``, ``noise``
+     - Drawn: input-referred before the response, output-referred after the curve.
+     - In ``noise``, referred to its output.
+     - On a sheet, the block is refused. On a link, weighed at its output, the input-referred part through its sampled response.
+   * - ``quoted_load``
+     - Read by the link's checks only.
+     - Read by the link's checks only.
+     - Read by the link's checks only.
 
 Loop and modes
 --------------
@@ -230,6 +309,11 @@ Unit tests:
   answers, both directions, the measured ratio and the middle eye, settled levels at the swing, chunk-size
   independence, linear view against the process view, the same waveform alone and behind a transmitter.
 - 33 tests: the block with ``sparams`` and ``output_port``.
+- Tests: the block alone: its transfer against its own reverse Bessel polynomial and the
+  bilinear map, the Gaussian edge of Eq. (93A-46); its noise against e^2 times the integral of :math:`|H|^2` and e_o^2 f_s / 2 in the time
+  domain's own draws, the output-referred noise after the curve and the input-referred before it, the ratios by quadrature; with no
+  noise the driver as before, to the bit; each setting referring the noise again; the two engines on a minimal link (cursors, noise
+  variance); its warnings and refusals; the SiPh design's driver noise into a matched load.
 - Tests: the Bessel-Thomson 3 dB down at its bandwidth, its discretized view the
   analog one warped by the bilinear transform, the pole as before to the bit, the refusals; a compression set from its THD has that THD at that swing (by quadrature, not
   the FFT that set it).
@@ -237,7 +321,7 @@ Unit tests:
 Not modelled
 ------------
 
-From the docstring: anything else a driver does. No Tx FFE, noise or jitter of its own, no asymmetric mismatch (ES_1 != ES_2)
+From the docstring: anything else a driver does. No Tx FFE or jitter of its own, no asymmetric mismatch (ES_1 != ES_2)
 or level skew (R_LM moves the PAM levels, it is not a transfer curve), no rise-fall asymmetry. Without ``output_port`` or
 ``sparams``, no output impedance and no back-reflection. A compression other than a tanh is a curve of points
 (:meth:`TransferCurve.from_points <linkelf.blocks.stages.TransferCurve.from_points>`).

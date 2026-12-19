@@ -23,8 +23,8 @@ search can try: bypassed (no Tx equalization), ``"taps"`` and ``"2d_lut"``. A by
 
 **Curves.** These are DSP blocks and carry no physical curve, so none has a curve slot. The memoryless DPD's function
 is a curve, so it declares that curve as its own :class:`~linkelf.blocks.stages.TransferCurve` stage: the statistical engine then
-sees a curve that is not linear and takes the link by its patterns (:mod:`linkelf.engines.statistical.patterns`). A 2D LUT whose
-entries are not a linear FFE's is a :class:`~linkelf.blocks.stages.Filter` that is not linear, taken the same way.
+sees a curve that is not linear and refuses the link, which the time-domain engine runs. A 2D LUT whose entries are
+not a linear FFE's is a :class:`~linkelf.blocks.stages.Filter` that is not linear, taken the same way.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from linkelf.core.signal.dsp.precoding import precode
 from linkelf.core.signal.dsp.taps import check_banks, fir_sparse, fir_stream
 from linkelf.core.types import Chunk, SettingUpdate, TimeBase
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
+from linkelf.blocks.equalizer import TapEqualizer
 from linkelf.blocks.stages import Filter, Source, TransferCurve
 
 __all__ = ["PamMapper", "TxFfe", "MemorylessDpd", "TxPrecoder", "FFE_FORMS"]
@@ -137,7 +138,7 @@ class PamMapper(Block):
 
 
 @dataclass
-class TxFfe(Block):
+class TxFfe(TapEqualizer, Block):
     """The Tx FFE: the linear FFE (form ``"taps"``) or the DPD FFE, a 2D LUT (form ``"2d_lut"``).
 
     Parameters
@@ -169,6 +170,11 @@ class TxFfe(Block):
 
     Linear view: the taps' response, symbol-spaced, in form ``"taps"`` or with a linear table; none for a table that is not linear.
 
+    The equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`): a transmitter's FFE (role ``"tx_ffe"``)
+    with the ideal hardware's answers for its ``taps``, applied as asked, and the ideal basis, so the designs' solve
+    (:func:`~linkelf.core.signal.dsp.taps.zf_ffe`, :func:`~linkelf.core.signal.dsp.adapt.solve_taps`) gives it and a Tx FFE in the
+    driver their taps alike. Bypassed, a through.
+
     Examples
     --------
     >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=8)
@@ -190,6 +196,7 @@ class TxFfe(Block):
     floating_banks: tuple = ()
     n_fixed: int | None = None
     levels_v: tuple | None = None
+    equalizer_role = "tx_ffe"
     curve_slot = False                       # a DSP block lists no curve
     views = frozenset({"linear", "process"})                 # a 2D LUT that is not linear: the process view only
     KNOBS = (Knob("form", "choice"), Knob("taps", "taps"), Knob("table", "value"), Knob("floating_banks", "index"))
@@ -268,7 +275,11 @@ class TxFfe(Block):
         return self.new_state()
 
     def run(self, levels, symbols, state):
-        """One chunk: ``(y, state)``. Form ``"taps"`` reads ``levels``; form ``"2d_lut"`` reads ``symbols``, the symbol of each level."""
+        """One chunk: ``(y, state)``. Form ``"taps"`` reads ``levels``; form ``"2d_lut"`` reads ``symbols``, the symbol of each level.
+        Bypassed, it passes ``levels`` as they are and keeps its state, as its linear view has it (``linear_taps`` is ``(1,)``):
+        a transmitter runs its FFE through here, so a bypassed FFE inside one is bypassed in both views."""
+        if self.bypass:
+            return np.asarray(levels, dtype=float), state
         if self.is_lut:
             r = lut2d_chunk(self.table, symbols, state)
             return r.y, r.history
@@ -307,7 +318,8 @@ class MemorylessDpd(Block):
     -----
     Its function is a curve, so it declares that curve as its own stage: a
     :class:`~linkelf.blocks.stages.TransferCurve` that holds its code, linear when the table is the identity (within its codes) and
-    characterized otherwise, so the statistical engine takes a link with it by its patterns. It has no curve slot to replace: its
+    characterized otherwise, so the statistical engine refuses a link with it and the time domain runs it. It has
+    no curve slot to replace: its
     curve is its table.
 
     Process view: a ``"samples"`` chunk in and out.

@@ -37,6 +37,50 @@ setting, not in that text.
 has full scale ``full_scale_v`` / g and clip level CL / g. Give the volts of the circuit, or a level from a rule
 (:func:`~linkelf.core.analysis.clipping.adc_clip_level`).
 
+A real converter's errors
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``errors`` holds what a part adds to the ideal grid and keeps from sample to sample
+(:mod:`linkelf.core.signal.ams.converter`). The sample k is taken by lane k mod M, counted by the sample's own index:
+
+.. math::
+
+   y_k = Q_l(g_l x_k + o_l), \qquad l = k \bmod M .
+
+What each error costs a sine of amplitude A and frequency f, which :func:`~linkelf.core.analysis.converter_test.sine_test` measures on
+the block's output:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 46 30
+
+   * - Error
+     - What it leaves
+     - Where it is given
+   * - Offsets :math:`o_l`
+     - Tones at the multiples of :math:`f_s / M`, of power :math:`\mathrm{var}(o)`, whatever the sine
+     - ``errors.offset_v``
+   * - Gains :math:`g_l`
+     - Images at :math:`\pm f + m f_s / M`; SNDR :math:`\bar g^2 / \mathrm{var}(g)`
+     - ``errors.gain``
+   * - Timing skews :math:`\tau_l`
+     - The same images, growing with f; SNDR :math:`1 / ((2 \pi f)^2\,\mathrm{var}(\tau))`
+     - The :doc:`Sampler <sampler>`'s ``jitter_extra``, a :class:`~linkelf.core.noise.jitter.LaneSkew`
+   * - Track bandwidths :math:`B_l`
+     - The same images; SNDR :math:`|\bar H|^2 / \overline{|H_l - \bar H|^2}`, :math:`H_l = 1 / (1 + j f / B_l)`
+     - The sampler's ``track_bandwidth_hz``
+   * - Aperture jitter :math:`\sigma`
+     - Noise; SNDR :math:`-20 \log_{10}(2 \pi f \sigma)`
+     - The sampler's ``jitter_rj_ui``
+   * - Threshold errors :math:`e_j` (INL), LSB
+     - Harmonics; their mean square beside the steps' 1/12
+     - ``errors.inl_lsb``
+
+On a link a lane's error is not a noise: it repeats every M symbols, and the lane with the worst eye makes most of the errors. The
+statistical walk therefore works out each decision phase of the lanes, every Rx FFE tap through the lane that took its sample, and
+gives the mean of their PDFs and error ratios. :func:`~linkelf.core.signal.ams.converter.drawn_lanes` draws a part's lanes and
+:func:`~linkelf.core.signal.ams.converter.unit_element_inl` its level errors, from a seed of the part's own.
+
 Knobs
 -----
 
@@ -81,6 +125,12 @@ Knobs
      - ``'mid-rise'``
      - ``"mid-rise"``, ``"mid-tread"``
      - Level grid.
+   * - ``errors``
+     - —
+     - ``None``
+     - a :class:`~linkelf.core.signal.ams.converter.ConverterErrors`
+     - A real part's static errors: its interleaved lanes' gains and offsets (V, at the input) and its thresholds' errors (LSB). None,
+       or errors that are all zero, is the ideal part, to the bit.
    * - ``noise``
      - —
      - derived
@@ -123,13 +173,7 @@ before the Rx FFE, which matches the clips counted in the time domain. The clip 
 **Statistical engine, on a link.** A walk of a linear link takes its quantization noise, LSB^2/12, as a source at the slicer, in the
 sigma terms. Nothing clips: a clip is a nonlinearity, which a pulse does not hold.
 
-**Statistical engine, on a link taken by its patterns** (a link whose curves are not all linear). The ADC is a through
-in the noiseless pass, and its error is taken by its own distribution: uniform on plus or minus LSB / 2 per sample, independent from
-sample to sample, summed by the Rx FFE after it, one error per tap weighted by its tap (a DFE carries none). Each decision's error
-ratio takes that bounded sum beside its Gaussian, and each level's PDF is convolved with it
-(:func:`~linkelf.core.analysis.patterns.pattern_error_probability`, :func:`~linkelf.core.analysis.slicer_noise.quantization_noise_pdf`);
-the declared source is left out of the Gaussian. A Gaussian of LSB²/12 has tails that a quantizer's bounded error does not: where the
-ADC's error is a large part of the noise it overstated the error ratio. Nothing clips here either.
+A link whose curves are not all linear is refused by the statistical engine and runs in the time domain (:doc:`/guide/time_domain`), where the ADC quantizes and clips each sample as it arrives.
 
 A profile's ``adc_full_scale_v`` and ``adc_clip_backoff_db`` bind the time-domain link: an
 :class:`~linkelf.blocks.receiver.AdcQuantizer` with another value is refused.
@@ -165,6 +209,13 @@ saturate. No engine calls it today; tests do.
      - No effect.
      - On a sheet, ``"mid-tread"`` on an ADC that quantizes is refused; a through's does nothing. On a sheet and on a link the
        engine takes a uniform error of one LSB.
+   * - ``errors``
+     - Each sample through its own lane's gain and offset, then the quantizer with its lane's own thresholds.
+     - The thresholds' mean square joins the source's level, LSB^2 times it beside LSB^2 / 12; the gains and offsets are not in the
+       linear view.
+     - The walk of a link takes the lanes exactly, each phase of them with its own pulse and shift, and the threshold errors by their
+       variance, with a warning that their pattern is not held. Refused with a sheet's parameters, a figure by sides (a level table,
+       set thresholds) and a sequence detector.
 
 Loop and modes
 --------------
@@ -210,19 +261,21 @@ Saved results:
 Not modelled
 ------------
 
-ADC timing skew, INL and DNL, interleaving.
+P802.3dj D3.3 states the reference receiver's converter as noise only: :math:`N_{qb}` and :math:`P_{qc}` of Table 178A-9
+set a uniform quantization noise (178A.1.7.6), and the annex names no interleaving. So a reference receiver's :math:`N_{qb}` stands for
+every impairment of the converter, interleaving included, as a lower count of noise-equivalent bits, and takes no ``errors``.
 
-One converter is modelled: one quantizer, with one full scale, clip level and level grid, takes every sample at
-the one sampling phase of the :doc:`Sampler <sampler>` before it. A time-interleaved ADC cannot be expressed: there is no lane
-count, and no lane's own gain, offset, timing skew or bandwidth, so neither engine shows interleaving spurs or a lane's calibration
-residual. P802.3dj D3.3 states the reference receiver's converter as noise only: :math:`N_{qb}` and :math:`P_{qc}` of Table 178A-9
-set a uniform quantization noise (178A.1.7.6), and the annex names no interleaving. So :math:`N_{qb}` stands for every impairment of
-the converter, interleaving included, as a lower count of noise-equivalent bits. The one stand-in for a two-way interleaver's timing
-skew is the sampler's :class:`~linkelf.core.noise.jitter.DutyCycle` jitter level, the alternation of a half-rate clock: the
-time-domain engine draws it, and the statistical walk leaves it out and says so in its warnings.
+The block has no noise beyond the quantizer (give a converter's input-referred noise as a :doc:`NoiseAdder <noise_adder>` of
+``kind="samples"`` between the sampler and the ADC: both engines take it through the lanes' gains and the Rx FFE), no
+sampling aperture, no metastability, and no conversion latency: ``latency_samples`` stays 0.
 
-Also: a real ADC's noise beyond the quantizer (``n_bits`` are noise-equivalent bits, so that noise is folded into them), a
-sampling aperture, metastability, and a conversion latency: ``latency_samples`` stays 0.
+**An ideal quantizer, not a measured ENOB.** Without ``errors`` the block rounds each sample to the nearest level of a uniform grid and
+saturates, so ``n_bits`` is the resolution of that ideal grid. A converter's
+measured ENOB comes from its SINAD on a full-scale sine and counts every impairment as if it were quantization; given as ``n_bits``
+it stands for all of them by one uniform error of LSB² / 12, the annex's reading, on a PAM signal that is not a full-scale sine. To
+see them apart, give the converter's resolution here, its static errors in ``errors``, and its noise and jitter as their own sources. A fractional ``n_bits`` is taken
+as it is, LSB = 2 F / (2^N - 1): the levels are then not a whole number between -F and F, the outermost lies up to half an LSB
+inside the full scale, and a sample beyond it saturates there and counts as clipped.
 
 Example
 -------
@@ -242,5 +295,5 @@ Example
 >>> AdcQuantizer("adc", tb, n_bits=None).noise
 ()
 
-Gallery: :ref:`sphx_glr_auto_examples_td_plot_adc_quantizer.py`,
+Gallery: :ref:`sphx_glr_auto_examples_td_plot_adc_quantizer.py`, :ref:`sphx_glr_auto_examples_td_plot_interleaved_adc.py`,
 :ref:`sphx_glr_auto_examples_noise_plot_quantization_noise_pdf.py`.

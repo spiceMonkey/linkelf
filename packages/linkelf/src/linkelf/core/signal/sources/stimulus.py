@@ -269,7 +269,7 @@ class JitteredHoldChunk(NamedTuple):
     state: JitteredHold
 
 
-def jittered_hold_new(samples_per_ui, max_offset_ui=0.5, mode="pulse"):
+def jittered_hold_new(samples_per_ui, max_offset_ui=0.5, mode="edge"):
     """A hold whose symbols (or transitions) are displaced in time, one offset per UI.
 
     Parameters
@@ -282,13 +282,14 @@ def jittered_hold_new(samples_per_ui, max_offset_ui=0.5, mode="pulse"):
         before the start of its chunk. Offsets of a UI or more are allowed for slowly varying jitter
         (a jitter-tolerance tone of several UI at a low frequency): pulses and transitions add, so
         the waveform stays defined even where neighbouring offsets would reorder edges.
-    mode : {"pulse", "edge"}, default "pulse"
-        ``"pulse"``: symbol k's one-UI pulse occupies [k T + tau_k, (k + 1) T + tau_k), so neighbouring
-        pulses may overlap or leave a gap. This is the standard's jitter model (802.3 eq. 93A-28, 178A-24):
-        the voltage error at a sampling instant is about -sum_k a_k tau_k p'(t - kT), so a_k tau_k is
-        white and its PSD is sigma_X^2 sigma_tau^2 |H_J|^2 / f_b. ``"edge"``: the transition from
-        symbol k - 1 to k moves to k T + tau_k (an NRZ waveform with jittered edges; no error where
-        neighbouring symbols are equal).
+    mode : {"edge", "pulse"}, default "edge"
+        ``"edge"`` (the default): the transition from symbol k - 1 to k moves to
+        k T + tau_k, a waveform with jittered edges as a driver on a jittered clock makes (no error where
+        neighbouring symbols are equal). ``"pulse"``: symbol k's one-UI pulse occupies
+        [k T + tau_k, (k + 1) T + tau_k), so neighbouring pulses may overlap or leave a gap. This is the
+        standard's per-symbol model (802.3 eq. 93A-28, 178A-24), for reproducing a standard's statistical
+        figure: the voltage error at a sampling instant is about -sum_k a_k tau_k p'(t - kT), so a_k tau_k
+        is white and its PSD is sigma_X^2 sigma_tau^2 |H_J|^2 / f_b.
 
     Returns
     -------
@@ -303,7 +304,7 @@ def jittered_hold_new(samples_per_ui, max_offset_ui=0.5, mode="pulse"):
 
     Examples
     --------
-    >>> st = jittered_hold_new(4, 0.25)
+    >>> st = jittered_hold_new(4, 0.25, "pulse")
     >>> w = jittered_hold_chunk(st, [1.0, 0.0], [0.125, 0.0]).waveform
     >>> st.delay_samples, w.tolist()
     (1, [0.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0])
@@ -402,6 +403,11 @@ def tx_ddj_new(coefficients_ui):
     reads the transmitter's per-UI output, the Tx FFE output, not the symbols (the same thing without
     a Tx FFE).
 
+    The offsets are of edges, so the model describes a transmitter in ``jitter_mode="edge"``, where each transition moves by
+    its own offset. In ``"pulse"`` mode the same offsets move whole pulses and an edge moves by about half of what the
+    coefficients say (the mean of its two symbols' offsets, the one before having no edge of its own in general); a
+    time-domain run with a pulse-mode transmitter given a DDJ warns.
+
     Parameters
     ----------
     coefficients_ui : array_like
@@ -476,26 +482,27 @@ def edge_filter(kind="none", rise_time_s=0.0, dt_s=1.0, *, n_sigma=6.0):
 
     Parameters
     ----------
-    kind : {"none", "linear", "gaussian"}, default "none"
+    kind : {"none", "linear", "gaussian", "exponential"}, default "none"
         ``"none"``: ideal hold (one tap). ``"linear"``: a linear ramp whose 20-80 % time is
         ``rise_time_s`` (0-100 % in ``rise_time_s / 0.6``). ``"gaussian"``: the Gaussian filter H_t of
         IEEE 802.3 Eq. (93A-46), H(f) = exp(-2 (pi f T_r / 1.6832)^2) with T_r = ``rise_time_s``, as
         :func:`linkelf.core.signal.analog.filters.gaussian_response`: a step through it rises from 20 % to 80 %
-        in T_r.
+        in T_r. ``"exponential"``: the settling of one time constant tau = ``rise_time_s`` / ln 4, a converter's or a driver's output
+        node: a step still misses exp(-t / tau) of its height after t, exp(-T / tau) at the end of its UI.
     rise_time_s : float
         Rise time in s (see ``kind``).
     dt_s : float
         Sample interval in s.
     n_sigma : float, default 6
         Gaussian only: the taps span +-``n_sigma`` standard deviations (the dropped tails hold
-        2e-9 of the area at 6).
+        2e-9 of the area at 6). The exponential's taps run until 1e-12 of the step is left.
 
     Returns
     -------
     EdgeFilter
         ``taps`` (sum 1, so levels are kept), ``delay_samples`` (centre of the transition: the
         Gaussian is made causal by delaying it by half its length; the ramp's centre is
-        ``(len(taps) - 1) / 2``) and ``kind``.
+        ``(len(taps) - 1) / 2``, the exponential's its half-way point, tau ln 2 later) and ``kind``.
 
     Notes
     -----
@@ -503,8 +510,8 @@ def edge_filter(kind="none", rise_time_s=0.0, dt_s=1.0, *, n_sigma=6.0):
     holds the fractional part), so the step response rises linearly over w samples.
 
     The Gaussian impulse response with this H(f) has sigma = T_r / 1.6832, so a step through it has
-    a 20-80 % time of 1.6832 sigma = T_r (Eq. (93A-46) with its factor 2; until 2026-11-03 the edge
-    followed the form without the factor, an edge of T_r / sqrt(2)). The taps are the
+    a 20-80 % time of 1.6832 sigma = T_r (Eq. (93A-46) with its factor 2; without
+    the factor the edge is T_r / sqrt(2)). The taps are the
     sampled Gaussian scaled to unit sum; their response (delay removed) equals Eq. (93A-46) to the
     truncation and aliasing error, below 1e-8 up to the symbol rate for sigma > 1.5 samples.
 
@@ -533,7 +540,12 @@ def edge_filter(kind="none", rise_time_s=0.0, dt_s=1.0, *, n_sigma=6.0):
         n = np.arange(-half, half + 1)
         taps = np.exp(-0.5 * (n / sigma) ** 2)
         return EdgeFilter(taps / taps.sum(), float(half), kind)
-    raise ValueError('kind must be "none", "linear" or "gaussian"')
+    if kind == "exponential":
+        tau = rise_time_s / np.log(4.0) / dt_s                     # samples; the step after n + 1 samples: 1 - exp(-(n + 1) / tau)
+        n = np.arange(int(np.ceil(-np.log(1e-12) * tau)))
+        taps = np.exp(-n / tau)
+        return EdgeFilter(taps / taps.sum(), float(tau * np.log(2.0) - 0.5), kind)
+    raise ValueError('kind must be "none", "linear", "gaussian" or "exponential"')
 
 
 class TxWaveform(NamedTuple):

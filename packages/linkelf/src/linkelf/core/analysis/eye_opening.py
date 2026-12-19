@@ -45,7 +45,7 @@ h) to j) the eye reading (:func:`eye_reading`), by 802.3-2022 120E.4.2 steps 4) 
 The values reported are those of the combination with the least VEC among those whose eye height meets the interface's minimum
 (:func:`best_combination`).
 
-**Readings.** Checked against Annex 120E (802.3-2022, supplied 2026-11-17): the probability (1e-5) and VEC's form are
+**Readings.** Checked against Annex 120E (802.3-2022): the probability (1e-5) and VEC's form are
 120E.4.2's and Equation (120E-4)'s; the eye centres and the mean levels follow the text.
 What the text leaves to the reader, each
 labelled (``EyeReading.readings``):

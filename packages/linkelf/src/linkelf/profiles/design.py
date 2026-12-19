@@ -63,6 +63,28 @@ they stand and a design's narrow them: ``ffe_pre_tap1_max``, ``ffe_post_tap1_max
 to its cursor tap, ``b_max(1)``, ``b_min(1)``, ``b_max(2..N_b)``, ``b_min(2..N_b)`` on the DFE, relative to the slicer's
 level, and ``bmaxg`` on the taps of a floating bank of either.
 
+**A design's CTLE at its circuit level**. The package's design profiles state their CTLE
+at its system level, the response per setting (``f_z``, ``f_p1``, ``f_p2``, ``g_DC``), and hold beside it the rows its builder
+reads to derive a circuit from that response and its loading, the second step of the flow:
+
+- ``ctle_topology``: None, the system level alone (the response runs, as before); ``"source_degenerated"``, a
+  :class:`~linkelf.core.signal.analog.ctle_circuit.SourceDegeneratedCtle` derived from the response and ``ctle_loading_c_f``
+  (:meth:`Ctle.with_circuit <linkelf.blocks.analog.Ctle.with_circuit>`), its noise and, with a tail current, its large-signal law
+  running from the circuit;
+- ``ctle_loading_c_f``: the capacitance at the CTLE's output node, F (what it drives, with its own wiring);
+- ``ctle_v_star_v``, ``ctle_gamma``, ``ctle_f_t_hz``: the input devices' V* = I_T / g_m (None: no tail current; 0.3 V,
+  which holds the CTLE's input in range by the TIA's AGC, a later step), channel noise coefficient and transit
+  frequency, plain numbers (no process node);
+- ``ctle_circuit_noise``, ``ctle_circuit_compression``: the block's two switches;
+- ``ctle_device_table``, ``rx_device_table``, ``rx_temperature_k``: the device table the CTLE's input devices are
+  read from (:mod:`linkelf.devices`: a shipped table's name or a file's path), its own over the receive side's, and the side's
+  temperature. A design names its receive side's table (``example_finfet`` by default, the micro-ring design its
+  own tables); with none named the CTLE reads ``ctle_gamma`` and ``ctle_f_t_hz`` as before (with C_dd / C_gg 1 and the 1.0 V
+  supply the circuit took). At ``ctle_topology`` None no circuit reads a table, so the table a design names moves nothing there.
+
+Their device values are illustrative, to be set from a design's own data. :func:`_ctle_circuit_rows` gives each design the
+same rows with its own loading.
+
 :func:`illustrative_design` is an example only: its numbers are made up for the documentation and the
 tests and describe no real circuit.
 """
@@ -101,6 +123,56 @@ SECTION_DEFAULTS = {"standard": (1e-3, None), "design": (1e-5, 4096.0)}
 
 #: the FFE tap anchored by default, counted from its cursor: the one before it
 FFE_ANCHOR_TAP = -1
+
+#: the topologies a design's CTLE may name in ``ctle_topology`` (module notes), None its system level alone
+_CTLE_TOPOLOGIES = (None, "source_degenerated")
+
+
+def _ctle_circuit_rows(f_p2_hz: float, *, compression: bool = True, noise: bool = True, rx_table: str | None = "example_finfet",
+                       ctle_table: str | None = None) -> dict:
+    """The rows of a design's CTLE at its circuit level (module notes), ``{name: (value, unit, why)}``: the system level by default
+    (``ctle_topology`` None), the loading the one a 50 ohm drain resistor puts the second pole ``f_p2_hz`` on, 1 / (2 pi 50 ohm
+    f_p2), before the devices' own capacitance joins it (the proposal), and the device values illustrative.
+
+    Examples
+    --------
+    >>> r = _ctle_circuit_rows(53.125e9)
+    >>> r["ctle_topology"][0], round(r["ctle_loading_c_f"][0] * 1e15, 3), r["ctle_v_star_v"][0], r["ctle_circuit_compression"][0]
+    (None, 59.917, 0.3, True)
+    """
+    why = "illustrative (V* 0.3 V)"
+    return {
+        "ctle_topology": (None, "", "the CTLE's circuit: None, its stated response alone (its system "
+                                    "level); 'source_degenerated', a source-degenerated pair derived from that response and "
+                                    "ctle_loading_c_f, its noise and, with a tail current, its large-signal law run from the circuit"),
+        "ctle_loading_c_f": (1.0 / (2 * np.pi * 50.0 * float(f_p2_hz)), "F",
+                             f"{why}: the capacitance at the CTLE's output node, its wiring and what it drives, the one with which a "
+                             "50 ohm drain resistor puts the second pole at f_p2 before the devices' own capacitance joins it (the"
+                             " proposal)"),
+        "ctle_v_star_v": (0.3, "V", f"{why}: the input devices' V* = I_T / g_m, so the tail current is g_m V* and the output swing "
+                                    "V* f_p1 / f_z at every setting (0.3 V, the signal at the CTLE's input held in "
+                                    "range by the TIA's AGC, a later step); None, no tail current (no large-signal law)"),
+        "ctle_gamma": (2.0 / 3.0, "", f"{why}: the input devices' channel noise coefficient, read where no device table is named "
+                                      "(rx_device_table and ctle_device_table None)"),
+        "ctle_f_t_hz": (300e9, "Hz", f"{why}: the input devices' transit frequency, w_T = 2 pi f_T, whose capacitance g_m / w_T joins "
+                                     "the loading; a response whose gain-bandwidth reaches it is refused (a plain "
+                                     "number, no process node); read where no device table is named"),
+        "ctle_device_table": (ctle_table, "", "the device table the CTLE's input devices are read from, a shipped "
+                                              "table's name or a table file's path, over rx_device_table; None: the receive side's"),
+        "rx_device_table": (rx_table, "", "the receive side's device table, a shipped table's name or a table file's "
+                                          "path, read by every circuit of the receiver die that names none of its own ("
+                                          "a design names one; the CTLE at its system level reads none); None: each circuit's own "
+                                          "device rows (ctle_gamma and ctle_f_t_hz for the CTLE)"),
+        "rx_temperature_k": (None, "K", "the receive side's circuits' temperature; None: its device table's provenance "
+                                        "temperature, else 300 K"),
+        "ctle_circuit_noise": (bool(noise), "", "the circuit's own noise runs (the block's circuit_noise)"
+                               + ("" if noise else "; off: the design states its receiver's noise at the CTLE's input already, which "
+                                                   "the circuit's own would count twice (the warning)")),
+        "ctle_circuit_compression": (bool(compression), "", "the circuit's large-signal law runs (the block's circuit_compression)"
+                                     + ("" if compression else "; off: the design's search and figure are the statistical "
+                                                               "engine's, which refuses a CTLE that compresses")),
+    }
+
 
 #: the COM sheet's names of the receiver's tap limits
 TAP_LIMIT_NAMES = ("ffe_pre_tap1_max", "ffe_post_tap1_max", "ffe_tapn_max", "b_max(1)", "b_min(1)", "b_max(2..N_b)",
@@ -435,7 +507,9 @@ def section_rules(profile: Profile, rules: ResponseRules = ResponseRules()) -> R
     Notes
     -----
     On a 40 mm lossy line the sheet default of 1e-3 drops the slow skin-effect tail, which costs 2.6 % of DC gain, and
-    leaves 90 taps; 1e-5 keeps it at 21,249 taps, which is why a design needs a length limit too. The test set's channels at
+    leaves 90 taps; 1e-5 keeps 761 taps (95 UI at 8 samples per UI) and loses 0.2 %.
+    A design keeps its length limit for a section whose tail
+    stays above the threshold. The test set's channels at
     1e-3 are 382 to 2,157 UI long. Built with no profile, a section stays at ``ResponseRules()``, 1e-3 and no limit.
 
     Examples

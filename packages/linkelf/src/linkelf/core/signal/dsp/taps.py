@@ -188,7 +188,7 @@ def quantize_taps(x, step, ref=1.0):
         Resolution relative to ``ref``; 0 leaves ``x`` unchanged.
     ref : float, default 1
         Reference (for example the cursor sample) the resolution is relative to; its magnitude sets the step, so a negative
-        cursor (an inverting link) keeps each value's sign (until then a negative ``ref`` returned the values negated).
+        cursor (an inverting link) keeps each value's sign.
 
     Returns
     -------
@@ -823,8 +823,8 @@ def sample_point(pulse, samples_per_ui, *, rule="peak", search=None, dfe_b1_min=
     Notes
     -----
     The residue of the actual tap is ``h1 - h0 clip(h1 / h0, dfe_b1_min, dfe_b1_max)``: with ``h0 >= 0``,
-    ``h1 - clip(h1, dfe_b1_min h0, dfe_b1_max h0)``; with ``h0 < 0`` the two products swap (until then
-    they were scaled by ``|h0|`` there). It equals
+    ``h1 - clip(h1, dfe_b1_min h0, dfe_b1_max h0)``; with ``h0 < 0`` the two products swap.
+    It equals
     ``max(h1 - dfe_b1_max * h0, 0)`` when ``h1 >= 0`` and ``dfe_b1_min <= 0``, and differs from it when the
     first post-cursor is negative or below ``dfe_b1_min * h0``. ``rise_fraction`` is part of the window's
     definition: at 0 the window may not be found at all, and where it is found the chosen instant moves.
@@ -2548,8 +2548,7 @@ def dfe_taps(cursors, reference, b_max, b_min, *, delta=0.0):
     -----
     A tap is the post-cursor it cancels over the reference, so the limits hold that ratio: with a negative reference (an inverting
     link) the cancelled values lie within ``[reference * b_max, reference * b_min]``, and a pulse and its negation take the same taps,
-    their cancelled values negated (until then the limits were scaled by ``|reference|``, which held the taps of a
-    negative reference within ``[-b_max, -b_min]``).
+    their cancelled values negated.
 
     Examples
     --------
@@ -2926,34 +2925,57 @@ def check_banks(taps, banks=(), n_fixed=None, *, what="taps"):
         raise ValueError(str(e) if str(e).startswith(f"{what}: ") else f"{what}: {e}") from None
 
 
-def zf_ffe(h, cursor, n_pre, n_post, *, target=None):
-    """Zero-forcing FFE with ``n_pre + 1 + n_post`` taps and the cursor at tap ``n_pre``.
+def zf_ffe(h, cursor, n_pre, n_post, *, target=None, basis=None):
+    """Zero-forcing FFE with ``n_pre + 1 + n_post`` taps and the cursor at tap ``n_pre``, on the hardware's own basis where given.
 
     Parameters
     ----------
     h : array_like
-        UI-spaced pulse response; samples outside it count as zero.
+        UI-spaced pulse response; samples outside it count as zero. Not read with ``basis``.
     cursor : int
-        Index of the cursor sample in ``h``.
+        Index of the cursor sample in ``h``. Not read with ``basis``.
     n_pre, n_post : int
     target : array_like, optional
         Equalized pulse at ``i - n_pre`` UI from the cursor, i = 0..n_pre+n_post; default
-        ``h[cursor]`` at the cursor and zero elsewhere.
+        ``h[cursor]`` at the cursor and zero elsewhere (with ``basis``, the cursor tap's own response at the decision).
+    basis : FfeBasis, optional
+        What each tap does at the decision (:class:`~linkelf.core.signal.dsp.basis.FfeBasis`: a segmented driver's taps through their
+        own paths, an analog delay line's): ``V[r, q] = basis.responses[r, basis.decision - n_pre + q]``, zero beyond a row, in
+        place of the pulse shifted one UI per tap. None: the ideal FIR, the solve as it was, to the bit.
 
     Returns
     -------
     ZfFfe
-        ``taps`` and the sampled pulse matrix ``V[r, q] = h[cursor + q - r]``.
+        ``taps`` and the sampled pulse matrix ``V[r, q] = h[cursor + q - r]`` (on a basis, its rows).
 
     Examples
     --------
     >>> zf = zf_ffe(np.array([0.1, 1.0, 0.2]), 1, 1, 1)
-    >>> [round(float(v), 4) for v in np.convolve(zf.taps, [0.1, 1.0, 0.2])[1:4]]
+    >>> [round(float(v), 4) + 0.0 for v in np.convolve(zf.taps, [0.1, 1.0, 0.2])[1:4]]   # + 0.0: -0.0 prints as 0.0
     [0.0, 1.0, 0.0]
+
+    On the ideal basis written out, the same taps to rounding:
+
+    >>> from linkelf.core.signal.dsp.basis import ideal_ffe_basis
+    >>> b = zf_ffe(None, None, 1, 1, basis=ideal_ffe_basis([0.1, 1.0, 0.2], 1, 3, 1))
+    >>> bool(np.allclose(b.taps, zf.taps, rtol=1e-14, atol=0))
+    True
     """
-    h = np.asarray(h)
     n = n_pre + 1 + n_post
     r = np.arange(n)
+    if basis is not None:
+        g = np.asarray(basis.responses)
+        if g.ndim != 2 or g.shape[0] != n:
+            raise ValueError(f"the basis has {g.shape[0] if g.ndim == 2 else 0} rows, one per tap: {n}")
+        at = int(basis.decision) - n_pre + r
+        ok = (at >= 0) & (at < g.shape[1])
+        V = np.zeros((n, n), dtype=g.dtype)
+        V[:, ok] = g[:, at[ok]]
+        if target is None:
+            target = np.zeros(n, dtype=g.dtype)
+            target[n_pre] = V[n_pre, n_pre]
+        return ZfFfe(np.linalg.solve(V.conj().T, np.conj(target)), V)
+    h = np.asarray(h)
     V = _delayed(h, cursor + r[None, :] - r[:, None])
     if target is None:
         target = np.zeros(n)

@@ -173,6 +173,12 @@ Knobs
      - ``None``
      - 2, 4
      - As :class:`~linkelf.blocks.network.NetworkSection`.
+   * - ``wrapped_precursor``
+     - —
+     - ``'keep'``
+     - ``"keep"``, ``"fold"``
+     - A sheet's channel keeps its record as the inverse transform gives it, cut at the threshold, so a sheet's figures
+       stay to the bit; ``"fold"`` asks for a section's fold of a precursor that wraps.
    * - ``response``
      - —
      - derived

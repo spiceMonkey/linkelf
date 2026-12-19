@@ -67,6 +67,59 @@ delay. Matched and lossless, :math:`|H| = |\sin x / x|` with :math:`x = \pi f (n
 along the electrode. A measured EO S21 (driven from a matched source, per incident wave) is divided by the port's voltage
 :math:`1 + \Gamma`, each relative to its first frequency.
 
+**Loaded by its junctions.** Given ``junction_c_f_per_m`` (the junction's capacitance per metre) and ``junction_r_ohm_m`` (its
+series resistance times length), a silicon depletion modulator's line, the junctions load the line along its length (the line form of Patel et al., Opt. Express 23(11), 2015, cited at :mod:`linkelf.core.signal.optical.electrodes`). With
+:math:`L' = Z_0 n_m / c` and :math:`C' = n_m / (Z_0 c)` the unloaded line's, ``z_line_ohm`` and ``microwave_index`` then its
+unloaded impedance and index,
+
+.. math::
+
+   z' = R_s(f)(1 + j) + j\omega L', \qquad y' = j\omega C' + \frac{j\omega c_j}{1 + j\omega r_j c_j}, \qquad
+   \gamma = \sqrt{z' y'}, \quad Z_c = \sqrt{z' / y'},
+
+the skin loss a series resistance :math:`R_s(f) = 2\alpha(f) Z_0` with its own reactance, so that the unloaded line keeps its loss
+:math:`\alpha(f)` and its causal phase (the skin loss is a series term; taken as a shunt conductance
+with a real :math:`Z_0` it reads the loaded line's loss low). :math:`Z_c` and :math:`\gamma` are complex; the reflections are taken
+against :math:`Z_c`; the light sees the junction's own voltage, the line's times :math:`1/(1 + j\omega r_j c_j)`, so
+
+.. math::
+
+   H = \frac{F(u_-) + \Gamma_T e^{-u_-} F(u_+)}{1 + \Gamma_T e^{-2\gamma L}} \cdot \frac{1}{1 + j\omega r_j c_j},
+
+the walk-off's closed form above with the loaded line's :math:`\gamma`, timed from the light's entry by the loaded index at DC,
+:math:`n_l` (:func:`~linkelf.core.signal.optical.electrodes.loaded_line_eo_response`). That timing is not the least delay that
+makes the response causal, as the unloaded line's is: above :math:`1 / (2\pi r_j c_j)` the line's index falls back from :math:`n_l`
+toward :math:`n_m`, so the higher frequencies run ahead and the response begins before :math:`t = 0`. On a 2.75 mm silicon line
+of 77.75 ohm and index 2.239, loaded by 198 pF/m with 2.79 mohm m, under light of index 4.0, the timing is 0.76 ps, about a third
+of the step comes before it and the FIR starts 11 to 14 ps early to hold it; a delay causal at every frequency would be the unloaded
+line's :math:`(n_o - n_m)L/c`, 16.2 ps. The loaded line's impedance and index are
+:meth:`~linkelf.blocks.optical.TravellingWaveElectrode.line_impedance` and
+:attr:`~linkelf.blocks.optical.TravellingWaveElectrode.loaded_index`; with both values 0 (the default) the line is the unloaded one
+above, every figure to the bit.
+
+**The conductor's DC resistance.** Given ``conductor_r_dc_ohm_per_m`` (the signal strips' DC resistance per metre per leg,
+:math:`R_{dc}'`), the series term is a flat conductor's internal impedance in place of the skin term alone:
+
+.. math::
+
+   z' = R_{dc}'\, u \coth u + j\omega L', \qquad u = (1 + j)\sqrt{f / f_c}, \qquad f_c = 1\ \mathrm{GHz}\,
+   \Bigl(\frac{R_{dc}'}{R_s(1\ \mathrm{GHz})}\Bigr)^2,
+
+:math:`f_c` the frequency at which the two limits cross
+(:func:`~linkelf.core.signal.optical.electrodes.conductor_internal_impedance`). For a slab of thickness :math:`t` whose two faces
+carry the skin term, :math:`u = (1 + j)(t/2)/\delta` with :math:`\delta` the skin depth, so :math:`f_c` is where the skin depth is
+the slab's half-thickness; given :math:`R_{dc}'` and :math:`R_s(1\ \mathrm{GHz})` the slab is fixed, the model's one-dimensional
+conductor, which need not be the drawn strip. Well above :math:`f_c` it is the skin term
+:math:`R_s(f)(1 + j)` above; well below, :math:`R_{dc}'`. Adding the two terms instead would count the DC resistance twice where the
+skin term has already taken over. The line is then the telegrapher's line whether or not junctions load it. At DC the port reads
+:math:`R_T + R_{dc}` (:math:`R_{dc} = R_{dc}' L`) and the light sees :math:`(R_T + R_{dc}/2)/(R_T + R_{dc})` of the port's voltage,
+the average of the line's linear fall along its length. From a source :math:`R_S`, the junctions see :math:`(2R_T + R_{dc}) / (R_S +
+R_T + R_{dc})` of the open-circuit voltage's half, which is 1 when :math:`R_S = R_T` whatever :math:`R_{dc}`, so no static level
+moves. Without it the skin term's slow tail falls below the FIR's threshold only after some 12,000 taps and still drops 0.13 % of the
+DC; with it the tail ends, and the design's electrode (2 ohm per leg) keeps its DC to 1e-6 in about 600 taps. The 200G pluggable's
+value is inferred, not measured: no commercial modulator publishes its electrode's metal or width
+(:func:`~linkelf.profiles.siph_pluggable.siph_pluggable_profile`).
+
 **Per leg.** Impedances are per leg, as at the :doc:`network ports <networks>`, against ``z0_ohm``: the differential view doubles
 every impedance and its reference alike, so the section's voltage ratios are those of the circuit with these values. For a
 single-ended electrode they are its own values, with the driver's ``r_ohm`` its single-ended output resistance.
@@ -188,7 +241,8 @@ modulator another one.
      - ohm
      - ``None``
      - finite, above 0, per leg
-     - The termination; ``None``: ``z_line_ohm``, matched.
+     - The termination; ``None``: matched to the line, ``z_line_ohm``, or for a line loaded by a junction its loaded impedance with
+       no loss, :math:`Z_0 n_m / n_l` (44.4 ohm per leg on a 77.75 ohm line of index 2.239 loaded by 198 pF/m).
    * - ``termination_c_f``
      - F
      - ``0.0``
@@ -204,6 +258,22 @@ modulator another one.
      - ``None``
      - a :class:`~linkelf.core.types.Response` of kind ``"frequency"``
      - A measured EO S21 of the modulator alone, in place of the closed form.
+   * - ``junction_c_f_per_m``
+     - F/m
+     - ``0.0``
+     - finite, not negative, per leg; keyword only
+     - The junctions' capacitance per metre that loads the line; 0: the unloaded line.
+   * - ``junction_r_ohm_m``
+     - ohm m
+     - ``0.0``
+     - finite, not negative, per leg; keyword only
+     - The junction's series resistance times length (a segment dz has r_j / dz); taken with ``junction_c_f_per_m``.
+   * - ``conductor_r_dc_ohm_per_m``
+     - ohm/m
+     - ``0.0``
+     - finite, not negative, per leg; keyword only
+     - The signal strips' DC resistance per metre: the series term a flat conductor's internal impedance, this at
+       DC and the skin loss above; 0: the skin term alone, every figure as before to the bit.
    * - ``measured_f_hz``
      - —
      - derived
@@ -228,12 +298,13 @@ the :class:`~linkelf.blocks.network.TxPort` at their head (or the ``output_port`
 (:func:`~linkelf.core.signal.optical.electrodes.response_fir`). The FIR is the response on a grid of at most 10 MHz up to the Nyquist
 frequency, tapered over the band's top quarter (exact below it), started as many samples early as its leading ringing needs (which
 delays the run by them) and cut where its tail falls below 1e-6 of the peak; a skin loss's slow tail is part of the DC response, so a
-3 mm silicon electrode of 0.8 dB/cm/sqrt(GHz) keeps 0.998 of it.
+3 mm silicon electrode of 0.8 dB/cm/sqrt(GHz) keeps 0.998 of it, and a conductor's DC resistance ends that tail
+(``conductor_r_dc_ohm_per_m``). A loaded line's FIR starts early by its precursor (above): timed at the unloaded line's causal delay
+the 200G pluggable's has no lead at 32 samples per UI.
 
-**Statistical engine.** The modulator's curve is not linear, so a link with it is taken by its symbol patterns
-(:func:`~linkelf.engines.statistical.patterns.pattern_walk`), which run the section and the modulator in passes of the time-domain
-engine. A network's skin loss gives the link a slow tail: a de Bruijn pass's slowly drifting local mean then widens each level by a
-few per cent, which a long random pass (``method="sequence"``) does not.
+**Statistical engine.** The modulator's curve is not linear, so the statistical engine refuses a link with it, its message naming
+the curved blocks and the time-domain engine, which runs the section and the modulator (:doc:`/guide/time_domain`).
+A network's skin loss gives the link a slow tail, which a time-domain run's settling (``skip_ui``) and its length must cover.
 
 Loop and modes
 --------------
@@ -259,12 +330,24 @@ Validation
   link's network into the port is the single section of its blocks; the port's load equals the line cascaded as a two-port and
   closed by its termination; the closed form equals the voltage along the electrode from cascades of the section and the line in
   pieces, averaged; a lossless network carries the source's power to the termination; the modulator runs its electrode's FIR whatever
-  the chunks; the pattern path and the time domain agree on a network-driven link; every refusal.
+  the chunks; every refusal.
+- Tests: the junction-loaded line. With no junction it is the unloaded line to the
+  bit; with no r_j and no skin loss it is the line of C' + c_j; the closed form equals a distributed ladder of short segments; its
+  response is 1 at DC and passive; lossless, matched and with no r_j it is the walk-off's sinc at the loaded index; a short segment is
+  the junction's RC pole; the skin loss under loading against its closed form; an unloaded line given the loaded line's values misses
+  most of the loss; every refusal. With the conductor's DC resistance: the slab's internal impedance meets R_dc' at
+  DC and the skin term above f_c; the closed form, loaded or not, equals a ladder of 4,000 sections with the slab in each (the
+  junction's voltage within 1e-6 in magnitude and 1e-5 rad); the chain's DC transfer is 1 for any R_dc when the source equals the
+  termination; the FIR keeps its DC within 1e-5; with none every figure is the line's before, to the bit.
+  the 200G silicon-photonics pluggable's electrode at 90 ohm and an index of 3.9 at f_b / 2,
+  a 2.25 mm modulator's 55 GHz from a matched 90 ohm source, its FIR with no lead when timed at the line's causal delay, and the slow
+  junction's corner at 47 GHz at 2.5 mm.
 
 Not modelled
 ------------
 
-The termination's noise; a common mode; an impedance or a response that moves with the bias or the swing; the change of
+The termination's noise; a common mode; an impedance or a response that moves with the bias or the swing (a loaded line's
+junction capacitance is the bias's, not the swing's); the change of
 :math:`Z_0` with the skin loss and a dielectric loss beside it; an open or a shorted travelling-wave line; a measured S11 of a
 travelling-wave electrode (a :class:`~linkelf.blocks.optical.LumpedElectrode` with a ``.s1p`` holds a measured port, with a divider);
 a measured EO S21 with no phase (give it a phase, a minimum-phase one for example).

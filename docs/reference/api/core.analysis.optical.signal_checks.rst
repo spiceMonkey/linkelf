@@ -11,6 +11,8 @@ linkelf.core.analysis.optical.signal_checks
 
    TransitionTime
    transition_time
+   RinWindows
+   rin_xoma_windows
    rin_xoma
    rin_xoma_modulation_off
    tone_jitter_pp

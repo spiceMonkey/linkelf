@@ -9,7 +9,9 @@ What it models
 
 The symbol-spaced Rx FFE: an FIR on samples, one per UI, after the sampler and the ADC and before the slicer or the sequence
 detector. It holds its taps and takes updates, nothing else. How the taps are chosen lives elsewhere: in an
-adapter, or in the statistical engine's search.
+adapter, or in the statistical engine's search. It speaks the equalizer contract
+(:class:`~linkelf.blocks.equalizer.TapEqualizer`, role ``"ffe"``) as the ideal UI-spaced FIR: it applies its taps as
+given and its basis is the ideal one.
 
 Model and equations
 -------------------
@@ -94,7 +96,8 @@ Knobs
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
    * - ``tap_mask``
      - —
      - derived
@@ -207,7 +210,7 @@ The docstring has no list. From the code:
 - tap quantization and range: the taps are ideal numbers, and limits live in the loop;
 - a bank that moves during a run: positions are settings;
 - the cost of a long delay line in hardware;
-- a fractionally spaced FFE;
+- a fractionally spaced FFE (one in the continuous-time path before the sampler may be: :doc:`AnalogFfe <analog_ffe>`);
 - an adaptive slicer reference;
 - the block's arithmetic: word length and rounding in a hardware FFE.
 

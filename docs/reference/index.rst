@@ -9,7 +9,9 @@ Start with the :doc:`introduction <introduction>`, what LinkElf is for and its i
 :doc:`tutorials <tutorials/index>`, seven lessons in order. The :doc:`user guide <guide/index>` has installing, the main objects,
 and one page per workflow.
 
-The rest of the manual is the reference. The block pages describe each block of a link as a whole. The function pages describe the
+The rest of the manual is the reference. The block pages describe each block of a link as a whole. The :doc:`circuit model library
+<circuits/index>` gives each circuit topology's schematic and its equations between the system level and the circuit, both ways,
+each checked. The function pages describe the
 functions and classes of ``linkelf``, one module a page: each gives the syntax, description, input and output arguments, the clause
 and equation of the standard it implements where there is one, and examples with results and plots that are executed when this
 manual is built.
@@ -40,6 +42,18 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    :caption: Building blocks
 
    blocks/index
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Circuit model library
+
+   circuits/index
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Functions: the package's warnings
+
+   api/warn
 
 .. toctree::
    :maxdepth: 2
@@ -75,18 +89,47 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    :caption: Functions: core, signal: analog
 
    api/core.signal.analog.channel
+   api/core.signal.analog.circuit_contract
+   api/core.signal.analog.ctle_circuit
+   api/core.signal.analog.ctle_contract
+   api/core.signal.analog.driver_circuit
+   api/core.signal.analog.driver_contract
+   api/core.signal.analog.esd_circuit
+   api/core.signal.analog.esd_contract
    api/core.signal.analog.filters
+   api/core.signal.analog.gain_stage
+   api/core.signal.analog.line_law
    api/core.signal.analog.network
    api/core.signal.analog.sparams
+   api/core.signal.analog.tia_circuit
+   api/core.signal.analog.tia_contract
    api/core.signal.analog.vga
+   api/core.signal.analog.circuit_model_library.amplifier
+   api/core.signal.analog.circuit_model_library.ctle
+   api/core.signal.analog.circuit_model_library.driver
+   api/core.signal.analog.circuit_model_library.entry
+   api/core.signal.analog.circuit_model_library.esd
+   api/core.signal.analog.circuit_model_library.latch
+   api/core.signal.analog.circuit_model_library.modulator
+   api/core.signal.analog.circuit_model_library.peaking
+   api/core.signal.analog.circuit_model_library.photodiode
+   api/core.signal.analog.circuit_model_library.registry
+   api/core.signal.analog.circuit_model_library.tia
+   api/core.signal.analog.circuit_model_library.tia_input
+   api/core.signal.analog.circuit_model_library.vocabulary
 
 .. toctree::
    :maxdepth: 2
    :caption: Functions: core, signal: AMS
 
    api/core.signal.ams.adc
+   api/core.signal.ams.analog_dfe
+   api/core.signal.ams.analog_ffe
+   api/core.signal.ams.converter
+   api/core.signal.ams.driver_ffe
    api/core.signal.ams.phase_interpolator
    api/core.signal.ams.sampler
+   api/core.signal.ams.tap_dac
 
 .. toctree::
    :maxdepth: 2
@@ -94,6 +137,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
 
    api/core.signal.dsp.adapt
    api/core.signal.dsp.agc
+   api/core.signal.dsp.basis
    api/core.signal.dsp.cdr
    api/core.signal.dsp.detection
    api/core.signal.dsp.dpd
@@ -106,6 +150,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    :maxdepth: 2
    :caption: Functions: core, signal: optical
 
+   api/core.signal.optical.depletion
    api/core.signal.optical.electrodes
    api/core.signal.optical.fiber
    api/core.signal.optical.field
@@ -113,18 +158,23 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/core.signal.optical.microring
    api/core.signal.optical.modulators
    api/core.signal.optical.photodetector
+   api/core.signal.optical.pmd
    api/core.signal.optical.polarization
    api/core.signal.optical.reflections
+   api/core.signal.optical.waveguide_photodiode
 
 .. toctree::
    :maxdepth: 2
    :caption: Functions: core, noise
 
+   api/core.noise.clock_distribution
    api/core.noise.declarations
    api/core.noise.devices
    api/core.noise.jitter
    api/core.noise.phase_noise
+   api/core.noise.pll
    api/core.noise.streams
+   api/core.noise.supply
    api/core.noise.optical.laser
    api/core.noise.optical.mpi
    api/core.noise.optical.shot
@@ -163,8 +213,20 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/core.analysis.optical.excursion
    api/core.analysis.optical.measure
    api/core.analysis.optical.signal_checks
+   api/core.analysis.optical.tdec
    api/core.analysis.optical.tdecq
    api/core.analysis.optical.transmitter_functional
+   api/core.analysis.converter_test
+   api/core.analysis.sampling
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Functions: device tables
+
+   api/devices.loader
+   api/devices.table
+   api/devices.checks
+   api/devices.vocabulary
 
 .. toctree::
    :maxdepth: 2
@@ -182,8 +244,10 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    :caption: Functions: blocks
 
    api/blocks.analog
+   api/blocks.analog_dfe
    api/blocks.base
    api/blocks.channel
+   api/blocks.equalizer
    api/blocks.fir
    api/blocks.gain
    api/blocks.linear
@@ -197,6 +261,8 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/blocks.stages
    api/blocks.transmitter
    api/blocks.tx_dsp
+   api/blocks.clock.base
+   api/blocks.clock.digital
 
 .. toctree::
    :maxdepth: 2
@@ -215,7 +281,6 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/engines.statistical.min_mse
    api/engines.statistical.noise
    api/engines.statistical.objective
-   api/engines.statistical.patterns
    api/engines.statistical.records
    api/engines.statistical.report
    api/engines.statistical.search
@@ -249,6 +314,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/profiles.rx_jitter_amplitude
    api/profiles.standard
    api/profiles.stressed_rx
+   api/profiles.tdec
    api/profiles.tdecq
    api/profiles.tx_characterization
    api/system.adapt
@@ -271,14 +337,21 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/system.rx_jitter_tolerance
    api/system.rx_amplitude_tolerance
    api/system.table
+   api/system.tdec
    api/system.tdecq
    api/system.tx_characterization
    api/system.tx_equalizer
    api/system.tx_voltage
+   api/profiles.clock_components
+   api/profiles.cpx_400g
+   api/profiles.laser_noise
+   api/profiles.mrm_cpo_nrz
    api/profiles.nrz_reference
    api/profiles.pam4_pluggable
+   api/profiles.siph_pluggable
    api/system.build
    api/system.link_analysis
+   api/system.realize
 
 .. toctree::
    :maxdepth: 2

@@ -21,3 +21,12 @@ linkelf.core.signal.optical.microring
    MicroRingStream
    micro_ring_new
    micro_ring_read
+   ring_absorbed_fraction
+   SelfHeating
+   ring_self_heating_states
+   ring_self_heating
+   RingThermal
+   micro_ring_read_thermal
+   AddDropRates
+   add_drop_rates
+   ring_add_drop_transmission

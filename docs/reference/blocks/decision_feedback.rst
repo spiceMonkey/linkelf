@@ -7,7 +7,10 @@ DecisionFeedback
 What it models
 --------------
 
-The slicer with a DFE, at the end of the through path. With no taps it is a plain slicer. It decides on the realized signal, so it
+The slicer with a DFE, at the end of the through path. With no taps it is a plain slicer, and bypassed it is that plain slicer: a
+slicer has no through, so ``bypass`` takes its taps away and it stays the decision device. It speaks
+the equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`, role ``"dfe"``) as the ideal feedback: it applies its taps
+as given and its basis is the ideal one. It decides on the realized signal, so it
 is noise dependent, and its decisions are reported as the observable ``"symbols"``. The DFE is decision-directed by default, and
 data-aided with ``feedback="known"``, the genie-aided baseline.
 
@@ -42,6 +45,23 @@ bank from the first post-cursor after the fixed taps to the one that lets the ba
 overlaps a bank; both were read against the standard's text. That clause also says how to choose the locations. This block does not: given,
 the banks are used as they are, and not given, there are none. A gap is exactly zero, and only the taps of the mask read a decision, so
 a far bank costs its own length.
+
+**The comparators**. A slicer is a bank of comparators, one per threshold in each interleaved group of a slicer
+that runs below the rate; each has its own input-referred offset :math:`\Delta_{g,i}` and a minimum overdrive :math:`V_{min}`. The
+comparator of threshold :math:`t_i` in group :math:`g = k \bmod G` (UI :math:`k` counted from the run's start) reads high when
+
+.. math::
+
+   y_k - (t_i + \Delta_{g,i}) \ge 0, \qquad \text{at random, as a fair coin, when } |y_k - (t_i + \Delta_{g,i})| < V_{min},
+
+and the decision is the number of comparators that read high (a thermometer code, so one out of order costs one level). The
+offsets are given (``slicer_offsets_v``, a row per group) or drawn once per run from its seed with ``slicer_offset_rms_v`` RMS and,
+with ``slicer_trim_lsb_v``, trimmed to the nearest step of an offset DAC of that LSB, the calibration residual left
+(:func:`~linkelf.core.noise.streams.slicer_offset_draw`). With noise of RMS :math:`\sigma` on levels :math:`\pm A`, a group's error
+ratio is :math:`\tfrac12 Q((A - \Delta)/\sigma) + \tfrac12 Q((A + \Delta)/\sigma)`, and an offset costs the power penalty
+:math:`10 \log_{10}(1 + |\Delta| / (Q \sigma))` (:func:`~linkelf.core.signal.ams.sampler.offset_power_penalty_db`: 0.577 dB for
+1 mV with 1 mV of noise at 1e-12); an integrating receiver's budget is :math:`Q\sigma + |\Delta| + V_{min}`
+(:func:`~linkelf.core.signal.ams.sampler.slicer_budget_v`). With none of them given the block is the plain slicer, to the bit.
 
 Knobs
 -----
@@ -107,20 +127,58 @@ Knobs
      - —
      - ``()``
      - voltage sources
-     - Passed to the linear view. The process view realizes nothing from it, so a run warns.
+     - Passed to the linear view. No engine takes it: a time-domain run does not draw it and a statistical run does not weigh
+       it, and each raises a :class:`~linkelf.blocks.noise.BlockNoiseNotTakenWarning` and says so in its result's warnings.
    * - ``thresholds_v``
      - V
      - ``None``
      - one fewer than the levels, each between its two
      - The slicer's thresholds, a setting of the receive DSP. None: midway between ``levels_v``, today's. The
-       statistical engine reads them: the pulse path's figure side by side, the pattern path's thresholds. A side whose threshold
-       lies at or past the link's level there counts as closed, -inf dB, and the run says so.
+       statistical engine reads them: the pulse path's figure side by side. A side whose threshold lies at or past the link's level
+       there counts as closed, -inf dB, and the run says so.
    * - ``train_ui``
      - UI
      - ``None``
      - symbol index, 0 or more
      - A training schedule: the transmitted symbols fed back before this index, at ``known_delay_ui``, the decisions
        from it. None: none. No effect with ``feedback="known"``. The pair of :doc:`ClockRecovery <clock_recovery>`'s ``train_ui``.
+   * - ``slicer_offsets_v``
+     - V
+     - ``None``
+     - a row per group, a column per threshold; keyword only
+     - The comparators' offsets, given. Not with ``slicer_offset_rms_v``.
+   * - ``slicer_interleave``
+     - —
+     - ``None``
+     - 1 or more; keyword only
+     - The interleaved groups the offsets are drawn for. None: the rows of ``slicer_offsets_v``, or 1.
+   * - ``slicer_offset_rms_v``
+     - V
+     - ``0.0``
+     - 0 or more; keyword only
+     - The offsets drawn once per run from its seed, each Gaussian of this RMS.
+   * - ``slicer_trim_lsb_v``
+     - V
+     - ``None``
+     - above 0, with ``slicer_offset_rms_v``; keyword only
+     - The offset DAC's step: each drawn offset trimmed to its nearest multiple, the residual within half of it. None: untrimmed.
+   * - ``min_overdrive_v``
+     - V
+     - ``0.0``
+     - 0 or more; keyword only
+     - Within this of its threshold a comparator decides at random, a fair coin drawn from the run's streams.
+   * - ``levels_step_ui``
+     - UI
+     - ``None``
+     - a whole number, 0 or more, with ``levels_after_v``; not with ``taps_input``; keyword only
+     - The slicer UI from which its levels are ``levels_after_v``, as a receiver's level tracking follows a received power a test's
+       attenuator steps there. A block with a step runs in the time domain only: the statistical engine and
+       ``lower()`` refuse it. None: no step, the block as before.
+   * - ``levels_after_v``
+     - V
+     - ``None``
+     - rising, as many as ``levels_v``, ``thresholds_v`` between them; with ``levels_step_ui``; keyword only
+     - Its levels from ``levels_step_ui`` on; the feedback already given keeps the levels it was given at.
    * - ``tap_mask``
      - —
      - derived
@@ -201,12 +259,13 @@ setting for it; on a link that does not invert nothing changes. How each engine 
   the post-cursors: PAM4 16.48 dB to -8.13 dB), in the physical placement and with a sheet's limits too. It takes falling levels (the
   receiver told the polarity) and corrects against them in the same way, on a link that does not invert too, its clock recovery's
   detector reading the decisions on the axis where they rise.
-- The pattern path reads the mean of each level's samples at this block's input over its noiseless pass, and the linearized screen
-  takes the walk's reading on its small-signal pulse. Both run the block in a noiseless pass, so they refuse falling levels as the
-  time domain does. The pattern path reports the levels and the thresholds as this block sees them, rising, so they can be given to it.
-  A side whose threshold lies at or past its level still counts as closed, on a link the receiver reads right.
 - A sheet's run reads the largest sample of the through channel's unequalized pulse, the one its cursor search reads: on a channel
   whose receive pair is swapped it finds the link's setting and margin (it found none before).
+
+**The comparators.** A block with them (``comparators`` true: offsets given or drawn, or a minimum overdrive) has no linear view,
+so the statistical engine refuses it, a walk naming the block and the time domain (a walk judges one threshold per level), and a
+sheet's run refuses the settings as it refuses any that differ from its reference link's. The time domain reads them exactly, the
+same in every chunking; with none of them the block is the plain slicer to the bit.
 
 **Linear view.** A through (h = 1). Its note says decision feedback is not a frequency response: the statistical engine cancels
 post-cursors instead. No engine calls it today; tests do.
@@ -249,6 +308,10 @@ post-cursors instead. No engine calls it today; tests do.
      - No effect.
      - On a sheet, refused when given: the run finds its own positions, from ``N_bg``, ``N_bf``, ``N_f`` (93A.1.6.1). On a link, each
        tap cancels its post-cursor, and a gap's taps, zero, cancel nothing.
+   * - ``slicer_offsets_v``, ``slicer_interleave``, ``slicer_offset_rms_v``, ``slicer_trim_lsb_v``, ``min_overdrive_v``
+     - Each group's thresholds, and a coin within the overdrive.
+     - No linear view.
+     - Refused, on a link and on a sheet: run the link in the time domain.
 
 Loop and modes
 --------------
@@ -299,6 +362,11 @@ with 0 decision errors, in both forms. With noise and 653 errors, 51 chunks equa
 19 of 19 cases. A bank on a reflection of 0.25 at 40 UI leaves 2.8e-18 inside the bank and
 the pulse's own tail, 4.0e-5, just outside it; a bank elsewhere leaves 0.25. Live LMS reaches the tap within 3.7e-4 of the Wiener taps.
 
+The comparators: the block alone: each group's decisions against its shifted threshold and a
+thermometer's, a DFE with them against an independent loop, each group's counted error ratio against its closed form with an
+offset and with a minimum overdrive, the course's known answers, no comparators the plain slicer to the bit, the drawn offsets
+the run's seed's draw trimmed, the time domain on a minimal link and the walk's refusal, the refusals.
+
 Not modelled
 ------------
 
@@ -309,7 +377,7 @@ The docstring has no list. From the code:
 - a bank that moves in a run: positions are settings;
 - an adaptive slicer reference: the levels are given;
 - a feedback path with latency: a decision reaches the next UI at once;
-- slicer offset and metastability.
+- a comparator's metastability beyond its minimum overdrive (a decision late into the next UI), and offsets that drift in a run.
 
 Example
 -------

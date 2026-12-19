@@ -61,17 +61,21 @@ The mapping table says where everything goes, and it is read here, row by row:
      :func:`~linkelf.system.reference.channel_differences` compares (row 3), and what configure's noise placement set from the profile's
      declared noise (a transmitter's per-UI noise, a clock's jitter, as for a placed noise adder);
    - a field that changes nothing at the block's other settings: a transmitter's jitter model (``jitter_mode``, ``jitter_point``,
-     ``max_offset_ui``) with no jitter and its SNR's reference with no SNR, a sampler's reach with no jitter or timing input, a CTLE's
+     ``max_offset_ui``) with no jitter (``max_offset_ui`` then sets only the hold's delay, a shift in time the sheet's run, which
+     places its own sampling instant, does not read) and its SNR's reference with no SNR, a sampler's reach with no jitter or timing input, a CTLE's
      first sample of UI 0 with no setting input, a DFE's delay of the known symbols when it feeds back decisions, an ADC's mode as a
      through, and a channel's largest grid step (a sheet's channel holds its file) and its presets' rate with no presets.
 
    A transmitter's parts are compared as what they make: its Tx FFE (``ffe.<field>``, its taps the search's), its level table
    (``levels``), and whether a DAC converts (``dac``) and a memoryless DPD acts (``dpd``). A VGA and an ADC, which the reference link
    leaves out, are compared with the ones the sheet's ADC chain stands for (row 6). A sheet's parameter that stands for a refused
-   setting is not the same quantity, so no row reads one: Annex 93A's sigma_RJ and A_DD (Table 93A-1, 93A.1.6) are one jitter at the
-   sampling instant, taken through the slope of the equalized pulse (Equations (93A-28) and (93A-32)), not a clock's of the link, and
-   SNR_TX the transmitter's noise referred to the pulse's peak (Equation (93A-30)), not a noise in volts per symbol; the reference link
-   holds none of them on a block, so a row reading a block's would replace the sheet's on every sheet. So too R_LM:
+   setting is not the same quantity, so no row reads one: SNR_TX is the transmitter's noise referred to the pulse's peak (Equation
+   (93A-30)), not a noise in volts per symbol, and the reference link holds it on no block, so a row reading a block's
+   would replace the sheet's on every sheet. Annex 93A's sigma_RJ and A_DD (Table 93A-1, 93A.1.6) are the transmitter's jitter as
+   the standard's per-symbol term, each symbol's pulse moved by its own offset (Equations (93A-28) and (93A-32)): the reference link's
+   transmitter holds them as that, ``jitter_mode="pulse"`` at ``jitter_point="symbol"``, so a link's transmitter is
+   compared with it, and one that holds other jitter, or none, is refused (the sheet's run takes the sheet's, through the annex's
+   term; a time-domain run of the link takes the block's, never both). So too R_LM:
    the factor 93A.1.6 c) puts on A_s, every eye alike and for any number of levels (two included), not a level
    table, which would shrink the middle eye and widen the outer ones; its row has no place on a link, the sheet's value reaches the
    run, and a level table on the link is refused here (the transmitter's ``levels``), while a walk of the link alone and a
@@ -514,7 +518,7 @@ class UnreadSetting(NamedTuple):
 
 #: what the sheet's run takes in a refused setting's place, which its message names: the reference link's value, and the sheet's own
 #: parameter where one stands for it (module notes, row 7: not the same quantity)
-_STANDS_FOR = {"jitter_rj_ui": " (and its own sigma_RJ)", "jitter_dd_ui": " (and its own A_DD)", "noise_rms_v": " (and its own SNR_TX)",
+_STANDS_FOR = {"jitter_rj_ui": " (the sheet's sigma_RJ)", "jitter_dd_ui": " (the sheet's A_DD)", "noise_rms_v": " (and its own SNR_TX)",
                "snr_tx_db": " (and its own SNR_TX)", "levels": " (equally spaced, with its own R_LM)",
                "thresholds_v": " (midway between the levels)", "discretization": " (the bilinear transform)",
                "edge": " (an ideal hold; its T_r is on the channel's Tx die)"}
@@ -556,7 +560,8 @@ _VGA_NAMES = {"gain_min_db": "vga_gain_min_db", "gain_max_db": "vga_gain_max_db"
 _WALK_READS = {
     PamTransmitter: ("timebase", "edge", "snr_tx_db", "snr_tx_reference", "noise_rms_v", "jitter_rj_ui", "jitter_dd_ui", "max_offset_ui",
                      "jitter_extra", "jitter_sources", "levels", "ffe.form", "ffe.table", "ffe.timebase"),
-    Ctle: ("main", "shelf", "shelf_index", "sparams", "ports", "port_order", "discretization"),
+    Ctle: ("main", "shelf", "shelf_index", "sparams", "ports", "port_order", "discretization", "circuit", "noise", "noise_v_per_rthz",
+           "noise_input_v2_per_hz", "noise_output_v2_per_hz", "circuit_noise", "compression", "circuit_compression", "stated"),
     Vga: ("gain_min_db", "gain_max_db", "gain_step_db"),
     Sampler: ("jitter_rj_ui", "jitter_dd_ui", "jitter_extra", "jitter_sources"),
     SymbolFFE: ("cursor",),
@@ -573,7 +578,7 @@ _NOT_READ = {"noise": "no run realizes it on this block (declare it: configure's
              "input_port": "no run reads it on this link (a network section ending at the block reads it, and the sheet's channel is a section "
                            "of its own, closed by its die)"}
 #: the types whose ``noise`` field no run realizes (their code draws none; the time-domain engine says so)
-_UNDRAWN_NOISE = (Ctle, SymbolFFE, DecisionFeedback, SampleDelay, PackagedChannel)
+_UNDRAWN_NOISE = (SymbolFFE, DecisionFeedback, SampleDelay, PackagedChannel)
 
 
 def _equal(a, b) -> bool:
@@ -640,8 +645,9 @@ def _named(profile, names) -> bool:
 
 def _inert(block) -> set:
     """The fields of a block that change nothing at its other settings, as each block's notes say: a transmitter's jitter model with
-    no jitter (its hold is not delayed and no offset is drawn) and its SNR's reference with no SNR given; a sampler's reach with no
-    jitter and no timing input (it then reaches nowhere); a CTLE's first sample of UI 0 with no setting input; a DFE's delay of the
+    no jitter (no offset is drawn, and the hold's delay ``max_offset_ui`` sets is a shift in time the sheet's run does not read) and its SNR's reference with no SNR given; a sampler's reach with no
+    jitter and no timing input (it then reaches nowhere); a CTLE's first sample of UI 0 with no setting input, and its loading, its noise's
+    source and its curve's declaration, which only attaching a circuit and its figures read; a DFE's delay of the
     known symbols when it feeds back its decisions; an ADC's mode as a through; and a channel's largest grid step, which only a
     section with no measured block takes (a sheet's channel holds its file), and its rate of the presets with none."""
     if isinstance(block, PamTransmitter):
@@ -650,7 +656,7 @@ def _inert(block) -> set:
     if isinstance(block, Sampler):
         return set() if block.has_jitter or block.timing_input else {"max_offset_ui"}
     if isinstance(block, Ctle):
-        return set() if block.setting_input else {"ui0_sample"}
+        return {"loading", "noise_source", "curve_outside_circuit"} | (set() if block.setting_input else {"ui0_sample"})
     if isinstance(block, DecisionFeedback):
         return {"known_delay_ui"} if block.feedback == "decisions" else set()
     if isinstance(block, AdcQuantizer):
@@ -660,9 +666,19 @@ def _inert(block) -> set:
     return set()
 
 
+def _of_type(table: dict, block, default=()):
+    """A table's entry for a block's type, or for the nearest of its bases that has one (an analog DFE is read as the DFE it is); ``default`` where none has."""
+    return next((table[c] for c in type(block).__mro__ if c in table), default)
+
+
+def _own_default(f: dataclasses.Field):
+    """A field's default, for a setting the reference's type does not have (a subclass's own)."""
+    return f.default_factory() if f.default_factory is not dataclasses.MISSING else f.default
+
+
 def _skipped(block) -> set:
     """The fields of a block's type that are not compared one by one (:data:`_NOT_COMPARED`, :data:`_SEARCHES`)."""
-    return set(_NOT_COMPARED["*"]) | set(_SEARCHES.get(type(block), ())) | set(_NOT_COMPARED.get(type(block), ()))
+    return set(_NOT_COMPARED["*"]) | set(_of_type(_SEARCHES, block)) | set(_of_type(_NOT_COMPARED, block))
 
 
 def _views(block) -> dict:
@@ -692,10 +708,11 @@ def _differences(name: str, block, want, conf: ConfiguredLink, skip: set = froze
     if isinstance(want, dict):
         pairs = [(k, getattr(block, k), v) for k, v in want.items() if k not in left]
     else:
-        pairs = [(f.name, getattr(block, f.name), getattr(want, f.name)) for f in dataclasses.fields(block) if f.init and f.name not in left]
+        pairs = [(f.name, getattr(block, f.name), getattr(want, f.name) if hasattr(want, f.name) else _own_default(f))
+                 for f in dataclasses.fields(block) if f.init and f.name not in left]       # a subclass's own: against its default
         theirs = _views(want)
         pairs += [(k, v, theirs[k]) for k, v in _views(block).items()]
-    reads = set(_WALK_READS.get(type(block), ())) - (_THROUGH_ONLY if crosstalk else set())
+    reads = set(_of_type(_WALK_READS, block)) - (_THROUGH_ONLY if crosstalk else set())
     out = []
     for setting, held, ref in _parts(pairs):
         if not _equal(held, ref):
@@ -771,7 +788,8 @@ def unread_settings(conf: ConfiguredLink, par: Parameters | None = None) -> tupl
     >>> par.tx.a_v = par.tx.a_fe = par.tx.a_ne = np.array([1.0])
     >>> par.package.worst_case_port_z = 0
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
-    >>> link = Link.chain(PamTransmitter("tx", tb, n_levels=2, jitter_point="symbol", jitter_rj_ui=0.01), Sampler("sampler", tb, phase_samples=4),
+    >>> link = Link.chain(PamTransmitter("tx", tb, n_levels=2, jitter_mode="pulse", jitter_point="symbol", jitter_rj_ui=0.01),
+    ...                   Sampler("sampler", tb, phase_samples=4),
     ...                   DecisionFeedback("dfe", np.array([-1.0, 1.0]), tb))
     >>> [(s.block, s.setting, s.held, s.reference, s.read_by) for s in unread_settings(configure(link), par)]
     [('tx', 'jitter_rj_ui', 0.01, 0.0, 'walk')]
@@ -799,6 +817,8 @@ def unread_settings(conf: ConfiguredLink, par: Parameters | None = None) -> tupl
         elif place == "CTLE" and ref["CTLE"] is not None:            # a shelf of its own (CL120d): its index is the search's
             want = {**_defaults(Ctle), **ref["CTLE"], "timebase": tb}
             out += _differences(name, block, want, conf, {"shelf_index"} if ref["CTLE"]["shelf_index"] is not None else set())
+        elif place == "transmitter":           # one that states no jitter leaves the sheet's to the sheet's run
+            out += _differences(name, block, ref[place], conf, _JITTER_FIGURES if _states_no_jitter(block) else set())
         elif ref.get(place) is not None:
             out += _differences(name, block, ref[place], conf)
     for i, (path, held) in enumerate(paths, start=1):
@@ -810,6 +830,18 @@ def unread_settings(conf: ConfiguredLink, par: Parameters | None = None) -> tupl
             else:
                 out += _differences(name, block, lead[place], conf, crosstalk=True)
     return tuple(out)
+
+
+#: a transmitter's random and dual-Dirac jitter, which a sheet's reference link holds as its sigma_RJ and A_DD
+_JITTER_FIGURES = frozenset({"jitter_rj_ui", "jitter_dd_ui"})
+
+
+def _states_no_jitter(block) -> bool:
+    """Whether a through transmitter states no random or dual-Dirac jitter. The sheet's run takes the sheet's sigma_RJ
+    and A_DD through the annex's term whatever the link holds, and a link that states none is taken as leaving them to it, as before
+    the reference link held them; its own runs say they reach no block (JitterNotTakenWarning). One that states other figures than the
+    sheet's is refused: the sheet's run would not take them."""
+    return not float(block.jitter_rj_ui) and not float(block.jitter_dd_ui)
 
 
 def _defaults(kind) -> dict:

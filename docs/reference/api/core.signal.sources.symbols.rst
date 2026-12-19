@@ -22,3 +22,5 @@ linkelf.core.signal.sources.symbols
    prbs31q
    ssprq
    square_wave
+   prbs28_block
+   sspr

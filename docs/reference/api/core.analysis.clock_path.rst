@@ -37,3 +37,4 @@ linkelf.core.analysis.clock_path
    held_rounding_ui2
    interpolator_quantization
    interpolator_jitter
+   update_gain

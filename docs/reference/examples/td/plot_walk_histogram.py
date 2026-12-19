@@ -24,8 +24,10 @@ channel = (1 - 0.35 ** (1 / M)) * 0.35 ** (t / M)                # the channel's
 f = np.linspace(0.0, 5e9, 65)
 noise = NoiseSource.voltage("n", f_hz=f, psd_v2_per_hz=np.full(f.size, 0.02 ** 2 / 5e9))
 
-link = Link.chain(PamTransmitter("tx", tb, n_levels=2, amplitude_v=0.5), ConvolutionFIR("channel", channel, tb), Ctle("ctle", tb, CtleStage(1e9, 4e9, 2e10, -3.0)),
-                  Sampler("sampler", tb, phase_samples=M + 1), NoiseAdder("n", (noise,), tb, kind="samples"), DecisionFeedback("dfe", 0.5 * pam_levels(2), tb, taps=()))
+tx = PamTransmitter("tx", tb, n_levels=2, amplitude_v=0.5)
+link = Link.chain(tx, ConvolutionFIR("channel", channel, tb), Ctle("ctle", tb, CtleStage(1e9, 4e9, 2e10, -3.0)),
+                  Sampler("sampler", tb, phase_samples=M + 1 + tx.delay_samples),       # after the transmitter's half-UI hold
+                  NoiseAdder("n", (noise,), tb, kind="samples"), DecisionFeedback("dfe", 0.5 * pam_levels(2), tb, taps=()))
 conf = configure(link)
 
 r = walk(conf)

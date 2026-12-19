@@ -1,4 +1,4 @@
-"""Passive optical parts: the coupler, the attenuator and pairs of reflections.
+"""Passive optical parts: the coupler, the attenuator, pairs of reflections and the add-drop ring filter.
 """
 
 from __future__ import annotations
@@ -10,13 +10,15 @@ import numpy as np
 
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.stages import Filter, TransferCurve
+from linkelf.core.signal.optical.microring import (RingRates, add_drop_rates, micro_ring_new, micro_ring_read,
+                                                   ring_add_drop_transmission)
 from linkelf.core.signal.optical.polarization import rotation_jones
 from linkelf.core.signal.optical.reflections import round_trip_delay_s
 from linkelf.core.types import Chunk, SettingUpdate, TimeBase
 from linkelf.blocks.optical.common import (_OpticalPower, _PowerReport, _apply_2x2, _check_grid, _field_chunk,
                                            _phase_setting)
 
-__all__ = ["Coupler", "OpticalAttenuator", "ReflectionPair", "Reflections"]
+__all__ = ["Coupler", "OpticalAttenuator", "ReflectionPair", "Reflections", "RingFilter"]
 
 
 @dataclass
@@ -118,20 +120,47 @@ class Coupler(_OpticalPower, Block):
 class OpticalAttenuator(_OpticalPower, Block):
     """A loss on the field: every component scaled by 10^(-loss_db / 20).
 
+    A step in the loss: from UI ``step_ui`` of the run on (sample ``step_ui`` M of the field that
+    reaches the block, the run's own time), the loss is ``loss_db + step_db``, as a test's variable attenuator moved at that instant;
+    before it, ``loss_db``. A receiver that acquires its clock at its operating power and keeps its loop's coefficients as the power
+    falls is counted this way: the loop pulls in before the step, the count after it. The step is instantaneous: whatever follows the
+    block (a reflection's copies, an AC coupling, a loop) settles from it as it would. A stepped attenuator has no linear view (one
+    loss would misstate the run either side of the step), so the statistical engine refuses a link that holds one, naming it, and
+    :func:`~linkelf.system.lower.lower` does too; the time-domain engine runs it.
+
     Parameters
     ----------
     name : str
     loss_db : float, default 0
         Power loss in dB, 0 or more.
+    step_ui : int, optional
+        The UI of the run from which the loss is ``loss_db + step_db``; None, the default: no step, the loss constant (the block as
+        before the decision, to the bit).
+    step_db : float, default 0
+        The loss's change at the step, dB: positive lowers the power. ``loss_db + step_db`` is 0 or more. Given only with
+        ``step_ui``.
+
+    Raises
+    ------
+    ValueError
+        A loss below 0 dB, before or after the step; a step's UI that is not a whole number of 0 or more; a ``step_db`` that is not
+        finite, or not 0 with no ``step_ui``.
 
     Examples
     --------
     >>> OpticalAttenuator("voa", 3.0).linear([0.0]).h.round(6).tolist()
     [(0.707946+0j)]
+    >>> tb = TimeBase(ui_s=1e-11, samples_per_ui=2)
+    >>> x = Chunk(np.ones(8, dtype=complex), 0, tb, "field", "sqrt(W)", carrier_hz=229e12)
+    >>> y = OpticalAttenuator("voa", 0.0, step_ui=2, step_db=20.0).process(x, None).out.values
+    >>> np.abs(y).round(6).tolist()
+    [1.0, 1.0, 1.0, 1.0, 0.1, 0.1, 0.1, 0.1]
     """
 
     name: str
     loss_db: float = 0.0
+    step_ui: int | None = None
+    step_db: float = 0.0
     views = frozenset({"linear", "process"})
     KNOBS = (Knob("loss_db", "value", "dB"),)
     input_kinds = frozenset({"field"})
@@ -142,16 +171,48 @@ class OpticalAttenuator(_OpticalPower, Block):
     def __post_init__(self):
         if self.loss_db < 0:
             raise ValueError(f"{self.name}: a loss is 0 dB or more")
+        if self.step_ui is None:
+            if self.step_db != 0:
+                raise ValueError(f"{self.name}: step_db {self.step_db!r} needs the UI of its step, step_ui")
+            return
+        if isinstance(self.step_ui, bool) or not isinstance(self.step_ui, (int, np.integer)) or int(self.step_ui) < 0:
+            raise ValueError(f"{self.name}: step_ui is a whole number of UI, 0 or more, not {self.step_ui!r}")
+        if not np.isfinite(float(self.step_db)):
+            raise ValueError(f"{self.name}: step_db is finite, not {self.step_db!r}")
+        if self.loss_db + self.step_db < 0:
+            raise ValueError(f"{self.name}: a loss is 0 dB or more, and after the step it is {self.loss_db + self.step_db:g} dB")
+        self.views = frozenset({"process"})                      # no one linear view: the loss steps
+
+    @property
+    def steps(self) -> bool:
+        """Whether its loss steps during the run (``step_ui`` given)."""
+        return self.step_ui is not None
 
     def stages(self) -> tuple:
+        if self.steps:                                           # a time-domain-only stage: the statistical engine refuses it
+            return Filter("loss_step", self.forward, h=None), TransferCurve.linear()
         return Filter("loss", self.forward, h=self._h), TransferCurve.linear()
 
     def _linear(self, f_hz) -> LinearView:
+        if self.steps:
+            raise NotImplementedError(f"{self.name}: its loss steps from {self.loss_db:g} dB to {self.loss_db + self.step_db:g} dB at UI "
+                                      f"{int(self.step_ui)}, so no one linear view describes it; the time-domain engine runs it")
         f_hz = np.asarray(f_hz, dtype=float)
         return LinearView(f_hz=f_hz, h=np.full(f_hz.shape, 10.0 ** (-self.loss_db / 20.0), dtype=complex), note="on the field")
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
-        y = _field_chunk(self.name, chunk).values * 10.0 ** (-self.loss_db / 20.0)
+        x = _field_chunk(self.name, chunk).values
+        if not self.steps:
+            y = x * 10.0 ** (-self.loss_db / 20.0)
+        else:                                                    # the loss before and from the step's sample
+            at = int(self.step_ui) * int(chunk.timebase.samples_per_ui) - int(chunk.start)
+            before, after = 10.0 ** (-self.loss_db / 20.0), 10.0 ** (-(self.loss_db + self.step_db) / 20.0)
+            if at <= 0:
+                y = x * after
+            elif at >= chunk.n:
+                y = x * before
+            else:
+                y = x * np.where(np.arange(chunk.n) < at, before, after)
         return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=chunk.n, observables=_PowerReport(y))
 
 
@@ -381,3 +442,179 @@ class Reflections(_OpticalPower, Block):
         y = self.main_transmission * y
         state["history"] = full[..., full.shape[-1] - longest:]
         return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=n, observables=_PowerReport(y))
+
+
+_PORTS = ("drop", "through")
+
+
+@dataclass
+class RingFilter(_OpticalPower, Block):
+    """An add-drop ring between two buses, a wavelength demultiplexer's filter: field in, the drop port's (or the through port's)
+    field out.
+
+    The ring couples to the input bus at 1/tau_e and to the drop bus at 1/tau_d, and loses 1/tau_l; its amplitude follows the
+    coupled-mode equation da/dt = (j w0 - 1/tau) a + kappa_e s_in, 1/tau = 1/tau_e + 1/tau_d + 1/tau_l, and the two ports carry
+    s_through = s_in - kappa_e a and s_drop = -kappa_d a, kappa = sqrt(2 / tau) of each coupling. It is the all-pass ring with the
+    drop coupling as one more loss (:func:`~linkelf.core.signal.optical.microring.micro_ring_read`, exact for a field held over each
+    sample, stable for any step, both ports read at the middle of each sample's hold), so
+    s_drop = sqrt(tau_e / tau_d) (s_through - s_in). In the steady state
+    (:func:`~linkelf.core.signal.optical.microring.ring_add_drop_transmission`) the drop passes 4 / (tau_e tau_d) / (1/tau^2 + w0^2)
+    of the power: (1 - Q_L / Q_i)^2 on resonance for equal couplings, and a neighbour df away is isolated by
+    10 log10(1 + (2 df / FWHM)^2) dB (B. E. Little et al., "Microring resonator channel dropping filters", J. Lightwave Technol.
+    15(6), 1997). The drop's loss on resonance follows from the linewidth and the intrinsic Q, not set beside them, so a wider
+    filter loses less and isolates less.
+
+    A ring's resonances repeat every free spectral range, and far from one the others add: with ``fsr_hz`` the steady state is the
+    ring of that round trip, every order (:func:`~linkelf.core.signal.optical.microring.ring_add_drop_transmission`), and a
+    neighbour df away is isolated by 10 log10(1 + 4 rho sin^2(pi df / FSR) / (1 - rho)^2) dB, rho = exp(-pi FWHM / FSR): 26.45 dB
+    at 1,200 GHz for 57.2 GHz and an FSR of 1.99 THz, where one resonance gives 32.5 dB and the nearest order alone 28.8 dB. In time
+    the block runs the resonance nearest the carrier, with its sign, and adds the other orders as their steady response at the
+    carrier (they are far wider than a lane's band from it), so a still field gives the exact ring.
+
+    The ring is linear in the field, so its curve is the identity; it filters the field's envelope about the
+    chunk's carrier, which a neighbour's lane, on a carrier of its own, sees at its own detuning (``resonance_hz``). The run's
+    first sample starts the ring in its steady state, and its amplitude is carried across chunks.
+
+    Parameters
+    ----------
+    name : str
+    timebase : TimeBase
+    linewidth_hz : float
+        FWHM of the resonance, Hz: f_res / Q_L, Q_L the loaded Q with both buses.
+    q_intrinsic : float, default inf
+        Q_i, the ring's own loss (an undoped filter ring's is tens of thousands; inf a lossless ring).
+    drop_share : float, default 0.5
+        The drop bus's share of the coupling 1/tau - 1/tau_l, in (0, 1): 0.5 equal couplings.
+    detuning_hz : float, default 0
+        f_res - f_carrier: the resonance's offset from the chunk's carrier, 0 a filter tuned to its lane.
+    resonance_hz : float, optional
+        f_res itself, in place of ``detuning_hz``: the detuning is then f_res - the chunk's carrier, for lanes on carriers of their
+        own through one filter.
+    port : {"drop", "through"}, default "drop"
+        The port the block passes on.
+    fsr_hz : float, optional
+        The free spectral range, Hz, above the linewidth: the ring's other resonances taken (above). None: the one resonance.
+
+    Raises
+    ------
+    ValueError
+        A linewidth, Q or resonance not above 0, a share outside (0, 1), a linewidth no wider than the loss alone gives, both
+        ``detuning_hz`` and ``resonance_hz``, an unknown ``port``, an ``fsr_hz`` not finite or not above the linewidth; at a run, a
+        chunk that is not a field, a carrier that moves.
+
+    Notes
+    -----
+    Not modelled: in time, the other orders' own dynamics and the drop port's half round trip of delay (the orders' steady response
+    at the carrier is taken: within 26.6 GHz of the carrier, half a 53.125 GBd lane's band, that moves the response's magnitude by
+    under 0.11 dB at a neighbour 1,200 GHz away and under 0.011 dB within 13 GHz of a resonance, for 57.2 GHz and an FSR of 1.99
+    THz); backscatter's splitting of the resonance, a coupling that changes with wavelength, the ring's thermal drift and its
+    tuning (the filter is held where it is set), polarization (it filters every component alike).
+
+    Examples
+    --------
+    >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=32)
+    >>> demux = RingFilter("demux", tb, 57.2e9, q_intrinsic=40000.0)
+    >>> x = Chunk(np.full(64, np.sqrt(1e-3) + 0j), 0, tb, "field", "sqrt(W)", carrier_hz=228.8e12)
+    >>> round(float(10 * np.log10(np.abs(demux.process(x, None).out.values[-1]) ** 2 / 1e-3)), 4)    # the drop's loss, dB
+    -0.9151
+    >>> round(float(demux.isolation_db(400e9)), 4)                                                    # a neighbour 400 GHz away
+    22.936
+    >>> periodic = RingFilter("demux", tb, 57.2e9, q_intrinsic=40000.0, fsr_hz=1.99e12)              # every order
+    >>> np.round(periodic.isolation_db([400e9, 1200e9]), 2).tolist()
+    [22.35, 26.45]
+    """
+
+    name: str
+    timebase: TimeBase
+    linewidth_hz: float
+    q_intrinsic: float = np.inf
+    drop_share: float = 0.5
+    detuning_hz: float = 0.0
+    resonance_hz: float | None = None
+    port: str = "drop"
+    fsr_hz: float | None = None
+    views = frozenset({"process"})
+    KNOBS = (Knob("detuning_hz", "value", "Hz"),)
+    input_kinds = frozenset({"field"})
+    output_kind = "field"
+    input_domain = "field"
+    output_domain = "field"
+
+    def __post_init__(self):
+        if self.port not in _PORTS:
+            raise ValueError(f"{self.name}: port must be one of {_PORTS}")
+        if not 0.0 < float(self.drop_share) < 1.0:
+            raise ValueError(f"{self.name}: drop_share is the drop bus's share of the coupling, in (0, 1)")
+        if self.resonance_hz is not None:
+            if self.detuning_hz != 0.0:
+                raise ValueError(f"{self.name}: give detuning_hz or resonance_hz, not both")
+            if not 0 < float(self.resonance_hz) < np.inf:
+                raise ValueError(f"{self.name}: resonance_hz must be finite and above 0")
+        if not float(self.q_intrinsic) > 0:
+            raise ValueError(f"{self.name}: q_intrinsic must be above 0 (inf: a lossless ring)")
+        if self.fsr_hz is not None and not (np.isfinite(float(self.fsr_hz)) and float(self.fsr_hz) > float(self.linewidth_hz) > 0):
+            raise ValueError(f"{self.name}: fsr_hz must be finite and above the linewidth ({self.linewidth_hz!r} Hz), got {self.fsr_hz!r}")
+        try:                                     # the loss against the linewidth is checked here with f_res given, else at a run
+            add_drop_rates(self.linewidth_hz, 1.0 if self.resonance_hz is None else self.resonance_hz,
+                           q_intrinsic=self.q_intrinsic if self.resonance_hz is not None else np.inf, drop_share=self.drop_share)
+        except ValueError as err:
+            raise ValueError(f"{self.name}: {err}") from err
+
+    def detuning(self, carrier_hz) -> float:
+        """f_res - f_carrier for a field on ``carrier_hz``, Hz."""
+        if self.resonance_hz is None:
+            return float(self.detuning_hz)
+        return float(self.resonance_hz) - float(carrier_hz)
+
+    def rates(self, carrier_hz):
+        """The ring's rates (:func:`~linkelf.core.signal.optical.microring.add_drop_rates`), its loss at its resonance."""
+        f_res = float(carrier_hz) + self.detuning(carrier_hz)
+        try:
+            return add_drop_rates(self.linewidth_hz, f_res, q_intrinsic=self.q_intrinsic, drop_share=self.drop_share)
+        except ValueError as err:
+            raise ValueError(f"{self.name}: {err}") from err
+
+    def transmission(self, carrier_hz, offset_hz=0.0):
+        """The port's steady field transmission for light ``offset_hz`` above the carrier (an array as given)."""
+        through, drop = ring_add_drop_transmission(self.detuning(carrier_hz) - np.asarray(offset_hz, dtype=float), self.rates(carrier_hz),
+                                                   fsr_hz=self.fsr_hz)
+        return drop if self.port == "drop" else through
+
+    def isolation_db(self, spacing_hz) -> np.ndarray:
+        """The drop's isolation of a neighbour ``spacing_hz`` from the resonance, dB: 10 log10(1 + (2 df / FWHM)^2) for one
+        resonance; with ``fsr_hz``, every order, 10 log10(1 + 4 rho sin^2(pi df / FSR) / (1 - rho)^2), rho = exp(-pi FWHM / FSR)."""
+        df = np.asarray(spacing_hz, dtype=float)
+        if self.fsr_hz is None:
+            return 10.0 * np.log10(1.0 + (2.0 * df / float(self.linewidth_hz)) ** 2)
+        rho = np.exp(-np.pi * float(self.linewidth_hz) / float(self.fsr_hz))
+        return 10.0 * np.log10(1.0 + 4.0 * rho * np.sin(np.pi * df / float(self.fsr_hz)) ** 2 / (1.0 - rho) ** 2)
+
+    def stages(self) -> tuple:
+        return Filter("resonator", self.forward), TransferCurve.linear()
+
+    def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        x = _field_chunk(self.name, chunk).values
+        state = dict(state) if state is not None else {"ring": None, "carrier_hz": None}
+        if state["ring"] is None:
+            r = self.rates(chunk.carrier_hz)
+            state["ring"] = micro_ring_new(1 / self.timebase.dt_s, RingRates(r.input_per_s, r.drop_per_s + r.loss_per_s))
+            state["carrier_hz"] = chunk.carrier_hz
+        elif chunk.carrier_hz != state["carrier_hz"]:
+            raise ValueError(f"{self.name}: the carrier moved from {state['carrier_hz']:g} Hz to {chunk.carrier_hz:g} Hz")
+        detuning, sign = self.detuning(chunk.carrier_hz), 1.0
+        if self.fsr_hz is not None:                            # the order nearest the carrier, with its sign on the drop
+            order = int(np.round(detuning / float(self.fsr_hz)))
+            detuning, sign = detuning - order * float(self.fsr_hz), (-1.0) ** order
+        y, state["ring"] = micro_ring_read(state["ring"], x, detuning)
+        r = self.rates(chunk.carrier_hz)
+        if self.port == "drop":
+            y = sign * np.sqrt(r.drop_per_s / r.input_per_s) * (y - x)
+        if self.fsr_hz is not None:                            # the other orders: their steady response at the carrier
+            t1, d1 = ring_add_drop_transmission(detuning, r)
+            t, d = ring_add_drop_transmission(self.detuning(chunk.carrier_hz), r, fsr_hz=self.fsr_hz)
+            y = y + (complex(d) - sign * complex(d1) if self.port == "drop" else complex(t) - complex(t1)) * x
+        return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=chunk.n, observables=_PowerReport(y))
+
+    def init_state(self, timebase: TimeBase, rng: np.random.Generator):
+        _check_grid(self.name, self.timebase, timebase)
+        return {"ring": None, "carrier_hz": None}

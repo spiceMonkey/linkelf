@@ -80,6 +80,7 @@ from linkelf.core.analysis.channel_fom import loss_db_at
 from linkelf.core.analysis.loss_fits import loss_limit_db
 from linkelf.core.analysis.sensitivity import LevelSearch, search_lowest_level
 from linkelf.core.types import Stimulus
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Optimizer, Result
 from linkelf.engines.timedomain.objective import Check
 from linkelf.engines.timedomain.symbols import pattern_period
@@ -278,6 +279,7 @@ def amplitude_channel(profile, cls=None, *, network: Network | None = None, leng
 
 # ------------------------------------------------------------------ the amplitude
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _observed(p: Profile, tx: PamTransmitter, pattern_reps: int, seed: int, engine) -> tuple:
     ip = JT.interference_profile(p)
     tp = tx_characterization_profile(str(ip.value("tx_characterization_profile")))
@@ -502,7 +504,7 @@ def amplitude_tolerance_link(setup: AmplitudeSetup, *, receiver: Link | None = N
     rx = JT._shift_phases(rx, shift)
     blocks.update(rx.blocks)
     return Link(blocks=blocks, through=tuple(through + list(rx.through)), aggressors=[], routes=list(rx.routes), adapters=dict(rx.adapters),
-                feeds=dict(rx.feeds))
+                feeds=dict(rx.feeds), feed_symbols=dict(rx.feed_symbols))
 
 
 @dataclass(frozen=True)
@@ -516,6 +518,7 @@ class AmplitudeToleranceRun(Result):
     links: Mapping[str, ConfiguredLink] = field(default_factory=dict)
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_amplitude_tolerance(setup: AmplitudeSetup, *, receiver: Link | None = None, transmitter: PamTransmitter | None = None,
                             training=None, precoding: bool = False, stimulus: Stimulus | None = None, n_symbols: int | None = None,
                             seed: int = 0, engine=None, profiles=(), pmd: str | None = None, confidence: float | None = None

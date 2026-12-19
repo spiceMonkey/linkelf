@@ -136,8 +136,7 @@ class Provenance:
 
     Each engine's run fills what it knows, and a field it does not fill keeps its default: a sheet's run (a
     :class:`~linkelf.engines.statistical.setup.SheetSetup`, or a sheet's link through :func:`~linkelf.system.run.run_system`) fills
-    most; a link's walk and the pattern path fill ``engine``, ``warnings``, ``linkelf_version`` and ``config`` (and the pattern
-    path ``methods``); the time domain fills its own. :func:`~linkelf.system.run.run_system` adds ``search``, and on a sheet's link
+    most; a link's walk fills ``engine``, ``warnings``, ``linkelf_version`` and ``config``; the time domain fills its own. :func:`~linkelf.system.run.run_system` adds ``search``, and on a sheet's link
     run with no search a warning for each block that held taps or a gain the run solved.
 
     Attributes
@@ -148,7 +147,7 @@ class Provenance:
         The names of the profiles the link was configured with, as :func:`~linkelf.system.config.configure` recorded them; on a
         sheet's run followed by the sheet's path: the config file :func:`~linkelf.engines.statistical.setup.sheet_setup` was given,
         or on a link :func:`~linkelf.system.lower.lower`'s ``config_file``, by default the sheet the profile was read from. Empty on
-        a walk and on the pattern path, whose ``config`` holds the names, and on a run of a link configured with no profile.
+        a walk, whose ``config`` holds the names, and on a run of a link configured with no profile.
     overrides : tuple of str
         The procedure overrides the profiles made, then the run's notes on how it ran: on a sheet's run the annex and its methods,
         the ADC chain, the switches toward the text of Annex 178A and the verification switches on; in the time domain its notes.
@@ -163,27 +162,28 @@ class Provenance:
     chunk_choice : {"auto", "given"} or None
         Whether the time domain chose its chunk or was given it. None for the statistical engine.
     exact : bool, default True
-        Whether the result does not depend on the chunk size. Every run today is exact.
+        Whether the result does not depend on the chunk size. Every run today is exact. Exact here is to
+        rounding, not to the bit: filters carry their state across chunks and overlap-save convolutions add in another order
+        with another chunk size, so samples agree to about 1e-12 of their size, and a decision that sits within that of a
+        threshold can fall the other way.
     limiting_loop : str or None
         In a time-domain run with loops between blocks, those loops, each with its update interval and latency in UI, which
         bound the chunk. None otherwise.
     validated_against : str
         What the engine is checked against, the engine's ``VALIDATED_AGAINST``. Filled by a sheet's run and by the time domain;
-        empty on a walk and on the pattern path.
+        empty on a walk.
     linkelf_version : str
         The installed package's version; empty in a source tree that is not installed.
     warnings : tuple of str
         Each a sentence on what the run could not do as asked, did by an approximation, or found doubtful, naming the block or the
         step. They are not raised as Python warnings: read them here. Empty when there is nothing to say.
     workers : int or None
-        The processes of a sheet's run's equalizer search. None where the run used no pool: a walk, the pattern path, the time
-        domain.
+        The processes of a sheet's run's equalizer search. None where the run used no pool: a walk, the time domain.
     annex : str
         The annex whose procedures the run used where the standards differ, the profile's or inferred from the sheet,
-        such as ``"93A"`` or ``"178A"``. Empty on a walk and on the pattern path, and in the time domain when the profiles name none.
+        such as ``"93A"`` or ``"178A"``. Empty on a walk, and in the time domain when the profiles name none.
     methods : tuple of (str, str)
-        Each procedure and the method it used, the annex's or the profile's choice; on the pattern path ``("nonlinear",
-        "patterns")`` and its window's method, on the linearized screen ``("nonlinear", "linearized")``. Empty on a walk.
+        Each procedure and the method it used, the annex's or the profile's choice. Empty on a walk.
     config : ConfigRecord or None
         How the link was configured (:class:`~linkelf.system.config.ConfigRecord`): the profiles' names, the annex and methods,
         the overrides, the changes made to the blocks and a digest. None when the run took no configured link (a setup made by
@@ -230,11 +230,11 @@ class Result:
         The run's results by name. The statistical engine's ``margin_db`` (the slicer margin at the detector error ratio) is a list,
         one per package case on a sheet's run and
         one on a walk, beside ``reports`` on a sheet's run and the pulses, the sampling instant (``cursor``) and the PDFs on a
-        walk, with the error ratios on the pattern path. The time domain's hold the counted ``errors``, ``ser`` and ``ber``, the
+        walk, with the error ratios where the walk reads levels side by side. The time domain's hold the counted ``errors``, ``ser`` and ``ber``, the
         decisions and the outputs it was asked to record.
     budget : mapping of str to float
         The noise terms at the slicer, RMS in V, by name: on a sheet's run those of the package case with the lowest
-        margin; on a walk and on the pattern path the terms it computed. Empty from the time domain, which counts errors instead, and
+        margin; on a walk the terms it computed. Empty from the time domain, which counts errors instead, and
         where a run reached no figure.
     provenance : Provenance or None, default None
         What the run records of itself (:class:`Provenance`). Every engine's run sets it.

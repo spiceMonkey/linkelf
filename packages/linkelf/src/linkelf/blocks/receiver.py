@@ -1,4 +1,4 @@
-"""Receiver blocks after the analog front end: the sampler (fixed phase or a CDR's phase, clock
+"""Receiver blocks after the analog front end: the analog FFE in the continuous-time path before the sampler (a tapped delay line), the sampler (fixed phase or a CDR's phase, clock
 jitter, an optional edge phase), the ADC (saturation and uniform quantization), the symbol-spaced FFE,
 the slicer with its DFE, the MLSE (Viterbi) detector that replaces the DFE, the clock and data
 recovery loop (a block of its own, off the through path, wired by the engine's closed-loop mode), and the decoder of a precoded lane
@@ -13,26 +13,39 @@ decides on the realized signal; its decisions are reported as the observable ``"
 from __future__ import annotations
 
 import dataclasses
+import math
+import os
+import warnings
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
+from scipy.signal import lfilter
+
 from linkelf.core.noise import jitter as NS
 from linkelf.core.signal.dsp.taps import check_banks, check_tap_mask, fir_sparse, fir_stream
-from linkelf.core.signal.dsp.adapt import fir_varying
-from linkelf.core.signal.ams.adc import adc_new, adc_quantize
-from linkelf.core.signal.dsp.cdr import cdr_chunk, cdr_new, cdr_timing
+from linkelf.core.signal.dsp.adapt import fir_varying, pulse_at_phase
+from linkelf.core.signal.ams.adc import AdcChunk, adc_levels, adc_new, adc_quantize
+from linkelf.core.signal.ams.converter import ConverterErrors, lane_index, lane_transform
 from linkelf.core.signal.dsp.viterbi import viterbi_chunk, viterbi_new
-from linkelf.core.noise.streams import jitter_new, noise_read
-from linkelf.core.signal.dsp.detection import DfeChunk, check_thresholds, dfe_chunk, dfe_new
+from linkelf.core.noise.devices import summer_noise_psd
+from linkelf.core.noise.streams import iid_noise_new, jitter_new, noise_read, noise_source_stream, slicer_offset_draw
+from linkelf.core.operators.convolution import overlap_save_chunk, overlap_save_init, overlap_save_plan
+from linkelf.core.signal.ams.analog_ffe import decision_delay_ui, delay_line, ffe_fir, noise_paths, tap_paths
+from linkelf.core.signal.ams.tap_dac import RealizedTaps, TapDac, tap_dac_realize
+from linkelf.core.signal.dsp.basis import FfeBasis
+from linkelf.core.signal.dsp.detection import Dfe, DfeChunk, check_thresholds, dfe_chunk, dfe_new
 from linkelf.core.signal.dsp.precoding import decode
-from linkelf.core.signal.ams.sampler import sampler_chunk, sampler_new
+from linkelf.core.signal.ams.sampler import offset_dfe_chunk, sampler_chunk, sampler_new, slicer_offsets, track_coefficients
 from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
+from linkelf.blocks.equalizer import TapEqualizer
 from linkelf.blocks.stages import Decision, Filter, Source, Stage
+from linkelf.warn import LinkElfWarning
 
-__all__ = ["Sampler", "AdcQuantizer", "SymbolFFE", "MlseDetector", "ClockRecovery", "DecisionFeedback", "RxPrecodingDecoder"]
+__all__ = ["Sampler", "AdcQuantizer", "SymbolFFE", "MlseDetector", "DecisionFeedback", "RxPrecodingDecoder", "AnalogFfe"]
 
 
 def _named(name, make, *args, **kwargs):
@@ -64,6 +77,32 @@ def _known_take(block, st, settings, first, n, delay):
     used = max(int(k[-1]) + 1 - st["known_start"], 0) if n else 0
     st.update(known=st["known"][used:], known_start=st["known_start"] + used)
     return out
+
+
+def _joined(head: ProcessResult, tail: ProcessResult) -> ProcessResult:
+    """Two stretches of one chunk, in order, as the one call over the chunk gives them: the outputs end to end, the
+    state the second's, the observables joined (an array's values end to end; a ``(first_ui, values)`` pair's values end to end from
+    the first's UI, or the one that has it). What a stretch fed back (``"fed"``) where only one reports it (a training schedule that
+    ends in the first) is the other's decisions, as one call reports it."""
+    if head.out.start + head.out.n != tail.out.start:
+        raise ValueError(f"the two stretches do not join: the first ends at {head.out.start + head.out.n}, the second starts at "
+                         f"{tail.out.start}")
+    obs = {}
+    for k in dict.fromkeys((*head.observables, *tail.observables)):
+        a, b = head.observables.get(k), tail.observables.get(k)
+        if k == "fed" and (a is None) != (b is None):                  # past its training a stretch feeds back its decisions
+            a = head.observables["symbols"] if a is None else a
+            b = tail.observables["symbols"] if b is None else b
+        if a is None or b is None:
+            obs[k] = a if b is None else b
+        elif isinstance(a, tuple):
+            if int(a[0]) + np.size(a[1]) != int(b[0]):
+                raise ValueError(f"the two stretches' {k!r} do not join: UI {int(a[0]) + np.size(a[1])} then {int(b[0])}")
+            obs[k] = (a[0], np.r_[np.asarray(a[1]), np.asarray(b[1])])
+        else:
+            obs[k] = np.r_[np.asarray(a), np.asarray(b)]
+    out = dataclasses.replace(head.out, values=np.r_[np.asarray(head.out.values), np.asarray(tail.out.values)])
+    return ProcessResult(out=out, state=tail.state, consumed=head.consumed + tail.consumed, observables=obs)
 
 
 def _held_new(n_taps):
@@ -98,7 +137,8 @@ class Sampler(Block):
     (the cursor sample of the pulse response). Clock jitter: random (rms) and dual-Dirac, in UI, and
     ``jitter_extra`` (declared levels, :mod:`linkelf.core.noise.jitter`: duty-cycle distortion,
     bounded uncorrelated, periodic tones, a frequency offset of the receiver's clock); the total offset
-    is clipped to +-``max_offset_ui`` (``observables["clipped"]`` counts the clipped UIs). The random and dual-Dirac jitter are the
+    is clipped to +-``max_offset_ui`` (``observables["clipped"]`` counts the clipped UIs, a UI whose edge sample's own offset, a
+    clock path's second row, is clipped among them). The random and dual-Dirac jitter are the
     lumped level, the specification's view, and ``jitter_extra`` and ``jitter_sources`` the mechanisms: both are supported and every
     level given is applied, so a dual-Dirac beside the mechanisms it lumps warns (Warns; :mod:`linkelf.core.noise.jitter`, "Two
     levels of jitter").
@@ -112,9 +152,11 @@ class Sampler(Block):
     ``jitter_sources``: shaped phase noise, timing :class:`~linkelf.core.types.NoiseSource` values (UI^2/Hz or
     UI, the one-sided PSD from 0 to f_baud / 2), realized at one value per UI
     (:func:`~linkelf.core.noise.streams.jitter_new`) on top of the rest. Each has its own seeded stream, so adding
-    one leaves the others as they were.
+    one leaves the others as they were. A table past f_baud / 2 is folded into the band, and two sources that hold one PLL's
+    oscillator supply are refused with a ValueError (:func:`~linkelf.core.noise.jitter.supply_counted_twice`).
 
-    ``timing_input=True``: the sampling phase comes from a CDR (:class:`ClockRecovery`), routed by the
+    ``timing_input=True``: the sampling phase comes from a CDR (:class:`~linkelf.blocks.clock.base.ClockRecovery`; where its clock path
+    skews the edge samples it hands out two rows, the data samples' offsets and the edge samples'), routed by the
     engine in closed-loop mode as ``SettingUpdate("timing", phases, apply_at_symbol=first_ui)``; the
     sampler emits a UI only once it has that UI's phase, and adds its own clock jitter to it. Without a
     CDR (the default) the phase is fixed, the simple form of the loop.
@@ -126,6 +168,26 @@ class Sampler(Block):
     ``observables["timing"]``, when the phase moves at all: ``(first_ui, offsets)``, the offsets taken in
     this call, in UI.
 
+    ``track_bandwidth_hz``: the track-and-hold's bandwidth, one value, or one per interleaved lane, UI k sampled by lane k mod M. Each
+    lane's sample is the waveform through its own pole (:func:`~linkelf.core.signal.ams.sampler.track_coefficients`), read at the
+    instant; None, the default, samples the waveform itself. Lanes of unequal bandwidth differ in gain and in delay at high frequency,
+    which no gain or skew setting corrects at every frequency. The statistical walk takes each lane's own pulse and noise. The edge
+    samples are the clock recovery's own comparators' and do not go through it.
+
+    ``offset_wrap=True``: the total offset wraps modulo one UI into [-1/2, 1/2) about ``phase_samples``, as a phase
+    rotator's phase does, instead of being clipped at +-``max_offset_ui``: a loop that runs away then slips cycles, its instant
+    sweeping through the eye, and does not freeze at the clip. UI k is always sampled within its own UI, so the decisions stay
+    paired with the symbols they were paired with before (a slip costs the errors of the instants near the crossing, as a checker
+    that re-synchronizes at once counts them, not a stream one symbol off). With ``edge_samples``, the edge sample of the UI in which
+    the offset wraps is out of order: it is taken half a UI before that UI's data sample, so
+    where the offset jumps from about +1/2 to about -1/2 it falls before the previous UI's data sample, not between the two data
+    samples; one bang-bang output per wrap is read on it (a dither about the wrap's point gives one per crossing, a small share of
+    a loop's updates). An edge row of its own (a clock path's second row) is
+    moved by the same whole UIs and clipped at ``max_offset_ui`` as before. ``observables["slips"]``: ``(first_ui, steps)``, per UI
+    the change in the whole UIs taken off the offset since the UI before (0, or +-1 where the instant crossed the point half a UI
+    from its phase; a dither about that point counts each crossing, where a clock recovery's lock report counts net slips with
+    hysteresis). ``max_offset_ui`` must then be 0.5 or more (the buffer holds the reach). False, the default: the clip, as before.
+
     Warns
     -----
     JitterDoubleCountWarning
@@ -133,7 +195,12 @@ class Sampler(Block):
         lumps (a duty-cycle distortion, a bounded jitter, periodic tones), naming the block, its A_DD and those sources: the lumped
         term may already hold them, and both are applied. Keep one level.
         A frequency offset, a spread spectrum and ``jitter_sources`` do not warn. A warning only: nothing is refused
-        and nothing applied changes.
+        and nothing applied changes. Also (:func:`~linkelf.core.noise.jitter.overlapping_inputs`): random jitter
+        beside a white or profile timing source, a dual-Dirac beside a timing spectrum, and two duty-cycle distortions, one warning
+        each.
+    JitterBandWarning
+        A timing source in ``jitter_sources`` runs past f_baud / 2 with variance above it, naming the source and the share
+        (:class:`~linkelf.core.noise.jitter.JitterBandWarning`): every engine folds it into the band.
     """
 
     name: str
@@ -147,16 +214,18 @@ class Sampler(Block):
     jitter_sources: tuple = ()
     timing_input: bool = False
     edge_samples: bool = False
+    offset_wrap: bool = False
+    track_bandwidth_hz: float | tuple | None = None
     views = frozenset({"linear", "process"})
     noise_dependent = False
     KNOBS = (Knob("phase_samples", "value", "samples"), Knob("jitter_rj_ui", "value", "UI"),
              Knob("jitter_dd_ui", "value", "UI"))
-    observables = frozenset({"clipped", "edges", "timing"})
+    observables = frozenset({"clipped", "edges", "slips", "timing"})
     output_kind = "samples"
     noise: tuple = field(init=False)
 
     def __post_init__(self):
-        from linkelf.blocks.transmitter import _extra_jitter_sources, _warn_two_levels
+        from linkelf.blocks.transmitter import _check_homes, _extra_jitter_sources, _warn_two_levels
 
         self.jitter_extra = tuple(self.jitter_extra)
         _warn_two_levels(self)                                     # the two levels of jitter: a warning only
@@ -167,6 +236,16 @@ class Sampler(Block):
                 raise ValueError(f"{self.name}: {src.source_id} is {src.quantity}; jitter sources are timing sources")
         if self.edge_samples and self.phase_samples < self.timebase.samples_per_ui / 2:
             raise ValueError(f"{self.name}: edge samples need phase_samples >= M / 2")
+        if self.offset_wrap and not float(self.max_offset_ui) >= 0.5:
+            raise ValueError(f"{self.name}: a wrapped offset reaches half a UI either way, so offset_wrap needs max_offset_ui >= 0.5, "
+                             f"not {self.max_offset_ui!r}")
+        if self.track_bandwidth_hz is not None:
+            if np.ndim(self.track_bandwidth_hz):
+                self.track_bandwidth_hz = tuple(float(b) for b in self.track_bandwidth_hz)
+            try:
+                self._track()
+            except ValueError as e:
+                raise ValueError(f"{self.name}: {e}") from None
         f_b = 1 / self.timebase.ui_s
         srcs = []
         if self.jitter_rj_ui:
@@ -177,10 +256,21 @@ class Sampler(Block):
                                            p=[0.5, 0.5]))
         srcs += _extra_jitter_sources(self.name, self.jitter_extra)
         self.noise = tuple(srcs) + self.jitter_sources
+        _check_homes(self)                                         # one home per jitter, the band rule
 
     @property
     def has_jitter(self) -> bool:
         return bool(self.jitter_rj_ui or self.jitter_dd_ui or self.jitter_extra or self.jitter_sources)
+
+    def _track(self) -> tuple:
+        """Each lane's track filter ``(b, a)``, one pair where the lanes are equal; empty with none."""
+        if self.track_bandwidth_hz is None:
+            return ()
+        rows = np.atleast_1d(np.asarray(self.track_bandwidth_hz, dtype=float))
+        if not rows.size:
+            raise ValueError("track_bandwidth_hz holds no value: give one, or one per lane, or None")
+        rows = rows[:1] if np.all(rows == rows[0]) else rows
+        return tuple(track_coefficients(b, self.timebase.samples_per_ui / self.timebase.ui_s) for b in rows)
 
     def quiet(self) -> "Sampler":
         """The same sampler with no clock jitter: it samples at its phase."""
@@ -207,6 +297,10 @@ class Sampler(Block):
         st["jitter"] = jitter_new(1 / timebase.ui_s, rng, rj_rms_ui=self.jitter_rj_ui, dd_ui=self.jitter_dd_ui,
                                   sources=self.jitter_sources, **NS.jitter_keywords(self.jitter_extra)) if self.has_jitter else None
         st["timing_next"] = 0
+        if self.track_bandwidth_hz is not None:                    # each lane's own pole, and the sampler that reads it
+            st["track"] = [(np.zeros(1), st["sampler"]) for _ in self._track()]
+        if self.offset_wrap:
+            st["wrap_ui"] = 0                                      # the whole UIs taken off the last UI's offset
         return st
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
@@ -214,27 +308,61 @@ class Sampler(Block):
             raise ValueError(f"{self.name} takes a waveform chunk")
         st = dict(state)
         tau = None
+        tau_e = None
         if self.timing_input:
-            given = [s for s in settings if s.name == "timing"]
-            tau = np.concatenate([np.asarray(s.value, dtype=float) for s in given]) if given else np.zeros(0)
+            given = [np.asarray(s.value, dtype=float) for s in settings if s.name == "timing"]
+            tau = np.concatenate([v[0] if v.ndim == 2 else v for v in given]) if given else np.zeros(0)
+            if any(v.ndim == 2 for v in given):                       # a second row: the edge samples' own
+                tau_e = np.concatenate([v[1] if v.ndim == 2 else v for v in given])
             if st["jitter"] is not None and tau.size:
                 st["jitter"], own = noise_read(st["jitter"], tau.size)
                 tau = tau + own
+                tau_e = None if tau_e is None else tau_e + own
         elif st["jitter"] is not None:
             # offsets for the UIs this waveform can complete (one per UI of input is always enough)
             n_new = int(np.ceil(chunk.n / self.timebase.samples_per_ui))
             st["jitter"], tau = noise_read(st["jitter"], n_new)
         observables = {}
-        if tau is not None:
+        if tau is not None and self.offset_wrap:                 # a rotator's phase: modulo one UI, each crossing a slip
+            whole = np.floor(tau + 0.5)
+            steps = np.diff(np.r_[float(st["wrap_ui"]), whole]).astype(np.int64)
+            if whole.size:
+                st["wrap_ui"] = int(whole[-1])
+            tau = tau - whole
+            clipped = 0
+            if tau_e is not None:                                 # an edge row of its own: the same whole UIs, then its clip
+                tau_e = tau_e - whole[:tau_e.size]
+                if st["edge"] is not None:
+                    clipped = int(np.count_nonzero(np.abs(tau_e) > self.max_offset_ui))
+            observables["clipped"] = clipped
+            observables["slips"] = (st["timing_next"], steps)
+            observables["timing"] = (st["timing_next"], tau)
+            st["timing_next"] += tau.size
+        elif tau is not None:
             clipped = int(np.count_nonzero(np.abs(tau) > self.max_offset_ui))
+            if tau_e is not None and st["edge"] is not None:     # an edge row of its own: its clipped UIs too
+                clipped += int(np.count_nonzero((np.abs(tau_e) > self.max_offset_ui) & ~(np.abs(tau[:tau_e.size]) > self.max_offset_ui)))
             tau = np.clip(tau, -self.max_offset_ui, self.max_offset_ui)
             observables["clipped"] = clipped
             observables["timing"] = (st["timing_next"], tau)
             st["timing_next"] += tau.size
-        r = sampler_chunk(st["sampler"], chunk.values, tau)
-        st["sampler"] = r.state
+        if "track" in st:
+            samples, states = None, []
+            for l, ((b, a), (z, sampler)) in enumerate(zip(self._track(), st["track"])):
+                y, z = lfilter(b, a, chunk.values, zi=z)
+                r = sampler_chunk(sampler, y, tau)
+                states.append((z, r.state))
+                samples = np.empty(r.samples.size) if samples is None else samples
+                mine = lane_index(r.first_ui, r.samples.size, len(st["track"])) == l
+                samples[mine] = r.samples[mine]
+            st["track"] = states
+            r = r._replace(samples=samples)
+        else:
+            r = sampler_chunk(st["sampler"], chunk.values, tau)
+            st["sampler"] = r.state
         if st["edge"] is not None:
-            e = sampler_chunk(st["edge"], chunk.values, tau)
+            te = tau if tau_e is None else np.clip(tau_e, -self.max_offset_ui, self.max_offset_ui)
+            e = sampler_chunk(st["edge"], chunk.values, te)
             st["edge"] = e.state
             observables["edges"] = (e.first_ui, e.samples)
         out = Chunk(r.samples, r.first_ui, chunk.timebase, "samples", chunk.unit)
@@ -256,21 +384,51 @@ class AdcQuantizer(Block):
     scale. The default 0 saturates at the full scale, the proposed text's one number. With a backoff the LSB and
     the quantization noise stay those of F, and the codes above the clip level go unused.
 
+    **An ideal quantizer, unless ``errors`` says otherwise.** The block rounds each sample to the nearest level of a uniform grid and
+    saturates: it has no nonlinearity (INL, DNL) and no interleaving spurs until ``errors`` gives them (below), no aperture jitter
+    (that is the :class:`Sampler`'s) and no noise of its own (a :class:`~linkelf.blocks.noise.NoiseAdder` of ``kind="samples"``
+    between the sampler and the ADC is its input-referred noise). ``n_bits`` is therefore
+    the number of bits of that ideal grid, not a measured effective number of bits: an ENOB from a converter's measured SINAD
+    counts every one of those impairments as if it were quantization, and it is stated for a full-scale sine, which a PAM
+    signal at the clip level is not. Giving a measured ENOB as ``n_bits`` stands for all of them by one uniform error of
+    LSB^2 / 12, the annex's reading (below); to see them apart, give the converter's resolution here, its static errors in ``errors``,
+    and its noise and jitter as their own sources. A fractional ``n_bits`` is taken as it is: the grid has LSB = 2 F / (2^N - 1), the same formula, so
+    its levels are not a whole number between -F and F, the outermost level lies up to half an LSB inside the full scale, and
+    a sample beyond it saturates there and counts as clipped.
+
     ``n_bits=None`` is a through (no ADC, and neither setting is used), so a run with and without the ADC
     can keep the same block names (and so the same seeded streams in every other block). Observable
     ``"clipped"``: the number of samples saturated at the clip level in the chunk. Linear view: a through
     with the uniform quantization noise as a flat source, LSB^2 / 12 at the symbol rate (178A-28, 178A-29), valid
-    while the input does not saturate. The statistical engine's walk of a linear link takes that source; its pattern path takes the
-    error by its own distribution, uniform on +-LSB / 2 per sample through the Rx FFE's taps, and leaves the source out (:mod:`~linkelf.engines.statistical.patterns`).
+    while the input does not saturate. The statistical engine's walk of a linear link takes that source; the time domain rounds each
+    sample to its codes.
 
-    **One converter**. One quantizer, with one full scale, clip level and level grid, takes every sample, at the
-    one sampling phase of the :class:`Sampler` before it. A time-interleaved ADC is not modelled and cannot be expressed: there is
-    no lane count, and no lane's own gain, offset, timing skew or bandwidth. P802.3dj D3.3 states the reference receiver's
-    converter as noise only: the noise-equivalent bits N_qb and the clipping probability P_qc of Table 178A-9 set a uniform
-    quantization noise (178A.1.7.6), and the annex names no interleaving, so ``n_bits`` stands for every impairment of the converter,
-    interleaving included, as a lower N_qb. The one stand-in for a two-way interleaver's timing skew is the sampler's
-    :class:`~linkelf.core.noise.jitter.DutyCycle` jitter level, the alternation of a half-rate clock: the time-domain engine draws
-    it, and the statistical walk leaves it out and says so in its warnings.
+    **A real converter's static errors**: ``errors``, a :class:`~linkelf.core.signal.ams.converter.ConverterErrors` (None, or one whose
+    errors are all zero: the ideal part, to the bit). Its M interleaved lanes take the samples in turn, the sample k by lane k mod M,
+    counted by the sample's own index. Each lane's gain and offset act at its input, ahead of the quantizer and its saturation:
+    the quantizer sees g x + o. The level errors move its decision thresholds, in LSB, 2^N - 1 of them on the mid-rise grid (2^N - 2 on
+    the mid-tread one, which has one level fewer) and the same on every lane or a row per lane; the code is the number of thresholds at
+    or below the sample, so a pair that has crossed reads as a thermometer code does. They need whole bits. The lanes' timing skew
+    and track bandwidth belong to the instant the sample is taken, so to the :class:`Sampler` (its ``jitter_extra`` and
+    ``track_bandwidth_hz``). Without bits there is no converter, and errors are refused.
+
+    In the statistical engine's walk each phase of the lanes has its own pulse and shift, and the error ratio is their mean. The level
+    errors enter by their variance, LSB^2 times their mean square, beside the LSB^2 / 12 of the steps (the exact mean-square error of an
+    input spread evenly over the range); the pattern they leave, the same error at the same voltage, only the time domain holds, and the
+    walk says so.
+
+    P802.3dj D3.3 states the reference receiver's converter as noise only: the noise-equivalent bits N_qb and the clipping
+    probability P_qc of Table 178A-9 set a uniform quantization noise (178A.1.7.6). The annex names no interleaving, so a reference
+    receiver's ``n_bits`` stands for every impairment of the converter, interleaving included, and takes no ``errors``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from linkelf.core.types import Chunk, TimeBase
+    >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
+    >>> adc = AdcQuantizer("adc", tb, n_bits=3, full_scale_v=0.35, errors=ConverterErrors(lanes=2, offset_v=(0.0, 0.1)))
+    >>> adc.forward(Chunk(np.array([0.04, 0.04, 0.04]), 1, tb, "samples"), None).out.values.round(3).tolist()     # lanes 1, 0, 1
+    [0.15, 0.05, 0.15]
     """
 
     name: str
@@ -279,6 +437,7 @@ class AdcQuantizer(Block):
     full_scale_v: float | None = None
     clip_backoff_db: float = 0.0
     mode: str = "mid-rise"
+    errors: ConverterErrors | None = None
     views = frozenset({"linear", "process"})
     noise_dependent = True
     KNOBS = (Knob("n_bits", "value", "bits"), Knob("full_scale_v", "value", "V"),
@@ -295,9 +454,41 @@ class AdcQuantizer(Block):
             raise ValueError(f"{self.name}: an ADC needs its full scale full_scale_v (+-volts at its input)")
         self.adc = None if self.n_bits is None else adc_new(self.n_bits, self.full_scale_v,
                                                             clip_backoff_db=self.clip_backoff_db, mode=self.mode)
+        if self.errors is not None and not isinstance(self.errors, ConverterErrors):
+            raise ValueError(f"{self.name}: errors is a ConverterErrors or None, not {type(self.errors).__name__}")
+        self._thresholds_v = None
+        square = 0.0
+        if self.errors is not None and not self.errors.none:
+            if self.adc is None:
+                raise ValueError(f"{self.name}: n_bits=None is no converter, and it was given a converter's errors: give it bits, or "
+                                 "errors=None")
+            if len(self.errors.inl_lsb) and np.any(np.asarray(self.errors.inl_lsb)):
+                if int(self.n_bits) != self.n_bits:
+                    raise ValueError(f"{self.name}: a threshold's error needs whole bits, not n_bits={self.n_bits:g}, whose levels are "
+                                     "not a converter's codes")
+                levels = adc_levels(self.adc)
+                inl = self.errors.inl_rows(levels.size - 1)
+                self._thresholds_v = np.sort((levels[1:] + levels[:-1]) / 2 + inl * self.adc.lsb_v, axis=1)
+                square = float(np.mean(inl ** 2))
         f_b = 1 / self.timebase.ui_s
         self.noise = () if self.adc is None else (NoiseSource.voltage(
-            f"{self.name}.quantization", f_hz=[0.0, f_b / 2], psd_v2_per_hz=[self.adc.lsb_v**2 / 12 / (f_b / 2)] * 2),)
+            f"{self.name}.quantization", f_hz=[0.0, f_b / 2],
+            psd_v2_per_hz=[(self.adc.lsb_v**2 / 12 + square * self.adc.lsb_v**2) / (f_b / 2)] * 2),)
+
+    def quantize(self, x, start: int) -> AdcChunk:
+        """The samples ``x``, the first of index ``start``, through their lanes and the quantizer: ``(y, clipped)``, as
+        :func:`~linkelf.core.signal.ams.adc.adc_quantize` gives them."""
+        if self.errors is None or self.errors.none:
+            return adc_quantize(self.adc, x)
+        x = lane_transform(x, start, self.errors)
+        if self._thresholds_v is None:
+            return adc_quantize(self.adc, x)
+        xc, levels = np.clip(x, -self.adc.clip_v, self.adc.clip_v), adc_levels(self.adc)
+        lane, y = lane_index(start, x.size, self.errors.lanes), np.empty(x.size)
+        for l in range(self.errors.lanes):
+            mine = lane == l
+            y[mine] = levels[np.searchsorted(self._thresholds_v[l], xc[mine], side="right")]
+        return AdcChunk(y, np.abs(x) > self.adc.clip_v)
 
     def stages(self) -> tuple:
         return (Source("quantization", declares=self.noise),                   # the linear view's; the code quantizes
@@ -316,13 +507,13 @@ class AdcQuantizer(Block):
             raise ValueError(f"{self.name} takes a samples chunk")
         if self.adc is None:
             return ProcessResult(out=chunk, state=state, consumed=chunk.n, observables={"clipped": 0})
-        q = adc_quantize(self.adc, chunk.values)
+        q = self.quantize(chunk.values, chunk.start)
         return ProcessResult(out=Chunk(q.y, chunk.start, chunk.timebase, "samples", chunk.unit), state=state,
                              consumed=chunk.n, observables={"clipped": int(np.count_nonzero(q.clipped))})
 
 
 @dataclass
-class SymbolFFE(Block):
+class SymbolFFE(TapEqualizer, Block):
     """Symbol-spaced FFE on samples, ``y[k] = sum_i c[i] x[k - i]``.
 
     The delay of the data is in the taps. ``cursor`` says which tap is the cursor and has no effect in the filter:
@@ -342,6 +533,10 @@ class SymbolFFE(Block):
     everything before the first bank. Given, the banks are used as they are; not given, there are none, and nothing
     selects them. A loop that drives this block keeps the zeros: ``tap_mask``, None with no banks,
     is what it reads. The cursor must be one of the taps that may be non-zero.
+
+    The equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`): the receiver's FFE (role ``"ffe"``) with
+    the ideal hardware's answers, its taps applied as asked and the ideal basis, so the same solve and adapter drive it and a
+    mixed-signal FFE alike.
     """
 
     name: str
@@ -352,6 +547,7 @@ class SymbolFFE(Block):
     floating_banks: tuple = ()
     n_fixed: int | None = None
     noise: tuple = ()
+    equalizer_role = "ffe"
     curve_slot = False                       # a DSP block lists no curve
     views = frozenset({"linear", "process"})
     noise_dependent = False
@@ -398,6 +594,321 @@ class SymbolFFE(Block):
                              consumed=chunk.n)
 
 
+#: the grid of an analog FFE's summer noise and the shaper that draws it in a time-domain run, as a CTLE's own noise has
+_SUMMER_NOISE_POINTS = (1 << 12) + 1
+_SUMMER_NOISE_FFT = 4096
+#: the frames a warning raised while a block is built skips, so that it names the caller's line
+_SKIP_FRAMES = (os.path.join(str(Path(__file__).parents[1]), ""), os.path.splitext(dataclasses.__file__)[0])
+
+
+def _dtft(fir: np.ndarray, f_hz, dt_s: float) -> np.ndarray:
+    """sum_k fir[k] exp(-j 2 pi f k dt) on ``f_hz``: over the non-zero taps, or by Horner's rule for a long FIR."""
+    f = np.asarray(f_hz, dtype=float)
+    nz = np.flatnonzero(fir)
+    if nz.size <= 64:
+        h = np.exp(-2j * np.pi * f.ravel()[:, None] * nz[None, :] * dt_s) @ fir[nz]
+    else:
+        h = np.polyval(fir[::-1].astype(complex), np.exp(-2j * np.pi * f.ravel() * dt_s))
+    return h.reshape(f.shape)
+
+
+@dataclass
+class AnalogFfe(TapEqualizer, Block):
+    """An FFE in the continuous-time path before the sampler: a tapped delay line whose taps are weighted and summed, at its system
+    level.
+
+    The signal enters a line of n - 1 delay cells; tap 0 takes the line's input and tap i cell i's output, each weighted by its
+    coefficient (``taps``, V/V) and summed, and the sum drives the sampler. Built with its defaults it is the ideal line, three taps a
+    UI apart (one before the cursor, the cursor, one after), and runs as the FIR on the waveform with the taps M samples apart, to the
+    bit: the same filter, the same code (``scipy.signal.lfilter``), as a :class:`~linkelf.blocks.fir.FIRBlock` holding that FIR. Its
+    system level is behavioural values, each defaulting to the ideal (no circuit is modelled for it, so it never runs
+    at ``"circuit"``), whose law is :mod:`~linkelf.core.signal.ams.analog_ffe`:
+
+    - ``tap_spacing_ui``: the cells' delay, one UI or a fraction of one (a fractionally spaced line);
+    - ``cell_bandwidth_hz``, ``cell_loss_db``, ``cell_delay_error_ui``: each cell's pole, loss and delay error, once for every cell
+      or once per cell. A cell's delay toward DC is the spacing plus its error, its pole's own delay included (what a cell measures);
+    - ``tap_dac``: the taps' DAC (:class:`~linkelf.core.signal.ams.tap_dac.TapDac`), its step and range: the block applies the taps
+      it realizes (:meth:`realized_taps`) in both views and reports both (:meth:`tap_report`);
+    - ``summer_bandwidth_hz``: the summer's pole, on the summed signal and on the summer's own noise;
+    - ``summer_noise_v_per_rthz``: the summer's input-referred white noise, through its pole
+      (:func:`~linkelf.core.noise.devices.summer_noise_psd`), drawn by the block in a time-domain run and declared at its output for a
+      statistical one; independent of the taps;
+    - the summer's linear range: the block's ``transfer_curve`` (:meth:`~linkelf.blocks.stages.TransferCurve.saturation`,
+      :meth:`~linkelf.blocks.stages.TransferCurve.compression`), on its output after the summer and its noise, as an amplifier's
+      output compression is. Not linear, the time domain runs it and the statistical engine refuses the link, naming this block.
+
+    Both engines run the same discrete line, one FIR on the waveform's grid (:func:`~linkelf.core.signal.ams.analog_ffe.ffe_fir`):
+    the time domain filters with it, by ``lfilter`` where the line is a sparse FIR and by overlap-save otherwise, and a statistical
+    walk takes it among the path's FIRs (:meth:`waveform_taps`); its linear view is that FIR's response. The cells' and the summer's
+    poles are the bilinear transform's at the grid's rate, a fraction of a sample of delay the cubic interpolation a sampler uses.
+
+    The equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`): a receiver's FFE (role ``"ffe"``). An
+    :class:`~linkelf.engines.adapters.EqualizerAdaptation` in Fixed mode sets its taps, given or solved; a solve with ``solve_on``
+    ``"hardware"`` (the default) solves on this block's basis (:meth:`tap_basis`): each tap's path read at the
+    sampler, the decided symbol where the cursor tap's path puts it, the line's input noise through each path. The ideal line's basis
+    is the ideal one (None), on which the solve is the solve as it was, to the bit. No Live loop drives it (its taps
+    come from a direct solve), so ``taps_input`` and ``floating_banks`` are refused. The cursor is where the decisions are, for a
+    solve; the delay of the decisions after the sampler is the time domain's delay search's, as for any delay before the sampler.
+
+    Parameters
+    ----------
+    name : str
+    timebase : TimeBase
+    taps : array_like, default (0.0, 1.0, 0.0)
+        The coefficients asked for, V/V, one per tap (one more than the cells).
+    cursor : int, default 1
+        The cursor tap.
+    tap_spacing_ui : float, default 1
+        The cells' delay, UI, above 0.
+    cell_bandwidth_hz : float or sequence of float, optional
+        Each cell's pole (one real pole), once for all or once per cell; None: none. Below the grid's half rate, and with its own
+        delay toward DC, 1 / (2 pi f), no longer than the cell's delay.
+    cell_loss_db : float or sequence of float, default 0
+        Each cell's loss, dB: tap i's path carries the losses of the cells before it.
+    cell_delay_error_ui : float or sequence of float, default 0
+        Each cell's delay error, UI.
+    tap_dac : TapDac, optional
+        The taps' DAC; None: the taps applied as asked.
+    summer_bandwidth_hz : float, optional
+        The summer's pole; None: none. Below the grid's half rate.
+    summer_noise_v_per_rthz : float, default 0
+        The summer's input-referred white noise density, V/sqrt(Hz); it needs ``summer_bandwidth_hz``.
+    taps_input : bool, default False
+        Kept for the equalizer contract's adapters, which set it False; True is refused.
+    floating_banks : tuple, default ()
+        Kept for the contract; a bank is refused.
+    bypass, transfer_curve, latency_samples : keyword only
+        As every block (:class:`~linkelf.blocks.base.Block`).
+
+    Raises
+    ------
+    ValueError
+        The cursor is not one of the taps; ``taps_input`` or a floating bank; a negative summer noise, or one with no summer pole; a
+        cell value neither one nor one per cell; a pole at or past the grid's half rate, or one whose own delay is longer than its
+        cell's, or a cell whose delay is not above 0; a tap delayed by a fraction of a sample under one sample (the grid's interpolation needs
+        the sample after it: more samples per UI); a tap DAC whose per-tap values are not one per tap (each naming the block). In a
+        run: a timebase other than the block's, or a chunk that is not a waveform.
+
+    Warns
+    -----
+    LinkElfWarning
+        A tap asked for outside the tap DAC's range, saturated at its end: once, when the block is built, naming the taps.
+
+    Examples
+    --------
+    The ideal line is the UI-spaced FIR on the waveform:
+
+    >>> from linkelf.core.types import TimeBase
+    >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=4)
+    >>> ffe = AnalogFfe("rx_ffe", tb, taps=(-0.1, 1.0, -0.25))
+    >>> ffe.equalizer_level, ffe.waveform_taps().tolist(), ffe.tap_basis() is None
+    ('ideal', [-0.1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -0.25], True)
+
+    Its system level: cells with a pole, a loss and a delay error, a summer with a pole and noise, and a 5-bit tap DAC:
+
+    >>> from linkelf.core.signal.ams.tap_dac import tap_dac
+    >>> sys_ = AnalogFfe("rx_ffe", TimeBase(ui_s=1 / 53.125e9, samples_per_ui=32), taps=(-0.1, 1.0, -0.25), cell_bandwidth_hz=80e9,
+    ...                  cell_loss_db=0.5, cell_delay_error_ui=(0.0, 0.03), summer_bandwidth_hz=60e9, summer_noise_v_per_rthz=2e-9,
+    ...                  tap_dac=tap_dac(5, 1.2))
+    >>> sys_.equalizer_level, sys_.realized_taps().round(4).tolist(), sys_.tap_report().codes.tolist()
+    ('system', [-0.08, 1.04, -0.24], [-1, 13, -3])
+    >>> [s.source_id for s in sys_.linear([1e9]).noise], round(float(abs(sys_.linear([0.0]).h[0])), 4)
+    (['rx_ffe.summer_noise'], 0.6879)
+    """
+
+    name: str
+    timebase: TimeBase
+    taps: np.ndarray = (0.0, 1.0, 0.0)
+    cursor: int = 1
+    tap_spacing_ui: float = 1.0
+    cell_bandwidth_hz: object = None
+    cell_loss_db: object = 0.0
+    cell_delay_error_ui: object = 0.0
+    tap_dac: TapDac | None = None
+    summer_bandwidth_hz: float | None = None
+    summer_noise_v_per_rthz: float = 0.0
+    taps_input: bool = False
+    floating_banks: tuple = ()
+    equalizer_role = "ffe"
+    views = frozenset({"linear", "process"})
+    noise_dependent = False
+    #: its process view draws its summer's noise (as a CTLE draws its own): a time-domain run takes it
+    realizes_noise = True
+    KNOBS = (Knob("taps", "taps"), Knob("cursor", "index"), Knob("tap_spacing_ui", "value", "UI"),
+             Knob("cell_bandwidth_hz", "value", "Hz"), Knob("cell_loss_db", "value", "dB"), Knob("cell_delay_error_ui", "value", "UI"),
+             Knob("summer_bandwidth_hz", "value", "Hz"), Knob("summer_noise_v_per_rthz", "value", "V/rtHz"))
+    input_kinds = frozenset({"waveform"})
+    output_kind = "waveform"
+    tap_mask: None = field(init=False, repr=False, default=None)
+
+    def __post_init__(self):
+        self.taps = np.atleast_1d(np.asarray(self.taps, dtype=float)).ravel()
+        n = self.taps.size
+        if not (isinstance(self.cursor, (int, np.integer)) and 0 <= int(self.cursor) < n):
+            raise ValueError(f"{self.name}: the cursor is one of its {n} taps, 0 to {n - 1}, not {self.cursor!r}")
+        if self.taps_input:
+            raise ValueError(f"{self.name}: an analog FFE takes its taps as given or from a fixed solve (no Live loop "
+                             "drives it); taps_input=True is not built")
+        if self.floating_banks:
+            raise ValueError(f"{self.name}: an analog FFE's taps are one delay line; floating banks are not built for it")
+        noise = float(self.summer_noise_v_per_rthz)
+        if not (math.isfinite(noise) and noise >= 0):
+            raise ValueError(f"{self.name}: the summer's noise density is 0 or more, not {self.summer_noise_v_per_rthz!r}")
+        if noise and self.summer_bandwidth_hz is None:
+            raise ValueError(f"{self.name}: the summer's noise is white at its input and band-limited by its pole: give "
+                             "summer_bandwidth_hz (a white noise up to the grid's half rate would change with the samples per UI)")
+        try:
+            self._line = delay_line(n, self.timebase.samples_per_ui, self.timebase.ui_s, spacing_ui=self.tap_spacing_ui,
+                                    cell_bandwidth_hz=self.cell_bandwidth_hz, cell_loss_db=self.cell_loss_db,
+                                    cell_delay_error_ui=self.cell_delay_error_ui, summer_bandwidth_hz=self.summer_bandwidth_hz)
+            report = None if self.tap_dac is None else tap_dac_realize(self.tap_dac, self.taps)
+        except ValueError as e:
+            raise ValueError(f"{self.name}: {e}") from None
+        if report is not None and np.any(report.clipped):
+            at = np.flatnonzero(report.clipped)
+            warnings.warn(f"{self.name}: tap{'s' if at.size > 1 else ''} {', '.join(str(int(i)) for i in at)} asked "
+                          f"{', '.join(f'{report.requested[i]:.6g}' for i in at)}, outside the tap DAC's range: applied "
+                          f"{', '.join(f'{report.taps[i]:.6g}' for i in at)}", LinkElfWarning, stacklevel=3,
+                          skip_file_prefixes=_SKIP_FRAMES)
+        self._paths = tap_paths(self._line)
+        self._fir = ffe_fir(self._paths, self.realized_taps())
+        self._plan = None if self._line.sparse else overlap_save_plan(self._fir)
+        if noise:
+            f = np.linspace(0.0, 0.5 / self.timebase.dt_s, _SUMMER_NOISE_POINTS)
+            psd = summer_noise_psd(f, noise, self.summer_bandwidth_hz, fs_hz=1.0 / self.timebase.dt_s)
+            self._noise = (NoiseSource.voltage(f"{self.name}.summer_noise", f_hz=f, psd_v2_per_hz=psd),)
+        else:
+            self._noise = ()
+
+    # the equalizer contract
+    def realized_taps(self, taps=None) -> np.ndarray:
+        """The taps the line applies for ``taps`` (None: its own): through its tap DAC, else as asked, to the bit.
+
+        Parameters
+        ----------
+        taps : array_like, optional
+
+        Returns
+        -------
+        numpy.ndarray
+        """
+        asked = np.asarray(self.taps if taps is None else taps, dtype=float)
+        return asked if self.tap_dac is None else tap_dac_realize(self.tap_dac, asked).taps
+
+    def tap_report(self) -> RealizedTaps:
+        """The taps asked for and applied: the tap DAC's codes and which requests saturated; with no DAC, the taps as asked, no codes
+        (None) and nothing saturated.
+
+        Returns
+        -------
+        RealizedTaps
+        """
+        if self.tap_dac is not None:
+            return tap_dac_realize(self.tap_dac, self.taps)
+        return RealizedTaps(self.taps.copy(), None, self.taps.copy(), np.zeros(self.taps.size, dtype=bool))
+
+    @property
+    def line_is_ideal(self) -> bool:
+        """Whether the delay line is the ideal one: UI-spaced, no pole, no loss and no delay error in any cell, no summer pole."""
+        line = self._line
+        return (line.spacing_ui == 1.0 and line.sparse and all(g == 1.0 for g in line.cell_gain)
+                and all(d == 1.0 for d in line.cell_delay_ui))
+
+    @property
+    def equalizer_level(self) -> str:
+        """``"off"`` bypassed; ``"ideal"`` with the ideal line, no tap DAC, no summer noise and no curve that is not linear; else
+        ``"system"``."""
+        if self.bypass:
+            return "off"
+        curved = self.transfer_curve is not None and not self.transfer_curve.is_linear
+        plain = self.tap_dac is None and not self.summer_noise_v_per_rthz and not curved
+        return "ideal" if self.line_is_ideal and plain else "system"
+
+    def tap_basis(self, pulse=None):
+        """What each tap does at the decision, for a solve (:class:`~linkelf.core.signal.dsp.basis.FfeBasis`): row i
+        the solve's pulse through tap i's path, read UI-spaced at the sampler's phase; the decided symbol the one the cursor tap's
+        path puts nearest the sampler's instant (:func:`~linkelf.core.signal.ams.analog_ffe.decision_delay_ui`); the line's input
+        noise through each path (:func:`~linkelf.core.signal.ams.analog_ffe.noise_paths`). The summer's noise is not in it: it does
+        not depend on the taps, so it does not move a solve. None for the ideal line (and bypassed): the ideal basis.
+
+        Parameters
+        ----------
+        pulse : SolvePulse
+            The pulse at the sampler's input with this block taken out
+            (:meth:`~linkelf.engines.adapters.EqualizerAdaptation.solve_pulse`); needed unless the line is ideal.
+
+        Returns
+        -------
+        FfeBasis or None
+
+        Raises
+        ------
+        ValueError
+            No pulse, or a pulse on another grid than the block's.
+        """
+        if self.bypass or self.line_is_ideal:
+            return None
+        m = self.timebase.samples_per_ui
+        if pulse is None:
+            raise ValueError(f"{self.name}: its basis puts the solve's pulse through each tap's path: give it (SolvePulse)")
+        if int(pulse.samples_per_ui) != m:
+            raise ValueError(f"{self.name}: the solve's pulse has {pulse.samples_per_ui} samples per UI, the block {m}")
+        n_g = int(pulse.n_p) + -(-max(p.size for p in self._paths) // m) + 2
+        rows = np.array([pulse_at_phase(np.convolve(np.asarray(pulse.pulse_v, dtype=float), p), m, pulse.phase_samples, n_g,
+                                        pulse.d_p, interp=pulse.interp) for p in self._paths])
+        return FfeBasis(rows, int(pulse.d_p) + decision_delay_ui(self._line, int(self.cursor)), noise_paths(self._paths, m))
+
+    def waveform_taps(self) -> np.ndarray:
+        """The line as one FIR on the waveform's grid, for the realized taps: what both engines run.
+
+        Returns
+        -------
+        numpy.ndarray
+        """
+        return self._fir
+
+    # the views
+    def quiet(self) -> "AnalogFfe":
+        """The same line with no summer noise; the same response and curve."""
+        return dataclasses.replace(self, summer_noise_v_per_rthz=0.0) if self._noise else self
+
+    def stages(self) -> tuple:
+        noise = (Source("noise", declares=self._noise),) if self._noise else ()      # drawn by its own code, at the summer's output
+        return (Filter("delay_line", self.forward, h=self._h), *noise, self.curve_stage())
+
+    def _linear(self, f_hz) -> LinearView:
+        f_hz = np.asarray(f_hz, dtype=float)
+        note = ("the taps M samples apart: periodic in the sample rate" if self._line.sparse else
+                "the delay line on the sample grid: its poles by the bilinear transform, a fraction of a sample by cubic interpolation")
+        return LinearView(f_hz=f_hz, h=_dtft(self._fir, f_hz, self.timebase.dt_s), noise=self._noise, note=note)
+
+    def init_state(self, timebase: TimeBase, rng: np.random.Generator):
+        if timebase != self.timebase:
+            raise ValueError(f"{self.name}: built for {self.timebase}, run uses {timebase}")
+        state = np.zeros(max(self._fir.size - 1, 0)) if self._plan is None else overlap_save_init(self._plan)
+        if not self._noise:                                       # no noise: the filter's state alone, and nothing drawn (to the bit)
+            return state
+        return {"filter": state, "noise": noise_source_stream(self._noise[0], 1.0 / timebase.dt_s, rng, n_fft=_SUMMER_NOISE_FFT)}
+
+    def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        """The weighted taps summed through the summer, then the summer's noise; its curve, after, is the block's."""
+        if chunk.kind != "waveform":
+            raise ValueError(f"{self.name} takes a waveform chunk")
+        noisy = isinstance(state, dict)
+        filt = state["filter"] if noisy else state
+        if self._plan is None:
+            y, filt = lfilter(self._fir, [1.0], chunk.values, zi=filt)
+        else:
+            y, filt = overlap_save_chunk(chunk.values, self._plan, filt)
+        if not noisy:
+            return ProcessResult(out=Chunk(values=y, start=chunk.start, timebase=chunk.timebase, kind="waveform", unit=chunk.unit),
+                                 state=filt, consumed=chunk.n)
+        st = dict(state, filter=filt)
+        st["noise"], v = noise_read(st["noise"], np.size(y))
+        return ProcessResult(out=Chunk(values=y + v, start=chunk.start, timebase=chunk.timebase, kind="waveform", unit=chunk.unit),
+                             state=st, consumed=chunk.n)
+
+
 @dataclass
 class MlseDetector(Block):
     """Maximum-likelihood sequence detector (Viterbi, :mod:`linkelf.core.signal.dsp.viterbi`) on the Rx FFE output
@@ -408,11 +919,11 @@ class MlseDetector(Block):
     ``depth`` UI and start at ``out.start`` (the engine aligns them with the transmitted symbols). The
     last ``depth`` UIs of a run stay undecided.
 
-    A :class:`ClockRecovery` may observe it: the time-domain engine hands the loop each decision with its own
+    A :class:`~linkelf.blocks.clock.base.ClockRecovery` may observe it: the time-domain engine hands the loop each decision with its own
     input, at the UI the decision is made, and the input less the target's post-cursors times the decisions before it
     (:func:`~linkelf.core.signal.dsp.cdr.mlse_observer_chunk`), so its detector reads the target's error as it reads a DFE's slicer
     input; the loop's ``decision_delay_ui`` is ``depth`` plus the Rx FFE's cursor. While a loop with a training schedule trains
-    (:class:`ClockRecovery`'s ``train_ui``), the transmitted symbols stand for its decisions there, in the target's error
+    (:class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``train_ui``), the transmitted symbols stand for its decisions there, in the target's error
     too; its own decisions are unchanged. The statistical walk reads it as the MLSD
     reference receiver of IEEE P802.3dj D3.3 178A.1.10 (a draft): COM_DFE with its one tap as a DFE's, and the modification of
     Equation (178A-49) for its error events, in the ``"physical"`` noise definitions
@@ -455,232 +966,11 @@ class MlseDetector(Block):
         return ProcessResult(out=chunk, state=r.state, consumed=chunk.n, observables={"symbols": r.symbols})
 
 
-@dataclass
-class ClockRecovery(Block):
-    """Clock and data recovery: a loop block of its own (:mod:`linkelf.core.signal.dsp.cdr`), off the through path.
-
-    It observes the decision block (``observe``, default the last block of the through path):
-    its output (the slicer input) and its ``"symbols"``, plus the sampler's edge samples for a
-    bang-bang detector; every ``update_ui`` UI it updates the loop and sends the sampler its phase,
-    applied ``latency_ui`` UI after the update. The engine wires it in closed-loop mode from a route
-    ``link.add_route(cdr, sampler, "timing", latency_ui)`` to a ``Sampler(timing_input=True)``; the
-    route's latency is the CDR's (at least 1 UI, the link contract's positive latency). With no timing route the time domain does not
-    run it, in either mode, and says so; a walk takes it as wired, and the pattern path refuses it.
-
-    Process view: input a ``"samples"`` chunk (the observed slicer input) with ``settings``
-    ``SettingUpdate("symbols", decisions, apply_at_symbol=start)`` and, for ``detector="bb"``,
-    ``SettingUpdate("edges", values, apply_at_symbol=first_ui)``, and with ``train_ui`` the transmitted symbols as
-    ``SettingUpdate("known", symbols, apply_at_symbol=first_symbol)``, each continuing the last; output a ``"timing"`` chunk: the
-    phases (UI) of the UIs the loop has now decided, from the first not handed out before. Observable
-    ``"updates"``: rows ``(ui, error_ui, phase_ui, integral_ui)`` of the updates done. A decision of -1 is a UI with no decision
-    yet, which gives no detector output.
-
-    Observing a sequence detector (an :class:`MlseDetector`), whose decisions come ``depth`` UI after their inputs:
-    the engine hands the loop each decision with its own input at the UI the decision is made, and as the slicer input the target's
-    error, the input less the target's post-cursors times the decisions before it
-    (:func:`~linkelf.core.signal.dsp.cdr.mlse_observer_chunk`), so the Mueller-Muller detector locks where a DFE with the target's
-    taps does and a bang-bang detector pairs each decision with its own edge sample. The first ``depth`` UIs carry no decision. The
-    loop's decisions then reach it ``depth`` plus the cursors of the Rx FFEs before it UI after their samples, which the engines take
-    from the wiring (``decision_delay_ui``, below). The delay is in the loop, so any route latency runs; a faster loop shows it as a
-    higher peaking.
-
-    ``decision_delay_ui``: how many UI the decisions the loop reads reach it after their samples. None, the default: every engine
-    takes it from the wiring, as the sum of the cursors of the Rx FFEs (:class:`SymbolFFE`, a bypassed one delays
-    nothing) on the through path between the sampler and the observed block, plus the observed block's ``depth`` when it is a
-    sequence detector; the time-domain engine, its S-curve measurement, the statistical walk, the pattern path and the linearized
-    screen alike. A value given must be that one: every engine refuses another, naming the value needed. A bang-bang detector pairs
-    each decision with the edge sample of that many UI before; the linear model of the loop
-    (:func:`~linkelf.core.signal.dsp.cdr.jitter_transfer`) and the statistical engine take it as a delay in the loop; a
-    Mueller-Muller detector in the time domain reads each decision with its own slicer input, so nothing it computes depends on it.
-    Run by itself, outside an engine's closed loop, the block has no wiring and takes None as 0.
-
-    ``n_levels`` is the levels of the decisions it reads, its lane's transmitter's: :func:`~linkelf.system.config.configure` refuses
-    a link whose clock recovery and through path disagree.
-
-    ``pd_gain`` is a design value for scaling the gains, not a detector setting: it turns the mean detector
-    output into a phase error, so that ``kp`` and ``ki`` mean what :func:`~linkelf.core.signal.dsp.cdr.loop_gains`
-    designed. The tool :func:`linkelf.engines.timedomain.s_curve.measure_s_curve` supplies it, with the
-    lock point, from the link with the loop open, above the blocks; the
-    block holds no selection logic. A gain can still be given directly. The loop then runs at ``kp`` and ``ki`` times the
-    detector's own gain over ``pd_gain`` (the slope of its S-curve at the lock), so a ``pd_gain`` that is not that gain moves the
-    loop's bandwidth off its design, in every engine alike: the statistical engine takes the detector's gain from the pulse or the
-    patterns at the lock and the loop at those gains, as the time domain runs it.
-
-    ``start_ui``: a mode schedule for start-up: before this symbol index the loop sees no
-    detector output, so it holds ``phase0_ui``. The updates keep their schedule.
-
-    ``freeze_ui``: a mode schedule as for the other loops: Live until that symbol index, then Fixed at
-    the phase reached, not the ideal one. The updates keep their schedule and change nothing, and the integral
-    holds too, so a frozen loop no longer tracks a frequency offset.
-
-    Acquisition: the loop starts at ``phase0_ui`` with no integral, so under a frequency offset of the sampler's clock a
-    second-order loop pulls in with a phase transient while its integral builds. A transient past half a UI slips a cycle: the
-    detector's curve repeats each UI, so past that point it pulls toward the next symbol and its integral turns the other way, and a
-    loop that does not catch the next lock point runs off, its offset then held at the sampler's reach (``max_offset_ui``, whose
-    clipped UIs the engine warns of). Whether a pull-in holds depends on the noise as well as on the loop and the offset: on the noisy
-    bang-bang validation link at 100 ppm some seeds slip within the first few thousand UI, and an interpolator's table error adds to
-    the transient, so its quadrature table slips at more seeds than an ideal interpolator. A run that measures the locked loop skips the pull-in and checks that
-    it held (its symbol errors, the clipped UIs).
-
-    Decision-directed, the loop reads the slicer's decisions, which a phase far from the lock point makes wrong: on the CDR validation's
-    PAM4 link the eye is closed 0.385 UI from the lock, where a Mueller-Muller loop started late takes about 2.3 times the time the
-    loop driven by its detector's mean takes (1,521 against 657 UI); started early it
-    runs off, its offset held at the sampler's reach, and so does a bang-bang loop started late.
-
-    ``train_ui``: a training schedule. Until this symbol index the detector reads the transmitted symbols in place of the
-    decisions, as a receiver reads a link's training pattern, and from it the decisions; the updates keep their schedule, and the
-    decisions the run counts are the slicer's throughout. None, the default: no training, decision-directed from the start. The
-    symbol of the observed UI k is symbol k - ``known_delay_ui``; None, the default: the engine sets it to the delay of the decisions
-    the loop reads, as the wiring gives it (``decision_delay_ui`` above: the cursors of the Rx FFEs between the sampler and the
-    observed block, a bypassed one delaying nothing, and on a sequence detector its ``depth`` as well), as a data-aided DFE's feedback
-    is aligned. A value may be given,
-    below 0 too: where the sampler's ``phase_samples`` is past
-    the link's own delay, its UIs decide later symbols (the run's ``delay_ui`` is below 0), and the loop reads the symbol of a UI only
-    once the sampler has taken that UI, so it has been sent; a symbol that has not been given is refused. A run whose count pairs the
-    decisions with other symbols than the schedule read warns, naming the value to give. On a sequence detector the engine takes the
-    target's error with the transmitted symbols too while the loop trains. Refused: a transmitter that precodes (the slicer then decides
-    other symbols than those sent). From 0.385 UI on the validation link a trained loop locks in its model's time, where the
-    decision-directed one does not.
-
-    The Mueller-Muller detector reads the slicer input, and a decision-directed DFE fed wrong decisions while the eye is closed changes
-    it: give the DFE the same schedule (:class:`DecisionFeedback`'s ``train_ui``) and the loop reads, while it trains, the slicer input
-    of correct decisions, the curve the model takes (:func:`~linkelf.engines.timedomain.s_curve.measure_s_curve` with ``"known"``). A
-    bang-bang detector reads the edge samples and the levels alone, so a DFE's schedule changes nothing for it.
-
-    The statistical engine reads the loop at its lock: the walk, the pattern path and the linearized screen take its lock point and
-    its jitter transfer, steady state, and none reads its start (``phase0_ui``, ``start_ui``, ``train_ui``). A training schedule changes
-    only how a time-domain run reaches the lock, and how long its first UIs take. A Mueller-Muller loop is taken as the time domain
-    runs it: its lock is the falling zero of its detector's S-curve on what it reads, the slicer's input after the Rx
-    FFE and the DFE's first tap (the walk: the pulse through the Rx FFE's taps, read between its samples as the sampler reads a
-    waveform; the pattern path: the noiseless pass), every decision is read at that instant itself, between grid samples too, and the
-    loop runs at the detector's gain there over ``pd_gain``.
-
-    The phase interpolator: ``pi_steps_per_ui`` rounds the applied phase to its step (an integer or not), or
-    ``interpolator``, a :class:`~linkelf.core.signal.ams.phase_interpolator.PhaseInterpolator`, applies the phase of the code
-    the loop's phase rounds to, from its code-to-phase table: one lookup per update, the table indexed modulo its turn. Not both:
-    the interpolator holds its own resolution. The statistical engine counts what an ``interpolator`` adds at the sampling
-    instants (its table's tones under a frequency offset and its rounding, :func:`~linkelf.core.analysis.clock_path.interpolator_jitter`).
-    ``pi_steps_per_ui`` alone is an ideal interpolator of that step: the statistical engine counts its rounding for a Mueller-Muller
-    loop as for ``PhaseInterpolator(steps_per_ui=pi_steps_per_ui)`` (the step squared over 12 or over 6, no tones), and
-    a bang-bang loop holds it in its hunting, the loop's orbit with no drift, and under a drift in the loop's orbit under the drift,
-    which the walk runs with the interpolator looked up inside (:func:`~linkelf.core.analysis.clock_path.bb_orbit`).
-    A bang-bang loop's S-curve in the statistical engine is on the loop's own decisions, their error ratio at each offset.
-
-    No linear view: its linearized model is :func:`~linkelf.core.signal.dsp.cdr.jitter_transfer`, a transfer
-    on timing, not on the signal.
-    """
-
-    name: str
-    timebase: TimeBase
-    kp: float
-    ki: float = 0.0
-    detector: str = "mm"
-    update_ui: int = 16
-    latency_ui: int = 1
-    pd_gain: float = 1.0
-    n_levels: int = 4
-    phase0_ui: float = 0.0
-    pi_steps_per_ui: float | None = None
-    transitions: str = "symmetric"
-    decision_delay_ui: int | None = None
-    observe: str | None = None
-    start_ui: int = 0
-    freeze_ui: int | None = None
-    noise: tuple = ()
-    interpolator: object = None
-    train_ui: int | None = None
-    known_delay_ui: int | None = None
-    curve_slot = False                       # a DSP block lists no curve
-    views = frozenset({"process"})
-    noise_dependent = True
-    KNOBS = (Knob("kp", "value"), Knob("ki", "value"), Knob("update_ui", "value", "UI"),
-             Knob("latency_ui", "value", "UI"))
-    observables = frozenset({"updates"})
-    input_kinds = frozenset({"samples"})
-    output_kind = "timing"
-
-    def __post_init__(self):
-        if self.train_ui is not None and not (isinstance(self.train_ui, (int, np.integer)) and self.train_ui >= 0):
-            raise ValueError(f"{self.name}: train_ui is a symbol index, 0 or more, not {self.train_ui!r} (None: no training)")
-        if self.known_delay_ui is not None and not isinstance(self.known_delay_ui, (int, np.integer)):
-            raise ValueError(f"{self.name}: known_delay_ui is a whole number of UI, not {self.known_delay_ui!r}")
-        if self.interpolator is not None:
-            from linkelf.core.signal.ams.phase_interpolator import PhaseInterpolator
-
-            if not isinstance(self.interpolator, PhaseInterpolator):
-                raise TypeError(f"{self.name}: interpolator is a PhaseInterpolator, not {type(self.interpolator).__name__}")
-            if self.pi_steps_per_ui:
-                raise ValueError(f"{self.name}: give the resolution once: the interpolator holds its own, so pi_steps_per_ui is not "
-                                 "given with it")
-
-    def stages(self) -> tuple:
-        return (Decision("clock", self.forward, acts="clock"),)
-
-    def _linear(self, f_hz) -> LinearView:
-        raise NotImplementedError(f"{self.name}: a CDR has no linear view (see core.signal.dsp.cdr.jitter_transfer)")
-
-    def init_state(self, timebase: TimeBase, rng: np.random.Generator):
-        cdr = cdr_new(self.detector, kp=self.kp, ki=self.ki, update_ui=self.update_ui, latency_ui=self.latency_ui,
-                      pd_gain=self.pd_gain, n_levels=self.n_levels, phase0_ui=self.phase0_ui,
-                      pi_steps_per_ui=self.pi_steps_per_ui, transitions=self.transitions,
-                      decision_delay_ui=int(self.decision_delay_ui or 0), freeze_ui=self.freeze_ui,
-                      interpolator=self.interpolator)
-        if self.train_ui is None:
-            return cdr
-        return {"cdr": cdr, "known": np.zeros(0, np.int64), "known_start": 0}
-
-    def _trained(self, st, settings, first, sym):
-        """The symbols the detector reads for UIs ``first`` on: the transmitted ones before ``train_ui``, the decisions from it (only
-        the UIs before ``train_ui`` read a transmitted symbol)."""
-        if first >= self.train_ui:                                 # training is over: what still comes is not read
-            if st["known"].size:
-                st["known"] = np.zeros(0, np.int64)
-            return sym
-        n_t = min(int(self.train_ui) - int(first), sym.size)
-        return np.r_[_known_take(self.name, st, settings, first, n_t, int(self.known_delay_ui or 0)), sym[n_t:]]
-
-    def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
-        if chunk.kind != "samples":
-            raise ValueError(f"{self.name} takes the observed slicer input (a samples chunk)")
-        given = {s.name: s for s in settings}
-        trained = self.train_ui is not None
-        st = dict(state) if trained else None
-        if trained:
-            state = st["cdr"]
-            if not chunk.n and "known" in given:                    # symbols that come before their UIs: kept for them
-                self._trained(st, settings, chunk.start, np.zeros(0, np.int64))
-        updates = np.zeros((0, 4))
-        edges = given.get("edges")
-        if chunk.n or (edges is not None and np.size(edges.value)):
-            if chunk.n and "symbols" not in given:
-                raise ValueError(f"{self.name}: decisions come as SettingUpdate('symbols', ...)")
-            sym = np.asarray(given["symbols"].value) if "symbols" in given else np.zeros(0, np.int64)
-            if trained and chunk.n:
-                sym = self._trained(st, settings, chunk.start, np.asarray(sym, dtype=np.int64))
-            y, e = chunk.values, None if edges is None else edges.value
-            e_first = None if edges is None else edges.apply_at_symbol
-            delay = int(self.decision_delay_ui or 0)
-            if self.detector == "bb" and delay and e_first == 0:
-                # the first decisions belong to sampler UIs before 0, which have no edge
-                e, e_first = np.r_[np.full(delay, np.nan), e], -delay
-            if self.start_ui:                                         # NaN: no detector output (cdr_loop)
-                y = np.where(chunk.start + np.arange(chunk.n) < self.start_ui, np.nan, y)
-                if edges is not None:
-                    e = np.where(e_first + np.arange(np.size(e)) < self.start_ui, np.nan, e)
-            r = cdr_chunk(state, y, sym, chunk.start, e, e_first)
-            state, updates = r.state, r.updates
-        first, phases, state = cdr_timing(state)
-        out = Chunk(phases, first, chunk.timebase, "timing", "UI")
-        if trained:
-            st["cdr"], state = state, st
-        return ProcessResult(out=out, state=state, consumed=chunk.n, observables={"updates": updates})
-
-
 def wired_decision_delay(link, sampler: str, observe: str) -> int:
     """How many UI the decisions a clock recovery observes reach it after their samples, as the wiring gives it: the
     cursors of the Rx FFEs (:class:`SymbolFFE`; a bypassed one passes its input and delays nothing) on ``link``'s through path after the
     block ``sampler`` and before the block ``observe``, plus ``observe``'s ``depth`` when it is a sequence detector
-    (:class:`MlseDetector`). Every engine takes a :class:`ClockRecovery`'s ``decision_delay_ui`` from here when it is None, and refuses
+    (:class:`MlseDetector`). Every engine takes a :class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``decision_delay_ui`` from here when it is None, and refuses
     a given value that is not this one (:func:`decision_delay_refusal`).
 
     Examples
@@ -704,7 +994,7 @@ def wired_decision_delay(link, sampler: str, observe: str) -> int:
 def decision_delay_refusal(cdr, link, sampler: str, observe: str) -> str:
     """Why an engine refuses a clock recovery's declared ``decision_delay_ui``: "" when it is None or the wiring's
     (:func:`wired_decision_delay`), else what the decisions' delay is and the value to give. Each engine raises it as its own error
-    (a time-domain run a :class:`~linkelf.blocks.link.LinkError`, a walk and the pattern path a ``ValueError``).
+    (a time-domain run a :class:`~linkelf.blocks.link.LinkError`, a walk a ``ValueError``).
 
     Examples
     --------
@@ -712,9 +1002,10 @@ def decision_delay_refusal(cdr, link, sampler: str, observe: str) -> str:
     >>> tb = TimeBase(ui_s=1e-10, samples_per_ui=8)
     >>> link = Link.chain(Sampler("smp", tb, phase_samples=4), SymbolFFE("ffe", [0.1, 1.0], tb, cursor=1),
     ...                   DecisionFeedback("dfe", np.array([-1.0, 1.0]), tb))
-    >>> decision_delay_refusal(ClockRecovery("cdr", tb, kp=0.01), link, "smp", "dfe")
+    >>> from linkelf.blocks.clock import DigitalCdr
+    >>> decision_delay_refusal(DigitalCdr("cdr", tb, kp=0.01), link, "smp", "dfe")
     ''
-    >>> decision_delay_refusal(ClockRecovery("cdr", tb, kp=0.01, decision_delay_ui=0), link, "smp", "dfe")
+    >>> decision_delay_refusal(DigitalCdr("cdr", tb, kp=0.01, decision_delay_ui=0), link, "smp", "dfe")
     'the Rx FFE delays decisions by 1 UI; give the CDR decision_delay_ui=1'
     """
     if cdr.decision_delay_ui is None:
@@ -734,7 +1025,7 @@ def decision_delay_refusal(cdr, link, sampler: str, observe: str) -> str:
 
 
 @dataclass
-class DecisionFeedback(Block):
+class DecisionFeedback(TapEqualizer, Block):
     """Slicer with a DFE (no taps: a plain slicer), decision-directed unless told otherwise.
 
     ``levels_v``: slicer levels (``h0 * pam_levels(n)``); ``taps``: feedback relative to the cursor,
@@ -753,7 +1044,7 @@ class DecisionFeedback(Block):
     ``known_delay_ui``: the transmitted symbol of slicer UI k is symbol k - this, and UIs before the first
     symbol feed back nothing; default (the engine sets it): the delay of its decisions as the wiring gives it, the cursors of the Rx
     FFEs before this block that are not bypassed (a bypassed one passes its input and delays nothing, the rule a
-    :class:`ClockRecovery`'s ``decision_delay_ui`` follows). A run warns when the symbols it fed back are not those its decisions are
+    :class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``decision_delay_ui`` follows). A run warns when the symbols it fed back are not those its decisions are
     paired with, where a sampler's phase past the link's own delay makes the decisions lead their symbols (a delay below 0, which this
     cannot be), and when the lane's transmitter precodes the symbols, so that the slicer decides other symbols than those it is fed.
     ``observables["fed"]`` is what it fed back, symbols, -1 for nothing. This is also the feedback tap of the reference
@@ -764,7 +1055,7 @@ class DecisionFeedback(Block):
     ``train_ui``: a training schedule. Until this symbol index the feedback is the transmitted symbols, as with
     ``feedback="known"`` and at the same ``known_delay_ui``, and from it the decisions, the feedback's history carried across the
     switch; ``observables["fed"]`` is the symbols, then the decisions. None, the default: no schedule; with ``feedback="known"`` it
-    changes nothing. It is the pair of a :class:`ClockRecovery`'s ``train_ui``: given the same index, the loop's Mueller-Muller
+    changes nothing. It is the pair of a :class:`~linkelf.blocks.clock.base.ClockRecovery`'s ``train_ui``: given the same index, the loop's Mueller-Muller
     detector reads while it trains the slicer input of correct decisions, the curve its model takes, where the decisions a closed eye
     makes wrong would change it. Refused, as the loop's, on a lane whose transmitter precodes. The statistical engine reads the
     steady state and no schedule.
@@ -776,6 +1067,32 @@ class DecisionFeedback(Block):
     (:func:`~linkelf.core.signal.dsp.detection.check_thresholds`). None, the default: midway between ``levels_v``, today's
     numbers to the last bit. Set by hand, searched by an optimizer, or moved off the midpoints where the noise differs from level
     to level (:func:`~linkelf.core.signal.dsp.detection.balanced_thresholds`). The statistical engine reads them too.
+
+    The slicer's comparators (:mod:`linkelf.core.signal.ams.sampler`): an analog slicer is a comparator per
+    threshold in each of ``slicer_interleave`` interleaved groups (UI k to group k mod ``slicer_interleave``), each with its own
+    input-referred offset, which shifts its threshold. ``slicer_offsets_v`` gives them, a row per group and a column per threshold
+    (a measured die); or ``slicer_offset_rms_v`` draws them per run from the run's seed, Gaussian of that RMS before
+    calibration, and ``slicer_trim_lsb_v`` trims each draw to the nearest step of an offset DAC of that LSB, leaving the
+    calibration residual (:func:`~linkelf.core.noise.streams.slicer_offset_draw`). ``min_overdrive_v``: a comparator whose input
+    is within this of its shifted threshold resolves at random, a fair coin per UI from its own seeded stream. The decision is the
+    count of comparators that read high. Defaults (no offset, no overdrive): the slicer above to the last bit. A block with any of
+    them is a time-domain block: the statistical engine refuses it (it has no linear view) until the walk takes offsets per
+    group. Not with ``taps_input``.
+
+    The equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`): the decision feedback (role ``"dfe"``) with
+    the ideal hardware's answers, its taps applied as asked and the ideal basis (each tap cancels its own post-cursor). ``bypass``
+    is its plain slicer: a slicer has no through, so a DFE switched off keeps deciding with no taps (``taps``, ``floating_banks`` and
+    ``n_fixed`` cleared, ``bypass`` reading False, ``equalizer_level`` ``"off"``), the block every engine already reads as a slicer.
+
+    A step in the levels: from slicer UI ``levels_step_ui`` on, the levels are ``levels_after_v``
+    (rising, as many as ``levels_v``), as a receiver's level tracking follows a received power that a test's attenuator steps at that
+    UI (:class:`~linkelf.blocks.OpticalAttenuator`'s ``step_ui``); before it, ``levels_v``. The thresholds are ``thresholds_v`` either
+    side (each between its two levels in both sets), or with None the midpoints of each set. The feedback already given keeps the
+    levels it was given at, as the post-cursors of symbols received before the step keep their amplitude. The switch is at the slicer's
+    UI index, the run's own count: the few UIs the signal takes from the attenuator to the slicer are not counted. A block with a step
+    is a time-domain block (stage ``"slice_levels_step"``): the statistical engine and :func:`~linkelf.system.lower.lower` refuse it, as
+    a stepped attenuator, since one set of levels would misstate the run either side of the step. None, the default: no step, the
+    block as before, to the bit. Not with ``taps_input``.
     """
 
     name: str
@@ -790,6 +1107,14 @@ class DecisionFeedback(Block):
     noise: tuple = ()
     thresholds_v: tuple | None = None
     train_ui: int | None = None
+    slicer_offsets_v: tuple | None = field(default=None, kw_only=True)
+    slicer_interleave: int | None = field(default=None, kw_only=True)
+    slicer_offset_rms_v: float = field(default=0.0, kw_only=True)
+    slicer_trim_lsb_v: float | None = field(default=None, kw_only=True)
+    min_overdrive_v: float = field(default=0.0, kw_only=True)
+    levels_step_ui: int | None = field(default=None, kw_only=True)
+    levels_after_v: tuple | None = field(default=None, kw_only=True)
+    equalizer_role = "dfe"
     curve_slot = False                       # a DSP block lists no curve
     views = frozenset({"linear", "process"})
     noise_dependent = True
@@ -800,6 +1125,8 @@ class DecisionFeedback(Block):
     tap_mask: np.ndarray | None = field(init=False, repr=False)
 
     def __post_init__(self):
+        if self.bypass:                      # off: its plain slicer, a slicer having no through
+            self.taps, self.floating_banks, self.n_fixed, self.bypass = (), (), None, False
         if self.feedback not in ("decisions", "known"):
             raise ValueError(f"{self.name}: feedback must be 'decisions' or 'known'")
         if self.train_ui is not None and not (isinstance(self.train_ui, (int, np.integer)) and self.train_ui >= 0):
@@ -811,12 +1138,126 @@ class DecisionFeedback(Block):
         self.floating_banks, self.tap_mask = check_banks(self.taps, self.floating_banks, self.n_fixed, what=self.name)
         if self.thresholds_v is not None:
             self.thresholds_v = tuple(float(t) for t in _named(self.name, check_thresholds, self.thresholds_v, self.levels_v))
+        self._check_comparators()
+        self._check_levels_step()
+
+    def _check_levels_step(self):
+        """A step in the levels: ``levels_step_ui`` and ``levels_after_v`` together, the UI a whole number of 0 or more,
+        the levels after it rising and as many as ``levels_v``, the thresholds between them; a time-domain block then."""
+        if self.levels_step_ui is None:
+            if self.levels_after_v is not None:
+                raise ValueError(f"{self.name}: levels_after_v needs the slicer UI of its step, levels_step_ui")
+            return
+        if isinstance(self.levels_step_ui, bool) or not isinstance(self.levels_step_ui, (int, np.integer)) or int(self.levels_step_ui) < 0:
+            raise ValueError(f"{self.name}: levels_step_ui is a slicer UI, a whole number of 0 or more, not {self.levels_step_ui!r}")
+        if self.levels_after_v is None:
+            raise ValueError(f"{self.name}: a step in the levels at UI {int(self.levels_step_ui)} needs the levels after it, levels_after_v")
+        if self.taps_input:
+            raise ValueError(f"{self.name}: a step in the levels is not built with taps_input")
+        after = np.asarray(self.levels_after_v, dtype=float).ravel()
+        if after.size != np.size(self.levels_v):
+            raise ValueError(f"{self.name}: levels_after_v has {after.size} levels, levels_v {np.size(self.levels_v)}")
+        _named(self.name, dfe_new, (), after)                     # rising, as the slicer's levels are
+        if self.thresholds_v is not None:
+            _named(self.name, check_thresholds, self.thresholds_v, after)
+        self.levels_step_ui, self.levels_after_v = int(self.levels_step_ui), tuple(float(v) for v in after)
+        self.views = frozenset({"process"})                       # no one set of levels describes the run
+
+    @property
+    def levels_step(self) -> bool:
+        """Whether its levels step during the run (``levels_step_ui`` given)."""
+        return self.levels_step_ui is not None
+
+    def _levels_from(self, first_ui: int) -> np.ndarray:
+        """The levels of slicer UIs from ``first_ui`` on, in a stretch that does not cross the step: ``levels_after_v`` from the
+        step on, else ``levels_v``."""
+        if self.levels_step and int(first_ui) >= int(self.levels_step_ui):
+            return np.asarray(self.levels_after_v, dtype=float)
+        return np.asarray(self.levels_v, dtype=float)
+
+    def _levels_switched(self, state):
+        """The process state with the levels after the step: the slicer's state's levels and thresholds where it holds
+        them (the feedback's history keeps the levels it was given at); a state that holds no levels (the analog DFE's summer, which
+        reads :meth:`_levels_from`) unchanged. Switching twice is switching once."""
+        lv = np.asarray(self.levels_after_v, dtype=float)
+        th = None if self.thresholds_v is None else np.asarray(self.thresholds_v, dtype=float)
+        if isinstance(state, Dfe):
+            return state._replace(levels_v=lv, thresholds_v=th)
+        if isinstance(state, dict) and isinstance(state.get("dfe"), Dfe):
+            return {**state, "dfe": state["dfe"]._replace(levels_v=lv, thresholds_v=th)}
+        return state
+
+    @property
+    def comparators(self) -> bool:
+        """Whether its comparators carry offsets or a minimum overdrive: a time-domain slicer."""
+        return self.slicer_offsets_v is not None or self.slicer_offset_rms_v > 0.0 or self.min_overdrive_v > 0.0
+
+    def _check_comparators(self):
+        n_t = int(np.size(self.levels_v)) - 1
+        if self.slicer_offsets_v is not None:
+            if self.slicer_offset_rms_v > 0.0 or self.slicer_trim_lsb_v is not None:
+                raise ValueError(f"{self.name}: give the slicer's offsets (slicer_offsets_v) or draw them (slicer_offset_rms_v, "
+                                 "slicer_trim_lsb_v), not both")
+            o = _named(self.name, slicer_offsets, self.slicer_offsets_v, n_t).offsets_v
+            if self.slicer_interleave is not None and int(self.slicer_interleave) != o.shape[0]:
+                raise ValueError(f"{self.name}: slicer_offsets_v has {o.shape[0]} groups, slicer_interleave says {self.slicer_interleave}")
+            self.slicer_offsets_v = tuple(tuple(float(v) for v in row) for row in o)
+        if self.slicer_interleave is not None and not (isinstance(self.slicer_interleave, (int, np.integer)) and self.slicer_interleave >= 1):
+            raise ValueError(f"{self.name}: slicer_interleave is a count of slicer groups, 1 or more, not {self.slicer_interleave!r}")
+        if not (np.isfinite(self.slicer_offset_rms_v) and self.slicer_offset_rms_v >= 0.0):
+            raise ValueError(f"{self.name}: slicer_offset_rms_v must be 0 or more, not {self.slicer_offset_rms_v!r}")
+        if self.slicer_trim_lsb_v is not None and not (self.slicer_offset_rms_v > 0.0 and self.slicer_trim_lsb_v > 0.0):
+            raise ValueError(f"{self.name}: slicer_trim_lsb_v is the step that trims drawn offsets: above 0, with slicer_offset_rms_v above 0")
+        if not (np.isfinite(self.min_overdrive_v) and self.min_overdrive_v >= 0.0):
+            raise ValueError(f"{self.name}: min_overdrive_v must be 0 or more, not {self.min_overdrive_v!r}")
+        if self.comparators:
+            if self.taps_input:
+                raise ValueError(f"{self.name}: the slicer's comparators (offsets, overdrive) are not built with taps_input")
+            self.views = frozenset({"process"})
+
+    def _comparators_state(self, rng):
+        """The comparators of a run: their offsets, given or drawn from ``rng``, and the coins of a minimum overdrive."""
+        n_t = int(np.size(self.levels_v)) - 1
+        if self.slicer_offsets_v is not None:
+            o = self.slicer_offsets_v
+        else:
+            o = slicer_offset_draw(self.slicer_interleave or 1, n_t, self.slicer_offset_rms_v, rng, trim_lsb_v=self.slicer_trim_lsb_v)
+        coins = iid_noise_new([0.0, 1.0], [0.5, 0.5], rng) if self.min_overdrive_v > 0.0 else None
+        return {"offsets": slicer_offsets(o, n_t, min_overdrive_v=self.min_overdrive_v), "coins": coins}
+
+    def _decide(self, st, dfe, x, first, known=None, taps=None) -> DfeChunk:
+        """One stretch of the slicer and its feedback: :func:`~linkelf.core.signal.dsp.detection.dfe_chunk`, or with the
+        comparators' offsets :func:`~linkelf.core.signal.ams.sampler.offset_dfe_chunk` (its coins read from ``st``)."""
+        if not self.comparators:
+            return dfe_chunk(dfe, x, known_symbols=known, taps_ui=taps)
+        coins = None
+        if st["coins"] is not None:
+            n_t = int(np.size(self.levels_v)) - 1
+            st["coins"], coins = noise_read(st["coins"], int(np.size(x)) * n_t)
+        return offset_dfe_chunk(dfe, x, first, st["offsets"], coins=coins, known_symbols=known)
 
     def no_through(self) -> str:
         return "it makes the decisions"
 
+    def with_settings(self, **values) -> "DecisionFeedback":
+        """The same block with these knobs changed (:meth:`~linkelf.blocks.base.Block.with_settings`); ``bypass=True`` is its plain
+        slicer, with no taps, the knobs given with it set first."""
+        off = bool(values.pop("bypass", False))
+        b = super().with_settings(**values)
+        return dataclasses.replace(b, taps=(), floating_banks=(), n_fixed=None) if off else b
+
+    @property
+    def equalizer_level(self) -> str:
+        """``"off"`` with no taps (a plain slicer, or bypassed), ``"ideal"`` otherwise."""
+        return "ideal" if np.size(self.taps) else "off"
+
+    def _slice_stage(self) -> Decision:
+        """Its decision: ``"slice"``, or ``"slice_levels_step"`` where its levels step during the run, a stage only a
+        time-domain run takes."""
+        return Decision("slice_levels_step" if self.levels_step else "slice", self.forward, acts="slice")
+
     def stages(self) -> tuple:
-        return (Decision("slice", self.forward, acts="slice"),)
+        return (self._slice_stage(),)
 
     def _linear(self, f_hz) -> LinearView:
         f_hz = np.asarray(f_hz, dtype=float)
@@ -831,9 +1272,11 @@ class DecisionFeedback(Block):
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         dfe = _named(self.name, dfe_new, np.asarray(self.taps, dtype=float), self.levels_v, mask=self.tap_mask, thresholds_v=self.thresholds_v)
-        if not self.taps_input and self.feedback == "decisions" and not self.trains:
+        if not self.taps_input and self.feedback == "decisions" and not self.trains and not self.comparators:
             return dfe
         st = {"dfe": dfe, "known": np.zeros(0, np.int64), "known_start": 0}
+        if self.comparators:
+            st.update(self._comparators_state(rng))
         return {**st, **_held_new(dfe.taps.size)} if self.taps_input else st
 
     def _known(self, st, settings, first, n):
@@ -846,20 +1289,36 @@ class DecisionFeedback(Block):
         if first >= self.train_ui:                                 # training is over: what still comes is not read
             if st["known"].size:
                 st["known"] = np.zeros(0, np.int64)
-            r = dfe_chunk(st["dfe"], x, taps_ui=taps)
+            r = self._decide(st, st["dfe"], x, first, taps=taps)
             return r, r.symbols
         n_t = min(int(self.train_ui) - int(first), np.size(x))
         known = self._known(st, settings, first, n_t)
-        a = dfe_chunk(st["dfe"], x[:n_t], known_symbols=known, taps_ui=None if taps is None else taps[:, :n_t])
+        a = self._decide(st, st["dfe"], x[:n_t], first, known=known, taps=None if taps is None else taps[:, :n_t])
         if n_t == np.size(x):
             return a, known
-        b = dfe_chunk(a.state, x[n_t:], taps_ui=None if taps is None else taps[:, n_t:])
+        b = self._decide(st, a.state, x[n_t:], first + n_t, taps=None if taps is None else taps[:, n_t:])
         return DfeChunk(np.r_[a.slicer_in, b.slicer_in], np.r_[a.symbols, b.symbols], b.state), np.r_[known, b.symbols]
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        if not self.levels_step:
+            return self._forward(chunk, state, settings)
         if chunk.kind != "samples":
             raise ValueError(f"{self.name} takes a samples chunk")
-        if self.taps_input or self.feedback == "known" or self.trains:
+        at = int(self.levels_step_ui) - int(chunk.start)              # the step's place in this chunk
+        if at >= chunk.n:
+            return self._forward(chunk, state, settings)
+        if at <= 0:
+            return self._forward(chunk, self._levels_switched(state), settings)
+        head = self._forward(dataclasses.replace(chunk, values=chunk.values[:at]), state, settings)
+        tail = self._forward(dataclasses.replace(chunk, values=chunk.values[at:], start=int(chunk.start) + at),
+                             self._levels_switched(head.state), ())      # what the settings gave is held in the state already
+        return _joined(head, tail)
+
+    def _forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        """One stretch of the slicer at one set of levels (the levels its state holds)."""
+        if chunk.kind != "samples":
+            raise ValueError(f"{self.name} takes a samples chunk")
+        if self.taps_input or self.feedback == "known" or self.trains or self.comparators:
             st = dict(state)
             start, x, taps = _held_take(self.name, st, chunk, settings, self.tap_mask) if self.taps_input \
                 else (chunk.start, chunk.values, None)
@@ -867,7 +1326,7 @@ class DecisionFeedback(Block):
                 r, known = self._trained(st, settings, start, np.asarray(x, dtype=float), taps)
             else:
                 known = self._known(st, settings, start, np.size(x)) if self.feedback == "known" else None
-                r = dfe_chunk(st["dfe"], x, known_symbols=known, taps_ui=taps)
+                r = self._decide(st, st["dfe"], x, start, known=known, taps=taps)
             st["dfe"] = r.state
             observables = {"symbols": r.symbols}
             if self.taps_input:
@@ -965,3 +1424,12 @@ class RxPrecodingDecoder(Block):
             return ProcessResult(out=chunk, state=state, consumed=chunk.n, observables={"symbols": d})
         r = decode(d, n_levels=self.n_levels, state=state)
         return ProcessResult(out=chunk, state=r.state, consumed=chunk.n, observables={"symbols": r.symbols})
+
+
+def __getattr__(name):
+    """``ClockRecovery`` and ``DigitalCdr`` by their old address: they live in ``linkelf.blocks.clock``."""
+    if name in ("ClockRecovery", "DigitalCdr"):
+        from linkelf.blocks import clock
+
+        return getattr(clock, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

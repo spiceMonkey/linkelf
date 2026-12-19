@@ -29,6 +29,8 @@ linkelf.engines.statistical.walk
    walk_refusal
    moves_pulses
    stated_xt_phases
+   EdgeJitterSlopeWarning
+   ClockModelWarning
 
 Constants
 ---------

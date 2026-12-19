@@ -230,7 +230,7 @@ class TextSwitches:
 
     On, a switch follows the text there; off, it keeps the reference form, the engine's before the reading
     (:data:`TEXT_SWITCHES` gives the subclause and both forms). The defaults are what a run whose annex is ``"178A"``
-    takes in clean mode: every switch the text's way (for seven, which defaulted to False before it, for ``rx_ffe_banks_joint``, which defaulted to False until then), so the defaults equal
+    takes in clean mode: every switch the text's way (for seven, which defaulted to False before it, for ``rx_ffe_banks_joint``), so the defaults equal
     :meth:`all`. :meth:`none` is every switch off, which a run of any other annex takes (:func:`text_switches_default`); :meth:`all` is every switch on. A run takes them as ``text_switches`` (:func:`as_text_switches`); the statistical engine reads
     them from ``par.run.text_switches``, set only when one is on (unset, every switch is off).
 
@@ -250,7 +250,7 @@ class TextSwitches:
     clip_noise_dual_dirac: bool = True  #: 178A-31 (default the text's)
     final_clip_from_input_noise: bool = True  #: 178A.1.9.3, 178A-43, 178A-44 (default the text's)
     isi_with_solved_dfe: bool = True  #: 178A-42 (default the text's)
-    rx_ffe_banks_joint: bool = True  #: 178A.1.8.1 (default the text's; the reference form until then)
+    rx_ffe_banks_joint: bool = True  #: 178A.1.8.1 (default the text's)
     mlse_added_gaussian_noise: bool = True  #: 178A.1.10.1, 178A-52, 178A-53 (default the text's)
     mlse_whatever_der: bool = True  #: 178A.1.10, 178A-49 (default the text's)
     mlse_one_feedback_tap: bool = True  #: 178A.1.10 (default the text's)

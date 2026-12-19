@@ -20,7 +20,7 @@ run one, install LinkElf (:doc:`/guide/install`) and run the file with ``uv run 
 #. :doc:`Clock recovery and jitter </auto_examples/tutorials/plot_tutorial_4_clock_recovery>`: a bang-bang loop on the NRZ reference
    link, its lock and the jitter it leaves in each engine, its jitter transfer and its jitter tolerance.
 #. :doc:`An optical link </auto_examples/tutorials/plot_tutorial_5_optical_link>`: a laser, a modulator, fiber and a photodiode, why
-   the statistical engine takes such a link by its symbol patterns, how much light the receiver needs, and TDECQ.
+   such a link runs in the time domain, how much light the receiver needs, and TDECQ.
 #. :doc:`Judging a PMD </auto_examples/tutorials/plot_tutorial_6_judging_a_pmd>`: a PMD's requirements as data, the builders that
    judge them, a builder that refuses, and the compliance report of a transmitter that passes and of one that fails.
 #. :doc:`Your own design </auto_examples/tutorials/plot_tutorial_7_your_design>`: a design profile over a standard's, names and not

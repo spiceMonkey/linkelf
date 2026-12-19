@@ -22,7 +22,7 @@ UI k is sampled at
 
 with M samples per UI, p = ``phase_samples`` counted from the start of the run, and :math:`\tau_k` the offset in UI: the
 CDR's phase when there is one, plus this clock's random, dual-Dirac, ``jitter_extra`` and ``jitter_sources`` jitter, clipped to plus
-or minus ``max_offset_ui``. Between grid samples it interpolates, by a 4-point Lagrange cubic or linearly. An integer instant
+or minus ``max_offset_ui``, or with ``offset_wrap`` wrapped modulo one UI into [-1/2, 1/2). Between grid samples it interpolates, by a 4-point Lagrange cubic or linearly. An integer instant
 with no offset returns a grid sample exactly.
 
 **Two levels of jitter.** ``jitter_rj_ui`` and ``jitter_dd_ui`` are the lumped level, the specification's view; ``jitter_extra``
@@ -87,8 +87,8 @@ instant anywhere between samples, as a clock recovery's phase or the jitter spre
 :doc:`NoiseAdder <noise_adder>` give these to within 0.6 %, the spread of a variance read on 100,000 samples. The statistical
 engine takes a noise's whole variance at the decision (it reads the pulse between samples, not the noise), so on a link whose
 noise is white to half the sample rate the two engines differ by this factor: at half a sample, the time domain's noise RMS is
-0.80 of the walk's. A noise meant as white at the decision should be band-limited, flat to :math:`f_b / 2` or so,
-or given at the slicer, a ``"samples"`` adder.
+0.80 of the walk's. A noise meant as white at the decision should be band-limited, flat to :math:`f_b / 2` or so, or given at the
+slicer, a ``"samples"`` adder.
 
 The statistical engine fixes the sampling time by the Mueller-Mueller condition, Eq. (93A-25),
 :math:`h(t_s - T_b) = h(t_s + T_b) - h(t_s) b(1)`, read against the standard's text, or by a search. ``phase_samples`` is where
@@ -167,6 +167,19 @@ Knobs
      - ``False``
      - needed for ``detector="bb"``
      - A second phase half a UI before each data sample.
+   * - ``offset_wrap``
+     - —
+     - ``False``
+     - ``max_offset_ui`` at least 0.5
+     - The offset wraps modulo one UI into [-1/2, 1/2), as a phase rotator's does, in place of the clip: each UI is sampled within
+       its own UI, and a loop that runs away slips whole cycles, counted in ``observables["slips"]`` and the run's loop report
+       (``slips_ui``) with a warning. An edge row of its own takes the same whole UIs, then its clip.
+   * - ``track_bandwidth_hz``
+     - Hz
+     - ``None``
+     - between 0 and half the sample rate
+     - The track-and-hold's bandwidth, one pole: one value, or one per interleaved lane, UI k sampled by lane k mod M. None: no pole.
+       The statistical walk takes each lane's own pulse and noise. The edge samples do not go through it.
    * - ``noise``
      - —
      - derived
@@ -194,7 +207,8 @@ Engine views
 
 **Time-domain engine (process view).** A ``"waveform"`` chunk in, a ``"samples"`` chunk out, with ``out.start`` the first
 UI completed. Observables: ``"clipped"``, ``"timing"`` (``(first_ui, offsets)``) when the phase moves, and ``"edges"``
-(``(first_ui, values)``) with ``edge_samples``. With ``timing_input=True`` it emits a UI only once it has that UI's phase. A
+(``(first_ui, values)``) with ``edge_samples``; with ``offset_wrap``, ``"slips"`` (``(first_ui, steps)``, each UI's whole-UI step,
++1 or -1 where the offset crossed half a UI), which the engine gathers into a loop's ``slips_ui`` rows and a warning. With ``timing_input=True`` it emits a UI only once it has that UI's phase. A
 :class:`~linkelf.blocks.base.Probe` in ``record`` keeps ``"timing"`` and ``"edges"`` in ``values["observed"]``. Since
 ``phase_samples`` counts from the start of the run, a phase past the link's own delay makes UI k decide a later symbol than k: the
 run's ``delay_ui`` is then below 0 (decision k + ``delay_ui`` is that of symbol k), and the engine's count searches that far back
@@ -251,7 +265,7 @@ pulse at its own cursor. No engine calls it today; tests do.
      - On a link: tones through :math:`|1 - H|` into ``A_DD``; a duty-cycle distortion and a bounded jitter by the moved pulses:
        the sampling instant shifted, a duty-cycle distortion's two UIs as two eyes, the figure their mean error ratio,
        and at a bang-bang detector's edges a dual-Dirac standing for them (a warning where levels are read side by side, with a
-       sequence detector or on the pattern path); a drift with no clock recovery to follow it (a warning). On a sheet, refused
+       sequence detector); a drift with no clock recovery to follow it (a warning). On a sheet, refused
        when given.
    * - ``jitter_sources``
      - Adds to the offsets, each source on its own stream.
@@ -275,10 +289,12 @@ Driven by :doc:`ClockRecovery <clock_recovery>`, through ``link.add_route("cdr",
 
 - **Off**: no CDR. The clock is ideal at the nominal phase, plus any jitter it was given.
 - **Fixed**: ``phase_samples`` given, held, the simple form of the loop.
-- **Live**: ``timing_input=True`` and closed-loop mode. The sampler adds its own clock jitter to the CDR's phase.
+- **Live**: ``timing_input=True`` and closed-loop mode. The sampler adds its own clock jitter to the CDR's phase. A clock
+  recovery whose clock path skews its edge sampler (:doc:`DigitalCdr <digital_cdr>`'s ``clock_path``) hands a timing
+  of two rows, the data samples' and the edge samples'; the sampler's own jitter goes on both.
 
 There is no ``mode`` field: a CDR's mode is whether the block has one, and
-:attr:`~linkelf.blocks.receiver.ClockRecovery.start_ui` and :attr:`~linkelf.blocks.receiver.ClockRecovery.freeze_ui` are its
+:attr:`~linkelf.blocks.clock.digital.DigitalCdr.start_ui` and :attr:`~linkelf.blocks.clock.digital.DigitalCdr.freeze_ui` are its
 schedule.
 
 Relation to the standard
@@ -315,9 +331,9 @@ Not modelled
 The docstring has no list. From the code:
 
 - an aperture: a sample is an instant of the waveform, with no sampling filter or kickback;
-- timing skew and interleaving: one sampling phase takes every UI, and a
-  :class:`~linkelf.core.noise.jitter.DutyCycle` level, a half-rate clock's alternation, is the one stand-in for a two-way
-  interleaver's skew (the time domain draws it; the walk leaves it out and warns, :doc:`AdcQuantizer <adc_quantizer>`);
+- a lane's own random jitter: the lanes of an interleaved sampler differ in their timing
+  (:class:`~linkelf.core.noise.jitter.LaneSkew` in ``jitter_extra``, which both engines take) and in ``track_bandwidth_hz``, and share
+  the clock's jitter, which is the converter's aperture jitter;
 - jitter that depends on the signal;
 - phase noise above :math:`f_b / 2`, which a stream at one value per UI cannot hold: a spectrum stops there rather than folding;
 - a clock block that owns its spectrum: ``jitter_sources`` is given, not derived from a PLL (a PLL's output phase noise comes as a

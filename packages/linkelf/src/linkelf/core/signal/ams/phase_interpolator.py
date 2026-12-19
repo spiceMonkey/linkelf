@@ -160,7 +160,7 @@ def quadrature_peak() -> tuple:
     """Where the quadrature geometry's error peaks, in closed form: ``(x_low, x_high, error_deg)``.
 
     The error atan(x / (1 - x)) - x pi / 2 has its extremes where its slope 1 / (x^2 + (1 - x)^2) - pi / 2 is zero, at
-    x = (1 +- sqrt(4 / pi - 1)) / 2; the error there is +-4.075 degrees of the turn (T26).
+    x = (1 +- sqrt(4 / pi - 1)) / 2; the error there is +-4.075 degrees of the turn.
 
     Examples
     --------
@@ -281,23 +281,29 @@ class PhaseInterpolator:
     Parameters
     ----------
     steps_per_ui : float, optional
-        The resolution as steps per UI (an integer or not); or give ``step_ui``. Exactly one of the two.
+        The resolution as steps per UI (an integer or not); or give ``step_ui``, or ``bits`` with ``ui_per_turn``.
     step_ui : float, optional
         The step, UI.
     ui_per_turn : float, optional
-        The turn of the interpolator's input clock in UI (its period: 4 for a quarter-rate clock). Needed with a table, and for the
-        rotation tones; the codes per turn, ``steps_per_ui * ui_per_turn``, must then be a whole number.
+        The turn of the interpolator's input clock in UI (its period: 4 for a quarter-rate clock). Needed with a table, with
+        ``bits``, and for the rotation tones; the codes per turn, ``steps_per_ui * ui_per_turn``, must then be a whole number.
     table_ui : sequence of float, default ()
         The phase error of each code of a turn, codes 0 to N - 1, in UI; held about its mean. Empty: ideal.
     source : str, default ""
         Where the table came from, free text.
+    bits : int, optional
+        The resolution as a number of bits N: 2^N codes per turn of its clock, the step ``ui_per_turn / 2^N`` (a
+        7-bit interpolator on a clock of 4 UI per turn: 128 codes, 32 steps per UI). Beside ``steps_per_ui`` or ``step_ui`` it must
+        give the same step.
 
     Raises
     ------
     ValueError
-        Both or neither of the resolutions, one that is not positive and finite, a turn that is not positive or holds no whole
-        number of codes, a table without a turn or with other than one entry per code or a value that is not finite, or a table
-        that is not monotonic (a step of -1 LSB or less: the code where it fails is named).
+        Neither of the resolutions, both of ``steps_per_ui`` and ``step_ui``, one that is not positive and finite, ``bits`` that is
+        not a whole number of 1 or more, ``bits`` without ``ui_per_turn`` or beside a resolution that gives another step (both
+        named), a turn that is not positive or holds no whole number of codes, a table without a turn or with other than one entry
+        per code or a value that is not finite, or a table that is not monotonic (a step of -1 LSB or less: the code where it fails
+        is named).
 
     Examples
     --------
@@ -307,6 +313,9 @@ class PhaseInterpolator:
     0.3125
     >>> PhaseInterpolator(steps_per_ui=12.5, ui_per_turn=8).codes_per_turn    # 100 codes over 8 UI
     100
+    >>> pi7 = PhaseInterpolator(bits=7, ui_per_turn=4)                           # 128 codes over 4 UI: 32 steps per UI
+    >>> pi7.codes_per_turn, pi7.steps_per_ui, pi7.step_ui
+    (128, 32.0, 0.03125)
 
     A quadrature interpolator of 128 codes over 4 UI misses by up to 4.065 degrees of its turn at its codes (4.075 between them),
     0.0452 UI, 1.45 LSB:
@@ -322,9 +331,12 @@ class PhaseInterpolator:
     ui_per_turn: float | None = None
     table_ui: tuple = ()
     source: str = ""
+    bits: int | None = None
     _table: np.ndarray = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
+        if self.bits is not None:
+            self._from_bits()
         if (self.steps_per_ui is None) == (self.step_ui is None):
             raise ValueError("give the interpolator's resolution once: steps_per_ui or step_ui")
         if self.steps_per_ui is not None:
@@ -363,6 +375,26 @@ class PhaseInterpolator:
                                  f"{dnl[c]:.4g} LSB, not above -1)")
         object.__setattr__(self, "table_ui", tuple(float(v) for v in t))
         object.__setattr__(self, "_table", t)
+
+    def _from_bits(self):
+        """The step of ``bits`` over ``ui_per_turn``, set as ``step_ui``; refused beside another step."""
+        b = self.bits
+        if isinstance(b, bool) or not isinstance(b, (int, np.integer)) or int(b) < 1:
+            raise ValueError(f"bits is a whole number of 1 or more, not {b!r}")
+        if self.ui_per_turn is None:
+            raise ValueError(f"bits={int(b)} gives 2^{int(b)} codes per turn of the interpolator's clock: give ui_per_turn, the UI of a "
+                             "turn, as well")
+        turn = _positive("ui_per_turn", self.ui_per_turn)
+        step = turn / 2.0 ** int(b)
+        for name, v in (("steps_per_ui", None if self.steps_per_ui is None else 1.0 / _positive("steps_per_ui", self.steps_per_ui)),
+                        ("step_ui", None if self.step_ui is None else _positive("step_ui", self.step_ui))):
+            if v is not None and abs(v - step) > 1e-12 * step:
+                given = self.steps_per_ui if name == "steps_per_ui" else self.step_ui
+                raise ValueError(f"bits={int(b)} over ui_per_turn={turn:g} is a step of {step:.10g} UI, and {name}={given:g} is "
+                                 f"{v:.10g} UI: give the resolution once, or two that agree")
+        object.__setattr__(self, "bits", int(b))
+        object.__setattr__(self, "steps_per_ui", None)
+        object.__setattr__(self, "step_ui", step)
 
     # ------------------------------------------------------------------ ways in
 
@@ -412,7 +444,7 @@ class PhaseInterpolator:
 
     @classmethod
     def quadrature(cls, steps_per_ui=None, *, step_ui=None, ui_per_turn, source="quadrature, linear weights") -> "PhaseInterpolator":
-        """The table of a quadrature interpolator with linear weights on sinusoidal clocks (:func:`quadrature_geometry`, T26).
+        """The table of a quadrature interpolator with linear weights on sinusoidal clocks (:func:`quadrature_geometry`).
 
         Raises
         ------

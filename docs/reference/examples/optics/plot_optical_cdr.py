@@ -1,18 +1,19 @@
 """
-A clock recovery on an optical link: its lock from the patterns
-===============================================================
+A clock recovery on an optical link, in the time domain
+=======================================================
 
 A PAM4 transmitter at 53.125 GBd drives a Mach-Zehnder at quadrature (its carrier from a laser with RIN and a linewidth) over 2 km of
-fiber into a photodiode, a TIA and a slicer: the modulator's cosine and the photodiode's square law are not linear, so the
-statistical engine takes the link by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`). A
-Mueller-Muller :class:`~linkelf.blocks.receiver.ClockRecovery` drives the sampler, wired as the time-domain engine runs it:
-the sampler starts a quarter UI late, and the loop pulls it back.
+fiber into a photodiode, a TIA and a slicer. The modulator's cosine and the photodiode's square law are not linear, so the link runs
+in the time domain (:doc:`/guide/time_domain`; the statistical engine refuses it). A Mueller-Muller
+:class:`~linkelf.blocks.clock.digital.DigitalCdr` drives the sampler in closed-loop mode: the sampler starts a quarter UI late, and the
+loop pulls it back.
 
-The pattern path reads the loop from its noiseless pass: the detector's mean output at each sampling offset, over every pattern,
-on the slicer's input and the decisions, is its S-curve; the falling zero is the lock and the slope there the detector's gain
-(:class:`~linkelf.engines.statistical.patterns.PatternClock`). Every decision is then read at the lock, and the sampler's random
-jitter goes through the loop's error transfer. The time domain measures the same S-curve with the loop open
-(:func:`~linkelf.engines.timedomain.s_curve.measure_s_curve`), and runs the loop closed and counts the errors.
+The loop runs at its gains times the detector's gain over ``pd_gain``. The detector's gain is measured first with the loop open
+(:func:`~linkelf.engines.timedomain.s_curve.measure_s_curve`, on the symbols sent): its mean output at each sampling offset is its
+S-curve, the falling zero the lock and the slope there the gain, and ``pd_gain`` is set to it, as a designer sets it from a
+measurement, so the loop runs at its design. Then the loop runs closed, reading the symbols sent for its first 20,000 UI (a training
+schedule, ``train_ui``: a quarter UI late the eye is closed, and a loop on its own decisions there does not pull in) and its own
+decisions after: its phase after lock, its wander and the errors it counts, against the sampler held at its late phase with no loop.
 
 The numbers of every block are illustrative, not a product's.
 """
@@ -20,18 +21,18 @@ The numbers of every block are illustrative, not a product's.
 import matplotlib.pyplot as plt
 import numpy as np
 
-from linkelf.blocks import (ClockRecovery, CwLaser, DecisionFeedback, Link, MachZehnder, OpticalAttenuator, PamTransmitter,
+from linkelf.blocks import (DigitalCdr, CwLaser, DecisionFeedback, Link, MachZehnder, OpticalAttenuator, PamTransmitter,
                             Photodetector, Sampler, SingleModeFiber, Tia)
+from linkelf.core.analysis.measure import clustered_interval, count_dispersion
 from linkelf.core.noise import declarations as NS
 from linkelf.core.signal.dsp.cdr import loop_gains
 from linkelf.core.types import Stimulus, TimeBase
-from linkelf.engines.statistical.patterns import pattern_walk
 from linkelf.engines.timedomain import TimeDomainEngine
 from linkelf.engines.timedomain.s_curve import measure_s_curve
 from linkelf.profiles.design import design_profile
 from linkelf.system import configure
 
-M, F_B = 8, 53.125e9
+M, F_B = 32, 53.125e9
 PAM4 = design_profile("pam4", values={"n_levels": 4})
 tb = TimeBase(ui_s=1 / F_B, samples_per_ui=M)
 tia = Tia("tia", tb, z_t_ohm=1000.0, bandwidth_hz=35e9, noise_a_per_rthz=15e-12)
@@ -39,7 +40,7 @@ tia = Tia("tia", tb, z_t_ohm=1000.0, bandwidth_hz=35e9, noise_a_per_rthz=15e-12)
 
 def link_of(phase, levels=None, *, loop=False, pd_gain=1.0):
     """The link at a sampling phase; with ``levels`` a slicer at them; with ``loop`` a Mueller-Muller clock recovery wired to the
-    sampler: a first-order loop at f_b / 2000, updated every 16 UI."""
+    sampler: a loop at f_b / 2000, updated every 16 UI, which reads the symbols sent for its first 20,000 UI (a training schedule)."""
     smp = Sampler("smp", tb, phase_samples=phase, jitter_rj_ui=0.01, timing_input=loop, max_offset_ui=0.6)
     blocks = [PamTransmitter("tx", tb, n_levels=4, amplitude_v=0.5),
               MachZehnder("mzm", tb, v_pi_v=2.0, bias_v=-1.0, insertion_loss_db=4.0, bandwidth_hz=40e9),
@@ -50,48 +51,52 @@ def link_of(phase, levels=None, *, loop=False, pd_gain=1.0):
                                                                rin_db_per_hz=-150.0)]})
     if loop:
         kp, ki = loop_gains(F_B / 2000, F_B, 16)
-        link.blocks["cdr"] = ClockRecovery("cdr", tb, kp=kp, ki=ki, detector="mm", update_ui=16, latency_ui=1, pd_gain=pd_gain, n_levels=4)
+        link.blocks["cdr"] = DigitalCdr("cdr", tb, kp=kp, ki=ki, detector="mm", update_ui=16, latency_ui=1, pd_gain=pd_gain, n_levels=4,
+                                           train_ui=20_000)
         link.add_route("cdr", "smp", "timing", 1)
     return configure(link, PAM4, noise=NS.NoiseSet(blocks=(tia.block_noise(),)), noise_options={"transfers": {tia.name: tia.transfer}})
 
 
 # %%
-# The phase where the samples follow the symbols best (a short time-domain probe), the slicer's levels from a pattern pass there,
-# then the sampler started a quarter UI late with the loop on. The loop runs at its gains times the detector's gain over ``pd_gain``,
-# in either engine: the patterns give that gain, and ``pd_gain`` is set to it, so that the loop runs at its design, as
-# a designer sets it from the time domain's measurement.
-probe = TimeDomainEngine().run(link_of(0.0), Stimulus("random"), 3000, seed=1, record=("tia",))
+# The phase where the samples follow the symbols best (a short run), and there the slicer's levels, the mean of the TIA's output for
+# each symbol sent; then the sampler started a quarter UI late, and the detector's S-curve measured with the loop open on the symbols
+# sent, as the loop reads them while it trains, which gives the gain ``pd_gain`` is set to.
+td = TimeDomainEngine()
+probe = td.run(link_of(0.0), Stimulus("random"), 3000, seed=1, record=("tia",))
 y, sym = probe.values["outputs"]["tia"][1], probe.values["symbols"]
 k = np.arange(500, 2500)
 best = max(range(M * 100), key=lambda p: np.corrcoef(y[k * M + p], sym[k])[0, 1] if k[-1] * M + p < y.size else -1)
-levels = pattern_walk(link_of(float(best))).levels_v
+levels = [float(y[k * M + best][sym[k] == s].mean()) for s in range(4)]
 late = best + 0.25 * M
-gain = pattern_walk(link_of(late, levels, loop=True)).clock.gain
-conf = link_of(late, levels, loop=True, pd_gain=gain)
-r = pattern_walk(conf)
-c = r.clock
-held = pattern_walk(link_of(late, levels))                     # the sampler at its own phase, with no loop
-print(f"lock {c.lock_ui:+.4f} UI from the sampler's phase, detector gain {c.gain:.4g} V per UI, "
-      f"random jitter left {c.jitter_ui[0]:.4g} UI of {c.input_ui[0]:.4g}")
-print(f"pattern path: SER {r.ser:.3g} at the lock, {held.ser:.3g} at the sampler's own phase")
+curve = measure_s_curve(link_of(late, levels, loop=True), Stimulus("random"), 20_000, offsets_ui=np.linspace(-0.5, 0.2, 15),
+                        decisions="known", seed=3)
+conf = link_of(late, levels, loop=True, pd_gain=curve.gain)
+print(f"S-curve: lock {curve.lock_ui:+.4f} UI from the sampler's phase, detector gain {curve.gain:.4g} per UI")
 
 # %%
-# The time domain: the S-curve with the loop open (the transmitted symbols as the decisions, 40,000 UI), and the loop closed
-# (100,000 UI): its mean phase after lock and the errors it counts.
-measured = measure_s_curve(conf, Stimulus("random"), 40_000, offsets_ui=c.offsets_ui, decisions="known", seed=3)
-td = TimeDomainEngine().run(conf, Stimulus("random"), 100_000, mode="closed_loop", record=("cdr",), seed=3, skip_ui=20_000)
-phase = td.values["outputs"]["cdr"][1][40_000:100_000]
-print(f"time domain: S-curve zero {measured.lock_ui:+.4f} UI, gain {measured.gain:.4g}; loop's mean phase {np.mean(phase):+.4f} UI; "
-      f"SER {td.values['ser']:.3g} ({td.values['errors'].symbol_errors} errors)")
+# The loop closed over 200,000 UI, the first 20,000, its training, left out of the count: its mean phase and wander after lock and the
+# errors it counts on its own decisions, with their 99 % interval; then the sampler at its late phase with no loop.
+run = td.run(conf, Stimulus("random"), 200_000, mode="closed_loop", record=("cdr",), seed=4, skip_ui=20_000)
+phase = run.values["outputs"]["cdr"][1]
+locked = phase[40_000:200_000]
+e = run.values["errors"]
+lo, hi = clustered_interval(e.bit_errors, e.n_bits, count_dispersion(run.values), 0.99)
+print(f"loop closed: phase {np.mean(locked):+.4f} UI, wander {np.std(locked):.4f} UI RMS; "
+      f"{e.bit_errors} errors in {e.n_bits:,} bits, BER {e.ber:.3g} (99 %: {lo:.3g} to {hi:.3g})")
+held = td.run(link_of(late, levels), Stimulus("random"), 50_000, seed=4).values["errors"]
+print(f"no loop, a quarter UI late: {held.bit_errors} errors in {held.n_bits:,} bits, BER {held.ber:.3g}")
 
-fig, ax = plt.subplots(figsize=(6.4, 3.0))
-ax.plot(c.offsets_ui, c.mean * 1e3, lw=1.6, label="pattern path (every pattern, noiseless)")
-ax.plot(measured.offsets_ui, measured.mean * 1e3, "o", ms=3, label="time domain, loop open")
+fig, (ax, bx) = plt.subplots(1, 2, figsize=(7.2, 3.0))
+ax.plot(curve.offsets_ui, curve.mean * 1e3, "o-", ms=3, lw=1.2)
 ax.axhline(0.0, color="0.6", lw=0.8)
-ax.axvline(c.lock_ui, color="C3", lw=1.0, ls="--", label=f"lock {c.lock_ui:+.3f} UI")
+ax.axvline(curve.lock_ui, color="C3", lw=1.0, ls="--", label=f"lock {curve.lock_ui:+.3f} UI")
 ax.set_xlabel("Sampling offset from the sampler's phase (UI)")
 ax.set_ylabel("Mean detector output (mV)")
-ax.set_title("A Mueller-Muller detector's S-curve on an optical link")
+ax.set_title("S-curve, loop open", fontsize=9)
 ax.legend(fontsize=7, frameon=False)
+bx.plot(np.arange(phase.size)[:60_000:50] / 1e3, phase[:60_000:50], lw=0.8)
+bx.set_xlabel("UI (thousands)")
+bx.set_ylabel("Loop phase (UI)")
+bx.set_title("The loop pulling the sampler in", fontsize=9)
 fig.tight_layout()
 plt.show()

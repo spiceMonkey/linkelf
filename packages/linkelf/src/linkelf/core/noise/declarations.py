@@ -5,7 +5,9 @@ One mechanism for every noise source. A :class:`NoiseDeclaration` states
 - the **quantity**: ``"voltage"`` (V), ``"current"`` (A) or ``"timing"`` (UI);
 - the **level or spectrum**, one of the forms below (:class:`Psd`, :class:`FlatDensity`,
   :class:`RmsBandwidth`, :class:`RmsShaped`, :class:`RmsAtNode`; for clock jitter also :class:`~linkelf.core.noise.jitter.DualDirac`,
-  :class:`~linkelf.core.noise.jitter.DutyCycle`, :class:`~linkelf.core.noise.jitter.BoundedJitter`, :class:`~linkelf.core.noise.jitter.PeriodicJitter`, :class:`~linkelf.core.noise.jitter.FrequencyOffset` and :class:`~linkelf.core.noise.jitter.SpreadSpectrum`);
+  :class:`~linkelf.core.noise.jitter.DutyCycle`, :class:`~linkelf.core.noise.jitter.LaneSkew`,
+  :class:`~linkelf.core.noise.jitter.BoundedJitter`, :class:`~linkelf.core.noise.jitter.PeriodicJitter`,
+  :class:`~linkelf.core.noise.jitter.FrequencyOffset` and :class:`~linkelf.core.noise.jitter.SpreadSpectrum`);
 - the **shaping**: ``"chain"`` (the noise flows through the downstream blocks like the signal), a
   declared filter (:class:`DeclaredFilter`, e.g. H_r H_ctf for the receiver noise of IEEE 802.3
   Eq. (93A-35)), or ``"unity"``;
@@ -39,11 +41,12 @@ from typing import Callable, Literal
 import numpy as np
 
 from linkelf.core.types import NoiseSource
-from linkelf.core.noise.jitter import (BoundedJitter, DualDirac, DutyCycle, FrequencyOffset, PeriodicJitter,
+from linkelf.warn import LinkElfWarning
+from linkelf.core.noise.jitter import (BoundedJitter, DualDirac, DutyCycle, FrequencyOffset, LaneSkew, PeriodicJitter,
                                        SpreadSpectrum, timing_distribution)
 
 __all__ = ["NOISE_UNITS", "Psd", "FlatDensity", "RmsBandwidth", "RmsShaped", "RmsAtNode", "TIMING_LEVELS",
-           "DeclaredFilter", "Node", "NoiseDeclaration", "Transfer", "BlockNoise", "NoiseSet", "DensityResult",
+           "DeclaredFilter", "Node", "NoiseDeclaration", "Transfer", "BlockNoise", "OwnNoise", "NoiseSet", "DensityResult",
            "density", "refer", "slicer_rms", "to_noise_source", "NoiseDeclarationWarning"]
 
 NoiseQuantity = Literal["voltage", "current", "timing"]
@@ -53,7 +56,7 @@ NOISE_UNITS: dict[str, tuple[str, str]] = {"voltage": ("V^2/Hz", "V"), "current"
                                           "timing": ("UI^2/Hz", "UI")}
 
 
-class NoiseDeclarationWarning(UserWarning):
+class NoiseDeclarationWarning(LinkElfWarning):
     """An assumption made while resolving a declaration (white to Nyquist, a referral mismatch)."""
 
 
@@ -122,9 +125,9 @@ class RmsAtNode:
 
 
 #: timing levels realized as clock jitter streams (see :func:`jitter_keywords`)
-TIMING_LEVELS = (DualDirac, DutyCycle, BoundedJitter, PeriodicJitter, FrequencyOffset, SpreadSpectrum)
+TIMING_LEVELS = (DualDirac, DutyCycle, LaneSkew, BoundedJitter, PeriodicJitter, FrequencyOffset, SpreadSpectrum)
 
-Level = (Psd | FlatDensity | RmsBandwidth | RmsShaped | RmsAtNode | DualDirac | DutyCycle | BoundedJitter
+Level = (Psd | FlatDensity | RmsBandwidth | RmsShaped | RmsAtNode | DualDirac | DutyCycle | LaneSkew | BoundedJitter
          | PeriodicJitter | FrequencyOffset | SpreadSpectrum)
 
 
@@ -435,6 +438,29 @@ class BlockNoise:
         return (self.input,), notes
 
 
+@dataclass(frozen=True)
+class OwnNoise:
+    """The noise a block of the link declares of itself, named by the block: what its ``block_noise()`` gives
+    where the noise is placed, so the block's own numbers, as built and as any setting leaves them, drive what is placed; and its
+    own ``transfer`` refers its input-referred part where none is passed. A profile holds it in its ``noise`` where the noise is a
+    block's parameter (a TIA's ``noise_a_per_rthz``, a knob), so the parameter has one home: the block.
+
+    Resolved against a link only (:func:`~linkelf.blocks.noise.place_noise`); a :class:`NoiseSet` alone does not resolve it.
+
+    Parameters
+    ----------
+    block : str
+        The block's name on the link.
+
+    Examples
+    --------
+    >>> NoiseSet(blocks=(OwnNoise("tia"),)).blocks
+    (OwnNoise(block='tia'),)
+    """
+
+    block: str
+
+
 # ------------------------------------------------------------------ a set of declarations
 
 @dataclass(frozen=True)
@@ -443,11 +469,12 @@ class NoiseSet:
 
     ``coherence`` is a symmetric positive semidefinite matrix with unit diagonal over ``declarations``
     (in order); a frequency-flat correlation between Gaussian sources. ``blocks`` adds the
-    declarations of :class:`BlockNoise` entries (resolved on placement)."""
+    declarations of :class:`BlockNoise` entries (resolved on placement), and an :class:`OwnNoise` entry the block's own, read from
+    the link where it is placed."""
 
     declarations: tuple[NoiseDeclaration, ...] = ()
     coherence: np.ndarray | None = None
-    blocks: tuple[BlockNoise, ...] = ()
+    blocks: tuple[BlockNoise | OwnNoise, ...] = ()
     name: str = ""
     record: tuple[str, ...] = field(default=())
 
@@ -480,6 +507,8 @@ class NoiseSet:
         """Every declaration to place (the block pairs resolved) and the warnings."""
         out, notes = list(self.declarations), []
         for b in self.blocks:
+            if isinstance(b, OwnNoise):
+                raise ValueError(f"OwnNoise({b.block!r}) is the block's own noise, read from a link: place it with place_noise")
             d, w = b.resolve(f_hz, nyquist_hz)
             out += d
             notes += w
@@ -516,7 +545,7 @@ def slicer_rms(decl: NoiseDeclaration, f_hz, nyquist_hz: float) -> float:
 def to_noise_source(decl: NoiseDeclaration, f_hz, nyquist_hz: float) -> NoiseSource:
     """The :class:`~linkelf.core.types.NoiseSource` a time-domain stream is drawn from (voltage or timing).
 
-    Current sources must first be referred to a voltage (:func:`refer`). A dual-Dirac, duty-cycle,
+    Current sources must first be referred to a voltage (:func:`refer`). A dual-Dirac, duty-cycle, lane-skew,
     bounded or periodic level becomes its distribution (:func:`~linkelf.core.noise.jitter.timing_distribution`); a frequency
     offset or a spread-spectrum clock has none (an error)."""
     if decl.quantity == "current":

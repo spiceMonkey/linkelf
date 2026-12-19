@@ -19,6 +19,8 @@ import shutil
 import tempfile
 import warnings
 
+from linkelf.warn import LinkElfRuntimeWarning
+
 #: environment of every search worker: one BLAS / OpenMP thread each, and no nested pools
 WORKER_ENV = {"OMP_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
               "MKL_NUM_THREADS": "1", "LINKELF_WORKERS": "1"}
@@ -65,7 +67,7 @@ def inputs_file(inputs):
         try:
             shutil.rmtree(folder)
         except OSError as e:
-            warnings.warn(f"a search's inputs file was not removed ({folder}): {e}", RuntimeWarning, stacklevel=3)
+            warnings.warn(f"a search's inputs file was not removed ({folder}): {e}", LinkElfRuntimeWarning, stacklevel=3)
 
 
 def init(payload, digest):

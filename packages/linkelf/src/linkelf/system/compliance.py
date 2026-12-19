@@ -117,6 +117,7 @@ from linkelf.system.tx_characterization import RxDifferenceErl, TxCharacterizati
 from linkelf.system.tx_equalizer import TxEqualizerRun
 from linkelf.system.tx_voltage import COMMON_MODE_GROUPS, CommonModeCheck, TxVoltageRun
 from linkelf.system.tx_voltage import DISABLED as TX_DISABLED
+from linkelf.warn import LinkElfWarning
 
 __all__ = ["STATUSES", "OUTCOMES", "VERDICTS", "SCHEMA", "SCHEMA_VERSION", "NO_CLAIM", "CLOSED_EYE", "Evidence", "MarginRun", "margin_run", "ReportItem",
            "ReportRow", "EvidenceRecord", "Verdict", "ComplianceReport", "compliance_report", "result_types", "SUBJECT_KEYS",
@@ -287,8 +288,9 @@ class EvidenceRecord:
 
 @dataclass(frozen=True)
 class Verdict:
-    """A PMD's (or a part's) verdict by the rules of the module's notes: ``verdict`` (:data:`VERDICTS`), ``scope`` (``"within LinkElf's
-    coverage"``), ``deciding`` (the rows that decide it: the failed ones for a fail, the ones not run or not proven otherwise, none for a
+    """A PMD's (or a part's) verdict by the rules of the module's notes: ``verdict`` (:data:`VERDICTS`), ``scope`` (whether
+    LinkElf covers it), ``deciding`` (the rows that decide it: the failed ones for a fail, the ones not run or not proven otherwise,
+    none for a
     pass), ``failed``, ``not_run``, ``not_proven``, ``waiting_for_text``, ``not_covered``, ``informative`` (row keys) and
     ``text``."""
 
@@ -1415,7 +1417,8 @@ class ComplianceReport:
 
     def to_html(self) -> str:
         """A self-contained page: the verdict, the verdict per part, every row by part with its value, limit, margin, source and
-        status, the rows that wait for text or are not covered, and each result's provenance."""
+        status, the rows that wait for text or are not covered, and each result's provenance, its warnings bold and in the page's
+        warning colour."""
         return _html(self)
 
     def write(self, directory) -> tuple[Path, Path]:
@@ -1424,8 +1427,8 @@ class ComplianceReport:
         d.mkdir(parents=True, exist_ok=True)
         stem = self.name + (f"-{self.pmd['class']}" if self.pmd.get("class") else "")
         j, h = d / f"{stem}.json", d / f"{stem}.html"
-        j.write_text(self.to_json(), encoding="utf-8")
-        h.write_text(self.to_html(), encoding="utf-8")
+        j.write_text(self.to_json(), encoding="utf-8", newline="\n")                # the same bytes on every platform
+        h.write_text(self.to_html(), encoding="utf-8", newline="\n")
         return j, h
 
 
@@ -1446,6 +1449,7 @@ main{max-width:1200px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-siz
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:5px 6px;
 text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600}td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chip{display:inline-block;background:var(--chip);border-radius:10px;padding:0 8px;font-size:12px}details{margin:4px 0}small{color:var(--muted)}
+.warning{color:var(--warn);font-weight:700}
 """
 
 
@@ -1523,7 +1527,7 @@ def _html(rep: ComplianceReport) -> str:
                         f"{esc(x._quirks_reference)}), not the text's")
         if x.no_claim:
             prov.append("<strong>makes no compliance claim</strong>")
-        prov += [f"override: {esc(o)}" for o in x.overrides] + [f"warning: {esc(w)}" for w in x.warnings[:12]]
+        prov += [f"override: {esc(o)}" for o in x.overrides] + [f"<strong class='warning'>warning: {esc(w)}</strong>" for w in x.warnings[:12]]
         out.append(f"<tr><td>{x.index}</td><td>{esc(x.type)}{(' ' + esc(x.label)) if x.label else ''}<br><small>{esc(x.builder)}</small>"
                    f"{('<br>verdict: ' + esc(x.verdict)) if x.verdict else ''}</td><td>{esc(x.profile)}{(' class ' + esc(x.cls)) if x.cls else ''}</td>"
                    f"<td>{esc(x.engine)}</td><td>{esc(', '.join(x.rows))}</td><td><small>{'<br>'.join(p for p in prov if p)}</small></td></tr>")
@@ -1567,7 +1571,7 @@ SUBJECT_KEYS = {
 }
 
 
-class ComplianceInputWarning(UserWarning):
+class ComplianceInputWarning(LinkElfWarning):
     """A test a PMD's list names was not run: the subject lacks an input it reads (:func:`check_compliance`)."""
 
 

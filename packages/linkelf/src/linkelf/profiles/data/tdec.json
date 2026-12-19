@@ -1,0 +1,545 @@
+{
+  "_doc": "TDEC standard profiles (linkelf.profiles.tdec): NRZ optical interfaces judged by TDEC (IEEE Std 802.3-2022 95.8.5's method), each with its transmitter's rows, its receiver's rows, its channel and, where it has one, its external laser source. Values carry their source (document, table, note), paraphrased: nothing is quoted. Limits are rows of the form of linkelf.engines.timedomain.objective.Limit (quantity, bound, value, unit and optionally plus and when), on the quantities of an NRZ report. 'choices' fill what the documents leave open; each says it is LinkElf's choice or an assumption.",
+  "version": 1,
+  "choices": {
+    "window_width_ui": {
+      "value": 0.04,
+      "unit": "UI",
+      "source": "assumption: IEEE Std 802.3-2022 95.8.5's histogram width; the OCI names the method by reference and not the width"
+    },
+    "cru_corner_mhz": {
+      "value": 4,
+      "unit": "MHz",
+      "source": "assumption: the clock recovery of the TDEC measurement, first order; the OCI does not give it, and 4 MHz is IEEE Std 802.3's at this rate (Clause 121's TDECQ CRU)"
+    },
+    "cru_slope_db_per_decade": {
+      "value": 20,
+      "unit": "dB/decade",
+      "source": "assumption: first order, as cru_corner_mhz"
+    },
+    "oma_run_ui": {
+      "value": 8,
+      "unit": "UI",
+      "source": "LinkElf's choice, after IEEE Std 802.3-2022 95.8.4 and 52.9.5: OMA from the centre 20 % of every run of at least this many equal bits of the measured pattern (52.9.5's square wave of eight ones and eight zeros)"
+    },
+    "scope_noise": {
+      "value": 0.0,
+      "unit": "W",
+      "source": "LinkElf's choice: S of 95.8.5, the O/E converter's and oscilloscope's noise, is 0 in a simulation with no instrument noise"
+    },
+    "m1": {
+      "value": 0.0,
+      "source": "IEEE Std 802.3-2022 95.8.5: the multimode terms are 0 on single-mode fiber"
+    },
+    "m2_of_pave": {
+      "value": 0.0,
+      "source": "IEEE Std 802.3-2022 95.8.5: the multimode terms are 0 on single-mode fiber"
+    }
+  },
+  "profiles": [
+    {
+      "name": "OCI-1.0-200G-NRZ",
+      "title": "OCI 200G line interface, NRZ per wavelength",
+      "document": "OCI MSA 200G Optical Compute Interconnect Line Interface Specification, version 1.0 (2026)",
+      "section": "2",
+      "status": "published MSA",
+      "family": "tdec",
+      "values": {
+        "baud_gbd": {
+          "value": 53.125,
+          "unit": "GBd",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-1, the optical signaling rate of each wavelength"
+        },
+        "n_levels": {
+          "value": 2,
+          "source": "OCI MSA 200G line interface v1.0, Table 2-1, NRZ"
+        },
+        "groups_per_fiber": {
+          "value": [
+            1,
+            2
+          ],
+          "source": "OCI MSA 200G line interface v1.0, Table 2-1, CWDM wavelength groups per fiber, at least and at most"
+        },
+        "channels_per_group": {
+          "value": [
+            1,
+            4
+          ],
+          "source": "OCI MSA 200G line interface v1.0, Table 2-1, DWDM wavelengths per group, at least and at most"
+        },
+        "wavelengths_nm": {
+          "value": {
+            "A": [
+              [
+                1307.8,
+                1308.0,
+                1308.2
+              ],
+              [
+                1310.08,
+                1310.28,
+                1310.48
+              ],
+              [
+                1312.38,
+                1312.58,
+                1312.78
+              ],
+              [
+                1314.68,
+                1314.88,
+                1315.08
+              ]
+            ],
+            "B": [
+              [
+                1327.49,
+                1327.69,
+                1327.89
+              ],
+              [
+                1329.85,
+                1330.05,
+                1330.25
+              ],
+              [
+                1332.21,
+                1332.41,
+                1332.61
+              ],
+              [
+                1334.58,
+                1334.78,
+                1334.98
+              ]
+            ]
+          },
+          "unit": "nm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel's wavelength as min, typical and max (the same in Tables 2-3 and 2-6); a fiber's two ends send group A and group B"
+        },
+        "receiver_bt4_ghz": {
+          "value": 26.5625,
+          "unit": "GHz",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 2: the TDEC reference receiver, a fourth-order Bessel-Thomson response of this bandwidth"
+        },
+        "reference_equalizer": {
+          "value": "none",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 2: the TDEC reference receiver has no equalizer"
+        },
+        "window_centres_ui": {
+          "value": [
+            0.4,
+            0.6
+          ],
+          "unit": "UI from the eye crossing",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 2: the vertical histograms are centred 0.4 and 0.6 UI after the eye's crossing"
+        },
+        "target_ber": {
+          "value": 0.00024,
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 2: the pre-FEC bit error ratio TDEC is calculated at"
+        },
+        "qt": {
+          "value": 3.4917,
+          "source": "derived: sqrt(2) erfcinv(2 target_ber), the NRZ Q of the target, as IEEE Std 802.3-2022 95.8.5 defines Q_t from its error ratio"
+        },
+        "tdec_pattern": {
+          "value": "SSPR",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, the TDEC row's test pattern; SSPR is OIF-CEI-04.0 Annex 2.D.2's"
+        },
+        "tdec_check_pattern": {
+          "value": "PRBS13",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 3: TDEC is also measured on PRBS13, and the two differ by at most the dTDEC row"
+        },
+        "ber_floor": {
+          "value": 1e-06,
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, the BER floor, measured with a reference transmitter of TDEC at least 2 dB over a received OMA from -8.2 dBm plus TDEC to -1 dBm (note 3)"
+        },
+        "reach_m": {
+          "value": 500,
+          "unit": "m",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-5, a fiber plant of SMF-28, 500 m"
+        },
+        "rin_orl_db": {
+          "value": 21.4,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 6: RIN on OMA is measured with this return loss"
+        },
+        "orl_tolerance_db": {
+          "value": 21.4,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, the optical return loss the transmitter tolerates"
+        }
+      },
+      "transmitter_limits": [
+        {
+          "quantity": "wavelength_nm",
+          "bound": "range",
+          "value": [
+            [
+              1307.8,
+              1308.2
+            ],
+            [
+              1310.08,
+              1310.48
+            ],
+            [
+              1312.38,
+              1312.78
+            ],
+            [
+              1314.68,
+              1315.08
+            ],
+            [
+              1327.49,
+              1327.89
+            ],
+            [
+              1329.85,
+              1330.25
+            ],
+            [
+              1332.21,
+              1332.61
+            ],
+            [
+              1334.58,
+              1334.98
+            ]
+          ],
+          "unit": "nm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel's wavelength range, group A then group B"
+        },
+        {
+          "quantity": "smsr_db",
+          "bound": "min",
+          "value": 30,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2"
+        },
+        {
+          "quantity": "average_power_group_dbm",
+          "bound": "max",
+          "value": 6,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, total average launch power of a group"
+        },
+        {
+          "quantity": "average_power_dbm",
+          "bound": "max",
+          "value": 0,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel, on PRBS13"
+        },
+        {
+          "quantity": "average_power_dbm",
+          "bound": "min",
+          "value": -8.5,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel, on PRBS13; informative (note 1)"
+        },
+        {
+          "quantity": "oma_dbm",
+          "bound": "max",
+          "value": -1,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel, on PRBS13"
+        },
+        {
+          "quantity": "oma_dbm",
+          "bound": "min",
+          "value": -5.5,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel, on PRBS13: the minimum is the larger of -5.5 dBm and -6.9 dBm plus TDEC"
+        },
+        {
+          "quantity": "oma_minus_tdec_dbm",
+          "bound": "min",
+          "value": -6.9,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel, on PRBS13: the minimum is the larger of -5.5 dBm and -6.9 dBm plus TDEC"
+        },
+        {
+          "quantity": "oma_spread_db",
+          "bound": "max",
+          "value": 3,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, the difference in launch OMA between any two channels, on PRBS13"
+        },
+        {
+          "quantity": "tdec_db",
+          "bound": "max",
+          "value": 3.4,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, on SSPR"
+        },
+        {
+          "quantity": "tdec_pattern_difference_db",
+          "bound": "max",
+          "value": 0.4,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, note 3: TDEC on SSPR less TDEC on PRBS13, either sign"
+        },
+        {
+          "quantity": "extinction_ratio_db",
+          "bound": "min",
+          "value": 3.5,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, each channel, on PRBS13; 4.5 dB typical"
+        },
+        {
+          "quantity": "off_power_dbm",
+          "bound": "max",
+          "value": -15,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, the OMA with the transmitter squelched; note 4: the average power held while squelched, so the rings' heater lock stays"
+        },
+        {
+          "quantity": "transition_time_ps",
+          "bound": "max",
+          "value": 17,
+          "unit": "ps",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, on SSPR, 20 % to 80 % of the rising and the falling edge (note 5)"
+        },
+        {
+          "quantity": "overshoot_pct",
+          "bound": "max",
+          "value": 22,
+          "unit": "%",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, transmitter over- and undershoot, on SSPR"
+        },
+        {
+          "quantity": "rin_oma_db_per_hz",
+          "bound": "max",
+          "value": -138,
+          "unit": "dB/Hz",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, RIN on OMA at 21.4 dB of return loss (note 6), on PRBS13"
+        },
+        {
+          "quantity": "tx_reflectance_db",
+          "bound": "max",
+          "value": -19,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, looking into the transmitter from the data path (note 7)"
+        },
+        {
+          "quantity": "laser_input_reflectance_db",
+          "bound": "max",
+          "value": -26,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-2, looking into the optical engine's laser inputs, where an ELS is used (note 8)"
+        }
+      ],
+      "receiver_values": {
+        "damage_threshold_dbm": {
+          "value": 4.5,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, each channel"
+        },
+        "rx_sensitivity_oma_max": {
+          "value": {
+            "form": "equation",
+            "expression": "RxSens = max(-8.2, TDEC - 9.6)",
+            "variable": "TDEC of the transmitter the sensitivity is measured with",
+            "constant_dbm": -8.2,
+            "offset_db": -9.6,
+            "knee_db": 1.4
+          },
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, receiver sensitivity (OMA) of each channel, on PRBS31"
+        },
+        "sensitivity_test_pattern": {
+          "value": "PRBS31",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, the receiver sensitivity row's test pattern"
+        },
+        "srs_oma_dbm": {
+          "value": -6.2,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, stressed receiver sensitivity (OMA), on PRBS31, at BER 2.4e-4 with the conformance signal at TP3 (note 2); the OCI-type design's stressed receiver test reads it under the OCI's own conditions (Table 2-4's SEC and aggressor OMA, nothing added from IEEE 802.3 95.8.8)"
+        },
+        "srs_sec_db": {
+          "value": 3.4,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-4, the channel under test's stressed eye closure"
+        },
+        "srs_aggressor_oma_dbm": {
+          "value": -3.2,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-4, each aggressor channel's OMA"
+        },
+        "los_assert_dbm": {
+          "value": [
+            -19,
+            -16.5,
+            -14
+          ],
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, loss-of-signal assert, average power of each channel, min, typical and max"
+        },
+        "los_hysteresis_db": {
+          "value": [
+            1,
+            2,
+            3
+          ],
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, loss-of-signal hysteresis, min, typical and max"
+        },
+        "los_deassert_dbm": {
+          "value": [
+            -18,
+            -14.5,
+            -11
+          ],
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, loss-of-signal de-assert, informative (note 4), min, typical and max"
+        },
+        "loss_of_lock_delay_ms": {
+          "value": 50,
+          "unit": "ms",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, loss-of-lock detection delay, at most (note 5)"
+        }
+      },
+      "receiver_limits": [
+        {
+          "quantity": "average_receive_power_dbm",
+          "bound": "max",
+          "value": 0,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, each channel"
+        },
+        {
+          "quantity": "average_receive_power_dbm",
+          "bound": "min",
+          "value": -11,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, each channel; informative (note 1)"
+        },
+        {
+          "quantity": "receive_oma_dbm",
+          "bound": "max",
+          "value": -1,
+          "unit": "dBm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, each channel"
+        },
+        {
+          "quantity": "receive_oma_spread_db",
+          "bound": "max",
+          "value": 3,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, the difference in receive OMA between any two channels"
+        },
+        {
+          "quantity": "rx_reflectance_db",
+          "bound": "max",
+          "value": -19,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3"
+        }
+      ],
+      "channel_values": {
+        "fiber": {
+          "value": "SMF-28",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-5"
+        },
+        "fiber_length_m": {
+          "value": 500,
+          "unit": "m",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-5"
+        },
+        "insertion_loss_max_db": {
+          "value": 2.5,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-5, total link loss, which depends on the number and kind of connectors"
+        },
+        "dispersion_ps_per_nm": {
+          "value": [
+            -0.9,
+            1.7
+          ],
+          "unit": "ps/nm",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-5, chromatic dispersion, min and max"
+        },
+        "mpi_penalty_db": {
+          "value": 0.2,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-5, the multipath interference penalty the link tolerates"
+        }
+      },
+      "els_values": {
+        "els_power": {
+          "value": "implementation-specific",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, the maximum power per wavelength and per fiber, the power control range and the start-up power are implementation-specific (note 1)"
+        },
+        "els_rin_db_per_hz": {
+          "value": -144,
+          "unit": "dB/Hz",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, laser RIN at most, measured at the maximum optical return loss (note 3)"
+        },
+        "els_linewidth_mhz": {
+          "value": 1,
+          "unit": "MHz",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, laser linewidth at most"
+        },
+        "els_smsr_db": {
+          "value": 30,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, laser SMSR at least"
+        },
+        "els_per_db": {
+          "value": 16,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, polarization extinction ratio at least"
+        },
+        "els_reflectance_db": {
+          "value": -26,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, output reflectance at most"
+        },
+        "els_orl_tolerance_db": {
+          "value": -26,
+          "unit": "dB",
+          "source": "OCI MSA 200G line interface v1.0, Table 2-6, optical return loss tolerance"
+        }
+      },
+      "pattern_table": {
+        "source": "OCI MSA 200G line interface v1.0, Table 2-2 and 2-3, each row's test condition",
+        "measurements": {
+          "wavelength": [
+            "PRBS13"
+          ],
+          "average_power": [
+            "PRBS13"
+          ],
+          "oma": [
+            "PRBS13"
+          ],
+          "extinction_ratio": [
+            "PRBS13"
+          ],
+          "tdec": [
+            "SSPR",
+            "PRBS13"
+          ],
+          "transition_time": [
+            "SSPR"
+          ],
+          "overshoot_undershoot": [
+            "SSPR"
+          ],
+          "rin": [
+            "PRBS13"
+          ],
+          "rx_sensitivity": [
+            "PRBS31"
+          ],
+          "stressed_rx_sensitivity": [
+            "PRBS31"
+          ]
+        }
+      }
+    }
+  ]
+}

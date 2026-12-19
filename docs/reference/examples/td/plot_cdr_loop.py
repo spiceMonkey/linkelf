@@ -2,7 +2,7 @@
 CDR: a Mueller-Mueller loop locks, tracks a frequency offset and follows slow jitter
 ====================================================================================
 
-The clock and data recovery loop is a block of its own (:class:`linkelf.blocks.ClockRecovery`,
+The clock and data recovery loop is a block of its own (:class:`linkelf.blocks.DigitalCdr`,
 :mod:`linkelf.core.signal.dsp.cdr`): every 16 UI it averages its phase detector over the interval just
 ended, updates a second-order loop filter and sends the sampler a new phase, applied 1 UI later. The
 engine runs it in closed-loop mode, stepping the receiver at the loop's update indices, so the block
@@ -24,7 +24,7 @@ from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.signal.dsp.cdr import (jitter_transfer, jitter_transfer_bandwidth, loop_gains, mm_lock_point,
                                          mm_pd_gain)
 from linkelf.core.types import Stimulus, TimeBase
-from linkelf.blocks import ClockRecovery, ConvolutionFIR, DecisionFeedback, Link, PamTransmitter, Sampler
+from linkelf.blocks import DigitalCdr, ConvolutionFIR, DecisionFeedback, Link, PamTransmitter, Sampler
 from linkelf.engines.timedomain import TimeDomainEngine
 from linkelf.profiles.base import Parameter, Profile
 from linkelf.system import configure
@@ -49,7 +49,7 @@ def link_with(tx_jitter=(), rx_jitter=(), phase0=0.0):
     link = Link.chain(tx, ch, Sampler("sampler", tb, phase_samples=peak, timing_input=True, max_offset_ui=0.6,
                                       jitter_extra=rx_jitter),
                       DecisionFeedback("dfe", pulse[peak] * pam_levels(nl), tb, taps=(b1,)))
-    link.blocks["cdr"] = ClockRecovery("cdr", tb, kp=kp, ki=ki, update_ui=U, latency_ui=1, n_levels=nl,
+    link.blocks["cdr"] = DigitalCdr("cdr", tb, kp=kp, ki=ki, update_ui=U, latency_ui=1, n_levels=nl,
                                          pd_gain=mm_pd_gain(pulse, int(round(lock)), m, nl),
                                          phase0_ui=(lock - peak) / m + phase0)
     link.add_route("cdr", "sampler", "timing", 1)

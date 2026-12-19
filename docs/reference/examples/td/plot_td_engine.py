@@ -42,6 +42,8 @@ link.add_aggressor("fext", [PamTransmitter("tx_fext", tb), ConvolutionFIR("xt", 
 
 profile = Profile("example", "design", {"n_levels": Parameter("n_levels", 4)})
 engine = TimeDomainEngine()
+# No clock recovery follows this transmitter's jitter, so each run says so with an UntrackedJitterWarning: the run counts all
+# of the jitter, its slow part too, as a receiver without a clock recovery would see it.
 r = engine.run(configure(link, profile), Stimulus("PRBS13Q"), 40_000, seed=1, record=("sampler",))
 r300 = engine.run(configure(link, profile), Stimulus("PRBS13Q"), 40_000, seed=1, chunk_size=300)
 e = r.values["errors"]

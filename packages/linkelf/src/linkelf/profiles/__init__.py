@@ -10,6 +10,8 @@
   sheet against its table, a profile from a table, and the pass threshold's verdict.
 - :mod:`linkelf.profiles.design`: design profiles (a circuit's values, limits and noise).
 - :mod:`linkelf.profiles.noise`: the noise declarations a profile places.
+- :mod:`linkelf.profiles.clock_components`: illustrative clock components (a reference oscillator, an LC VCO, buffer stages, a
+  supply and regulators) for the PLL and clock-path models of :mod:`linkelf.core.noise`.
 """
 
 from linkelf.profiles.base import Parameter, ProcedureOverride, Profile, ProfileConflict

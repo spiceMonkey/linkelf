@@ -39,8 +39,7 @@ name                      annex   standard                                      
 The ``802.3dj-200G-KR`` profile also stands for the CPC interface, whose clause LinkElf does not cover: its jitter
 tolerance is Clause 178's, the clause of 200GBASE-KR1. The ``802.3dj-200G-C2C`` profile's table is Annex 176C's
 (:mod:`linkelf.profiles.com_tables`, ``P802.3dj-D3.3-176C``) and its jitter tolerance ``P802.3dj-D3.3-176C`` of the jitter
-tolerance catalog, which its receiver profiles name (:mod:`linkelf.profiles.rx_jitter_amplitude`); the entry itself is
-unchanged, so a recorded case's profile does not change.
+tolerance catalog, which its receiver profiles name (:mod:`linkelf.profiles.rx_jitter_amplitude`).
 """
 
 from __future__ import annotations

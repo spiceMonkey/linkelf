@@ -23,7 +23,8 @@ tolerance, as builders of the system catalog beside :func:`~linkelf.system.eye_o
   120G.3.1.4 and its initial random jitter (Table 120F-1's J_RMS), no sinusoid and no crosstalk, straight to the calibration point
   (the host's TP4; the module's TP1a, as in the low-loss case), its amplitude set so that the record's peak-to-peak on PRBS13Q
   through the 40 GHz response is the tolerance (within the profile's 0.5 %, measured back). The test sends PRBS31Q into the
-  receiver under test at the nominal rate and judges 120G.1.1's BER by the Clopper-Pearson interval at the profile's confidence:
+  receiver under test at the nominal rate and judges 120G.1.1's BER by the Clopper-Pearson interval at the profile's confidence
+  (widened by the run's own dispersion where its errors come in bursts):
   a short count is ``"not proven"``, and a signal whose level was not met is ``"not run"``. The host's tolerance is by the mode it
   requests (600 mV short, 845 mV long): one run per mode.
 """
@@ -45,6 +46,7 @@ from linkelf.core.analysis.transition_time import EDGE_REFERENCES, pam4_transiti
 from linkelf.core.analysis.tx_voltage import peak_to_peak
 from linkelf.core.operators.filters import bessel_thomson_zpk, zpk_response
 from linkelf.core.types import Stimulus, TimeBase
+from linkelf.engines._jitter_account import runs_already_tracked
 from linkelf.engines.base import Result
 from linkelf.engines.timedomain.objective import Check
 from linkelf.profiles.base import ProfileConflict
@@ -100,6 +102,7 @@ class TransitionTimeRun(Result):
         return str(self.values["verdict"])
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_transition_time(tx: Link, profile, *, mode: str | None = None, tx_profiles=(), engine=None, periods: int = 4,
                         settle_periods: int = 2, seed: int = 0, edge_reference: str | None = None) -> TransitionTimeRun:
     """A host's or module's output transition time by 120G.3.1.4 (the module's notes), through the time-domain engine.
@@ -290,6 +293,7 @@ def check_termination_mismatch(profile, device: str, *, z_p_ohm=None, z_n_ohm=No
 
 # ================================================================== the input voltage tolerance
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def _measure_level(engine, gen, baud, bw_hz, *, periods, settle_periods, seed):
     conf = configure(Link.chain(gen))
     cap = capture_pattern(engine, conf, periods=periods, settle_periods=settle_periods, seed=seed)
@@ -382,6 +386,7 @@ class VoltageToleranceRun(Result):
         return str(self.values["verdict"])
 
 
+@runs_already_tracked                     # a clause's stress, already tracked
 def run_voltage_tolerance(profile, receiver, *, mode: str | None = None, signal: StressedInputCalibration | None = None,
                           n_symbols: int | None = None, settle_ui: int = 20000, seed: int = 0, engine=None,
                           profiles=()) -> VoltageToleranceRun:
@@ -417,7 +422,7 @@ def run_voltage_tolerance(profile, receiver, *, mode: str | None = None, signal:
     TypeError
         A receiver that is not a link.
     """
-    from linkelf.core.analysis.measure import binomial_interval
+    from linkelf.core.analysis.measure import clustered_interval, count_dispersion
     from linkelf.engines.timedomain.engine import TimeDomainEngine
     from linkelf.engines.timedomain.objective import decided_and_sent
     from linkelf.system.stressed_rx import ber_check
@@ -456,7 +461,8 @@ def run_voltage_tolerance(profile, receiver, *, mode: str | None = None, signal:
     bits, errs = int(count.n_bits), int(count.bit_errors)
     if bits < 1:
         raise ValueError("the run counted no bits: give more n_symbols")
-    chk, needed = ber_check(errs, bits, vt.ber_max, confidence=vt.confidence, source=p.parameters["ber_max"].source)
+    spread = count_dispersion(res.values)                        # errors in bursts prove less than their number
+    chk, needed = ber_check(errs, bits, vt.ber_max, confidence=vt.confidence, source=p.parameters["ber_max"].source, dispersion=spread)
     verdict = ("pass" if chk.passed else "fail") if chk.proven else "not proven"
     est = None
     if verdict != "pass":
@@ -466,7 +472,7 @@ def run_voltage_tolerance(profile, receiver, *, mode: str | None = None, signal:
         except (KeyError, ValueError, AttributeError) as e:
             est = {"ber": None, "ser": None, "label": f"no estimate: {e}"}
     values = {**base, "verdict": verdict, "why": "", "checks": (level, chk), "bits": bits, "bit_errors": errs, "ber": errs / bits,
-              "ber_interval": tuple(binomial_interval(errs, bits, confidence=2.0 * vt.confidence - 1.0)), "bits_needed": int(needed),
+              "ber_interval": tuple(clustered_interval(errs, bits, spread, confidence=2.0 * vt.confidence - 1.0)), "bits_needed": int(needed),
               "n_symbols": int(n), "estimate": est, "notes": tuple(notes)}
     prov = dataclasses.replace(res.provenance, profiles=(p.name,) + tuple(x.name for x in profiles),
                                methods=tuple(res.provenance.methods) + (("measurement", "c2m_voltage_tolerance"),))

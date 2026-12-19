@@ -49,9 +49,8 @@ three biases; all twelve lie within 0.004 of one cubic,
 
 0, 0.43, 0.76 and 1.08 on the levels of a 0.6 Vpp swing about -1.45 V, 0.6 at that bias and 0 near -1.75 V. A constant alpha of 0.6
 is adequate where the dispersion is small (500 m to 10 km at 1311 nm); alpha(V) matters on the CWDM grid's edge lanes, at 10 km on
-it, and wherever the bias moves. Both engines take it through the curve's stage, the block's own
-:meth:`~linkelf.blocks.optical.Eml.transmission`: the time domain runs it, and the statistical engine's pattern path runs the same code
-on each pattern.
+it, and wherever the bias moves. The time domain takes it through the curve's stage, the block's own
+:meth:`~linkelf.blocks.optical.Eml.transmission`.
 
 **A temperature corner** (:meth:`~linkelf.blocks.optical.Eml.at_corner`). An uncooled EML's absorption edge drifts against its laser's
 line (about 0.5 nm/K against 0.1 nm/K), so its module tracks the bias, some +16 mV/K, and the curve's slope changes. The corner's
@@ -64,7 +63,7 @@ curve is the nominal one moved to the corner's bias and stretched about it,
 alpha(V) moved with it (so alpha follows the absorption state), and the junction's capacitance the corner's
 (:func:`~linkelf.core.signal.optical.modulators.ea_curve_at_corner`). For the threshold-cubic curve fitted to that EML, stretches of
 1.92 at 5 C (bias -2.35 V) and 1.37 at 85 C (bias -1.05 V) give the 5.0 and 7.15 dB of outer extinction at 1.0 Vpp that an uncooled
-chip measured (Mitsubishi Electric ADVANCE 184, 2023).
+chip measured (an EML vendor's technical report, 2023).
 
 The electrode's response takes one of three forms. ``bandwidth_hz``: a single pole on the drive, the voltage form. ``input_port``: the
 modulator's electrical port, :doc:`a lumped or travelling-wave electrode <modulator_electrodes>`, where a network section from the driver
@@ -145,7 +144,7 @@ Knobs
    * - ``rin_db_per_hz``
      - dB/Hz
      - ``None``
-     - as :doc:`CwLaser <cw_laser>`
+     - as :doc:`CwLaser <cw_laser>`: a level, a table, a callable or a :class:`~linkelf.core.noise.optical.laser.RinProfile`
      - Its laser's RIN. A knob.
    * - ``polarizations``
      - —
@@ -175,6 +174,16 @@ Knobs
      - a table ``(v, alpha)`` with increasing voltages, or a callable (with a tabulated ``curve``); keyword only
      - alpha(V) against the voltage at the curve (the drive plus ``bias_v``), in place of ``chirp_alpha``, which then stays 0.
        ``None``: the constant ``chirp_alpha``.
+   * - ``phase_noise``
+     - dBc/Hz
+     - ``None``
+     - as :doc:`CwLaser <cw_laser>`; keyword only
+     - Its laser's phase noise as a profile, in place of ``linewidth_hz``. ``None``: the linewidth.
+   * - ``phase_noise_f_min_hz``
+     - Hz
+     - ``None``
+     - as :doc:`CwLaser <cw_laser>`; keyword only
+     - The lowest frequency of the profile's frequency noise a run draws; ``None``: :math:`f_s/2^{24}`.
    * - ``electrode``
      - —
      - derived
@@ -191,7 +200,10 @@ Noise
 -----
 
 Its laser's RIN and phase noise, declared in its :class:`~linkelf.blocks.stages.Source` stage as
-:class:`~linkelf.blocks.optical.OpticalNoise` and realized by its code, as a :doc:`CwLaser <cw_laser>`'s.
+:class:`~linkelf.blocks.optical.OpticalNoise` and realized by its code, as a :doc:`CwLaser <cw_laser>`'s: each a number or a
+spectrum, and the same three warnings: a RIN table or a profile's table held beyond its points where that
+part gives more than a tenth, and a profile's frequency noise left out below the lowest frequency drawn where it gives more than a
+tenth of the phase's change over the line's coherence delay.
 
 Engine views
 ------------
@@ -200,12 +212,10 @@ Engine views
 and noise keep their state, so the result does not depend on the chunk size. Its :class:`~linkelf.blocks.stages.TransferCurve`
 holds the curve and runs.
 
-**Statistical engine.** Its curve is not linear (a bias-dependent alpha included), so a link with it is taken by its symbol patterns (:func:`~linkelf.engines.statistical.patterns.pattern_walk`): the
-block runs, quiet (no RIN, no phase noise), in a noiseless pass of the time-domain engine, its optical pole as a block of its own
-after it, so that the pass records the field the curve gives. Its laser's RIN, given as a number, a table or a function alike, and
-its phase noise are given to each pattern to first order on that field, through the optical pole and then the fiber as they act on
-the field, as the time domain filters them: dispersion, or a chirped field through the pole, turns phase noise
-into intensity noise.
+**Statistical engine.** Its curve is not linear (a bias-dependent alpha included), so the statistical engine refuses a link with it,
+its message naming the curved blocks and the time-domain engine, which runs it (:doc:`/guide/time_domain`). There
+its laser's RIN, given as a number, a table, a function or a spectrum alike, and its phase noise ride on its field through the optical pole and
+then the fiber as they act on the field: dispersion, or a chirped field through the pole, turns phase noise into intensity noise.
 
 **Which slope.** The received levels rise with the symbol where T rises with V over the drive's swing around ``bias_v``, as for a
 curve given against the junction's voltage with its sign (reverse bias negative, as in the example). A table of T against a reverse
@@ -238,14 +248,18 @@ Validation
   linear ln T gives its known phase to rounding; the phase rises by alpha / 2 d(ln T); it matches a phase table worked out
   independently from the published cubic above to 0.005 rad; a corner's curve is the nominal one moved and stretched.
 - Tests: the block with a constant alpha table is the constant-alpha block to the bit;
-  on 10 km at 1271 nm the pattern path's levels and the time domain's agree to 2e-3 of the eye with alpha(V), which moves them by more
-  than 1e-2 from the constant at the bias; a corner's bias, stretch and capacitance; the corners' 5.0 and 7.15 dB.
+  on 10 km at 1271 nm alpha(V) moves the levels by more than 1e-2 of the eye from the constant at the bias; a corner's bias, stretch
+  and capacitance; the corners' 5.0 and 7.15 dB.
+- its laser's noise in each form against its closed form at a constant
+  drive, the refusals and warnings, a level, a table and a callable drawing what the primitives drew before, sample for sample, and
+  a link of the EML through the time-domain engine.
 
 Not modelled
 ------------
 
 The laser's own chirp from the modulator's load, light reflected into the cavity, a junction capacitance that follows the bias
-within a swing (no published data). Directly modulated lasers and VCSELs, the other single EO blocks, come later.
+within a swing (no published data). Its laser's RIN and phase noise are drawn independently: where dispersion, a ring
+or a reflection turns the phase noise into intensity noise, the cross term of a real laser's correlated noise is missing. Directly modulated lasers and VCSELs, the other single EO blocks, come later.
 
 Example
 -------

@@ -1,8 +1,8 @@
 Installing and building the manual
 ==================================
 
-LinkElf is the Python package ``linkelf``, under ``packages/linkelf/``, in a `uv <https://docs.astral.sh/uv/>`_ workspace. It runs
-on Python 3.13, on macOS, Windows and Linux.
+LinkElf is the Python package ``linkelf``, under ``packages/linkelf/``, in a `uv <https://docs.astral.sh/uv/>`_ workspace. It takes
+Python 3.11 to 3.13 (developed and tested on 3.13), on macOS, Windows and Linux.
 
 Installing
 ----------
@@ -21,7 +21,16 @@ the theme, matplotlib), which builds this manual. A plain ``uv sync`` leaves the
 
    uv run --no-sync python -c "from importlib.metadata import version; print(version('linkelf'))"
 
-``requirements.txt`` holds the same exact pins as ``uv.lock``, for an environment that does not use uv.
+``requirements.txt`` holds the same exact pins as ``uv.lock``, for an environment that does not use uv. The package alone, with pip:
+
+.. code-block:: console
+
+   pip install ./packages/linkelf
+
+**On x86** (Windows and Linux), set ``OPENBLAS_NUM_THREADS=1`` in the environment before a sheet's runs. NumPy's convolution hands each
+output bin to the BLAS by itself, and OpenBLAS starts its threads for every one of them once the shorter distribution passes about
+10,000 bins: a convolution of 26,000 bins by 133,000 took 5.3 s on an x86 Windows machine as installed and 0.6 s with one thread. A
+link of blocks convolves its large distributions by FFT and does not need it.
 
 Building this manual
 --------------------

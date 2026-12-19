@@ -6,7 +6,7 @@ power (:func:`linkelf.core.signal.optical.field.levels_to_oma_er`), the eye of t
 referred to the OMA, RIN_OMA = 10 log10(S_P / OMA^2) with S_P the one-sided density of the power's fluctuation in W^2/Hz:
 the RIN of a laser referred to the swing that carries the data instead of to the average power. The definitions follow
 the IEEE 802.3 optical PMD clauses for NRZ and PAM4 (outer levels; not checked against the clause text); their measurement procedures (the square-wave and SSPRQ patterns, the reference receiver, the averaging windows)
-come with step O-D.
+are in :mod:`linkelf.core.analysis.optical.tdecq` and :mod:`linkelf.core.analysis.optical.signal_checks`.
 
 Inputs are the detected power of a record, :func:`~linkelf.core.signal.optical.field.total_power_w` of a field (the power of every polarization component,
 which is what a photodetector sees), sampled on the engine's grid, and the transmitted symbols when the levels are wanted.

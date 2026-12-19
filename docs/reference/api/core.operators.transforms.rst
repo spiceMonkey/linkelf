@@ -13,6 +13,7 @@ linkelf.core.operators.transforms
    causal_project
    impulse_from_response
    truncate_tail
+   fold_wrapped_precursor
    drive_response
    mirror_spectrum
    power_spectrum

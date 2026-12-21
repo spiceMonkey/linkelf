@@ -286,7 +286,7 @@ def _rin(waveform, bits, m: int, held: int, offset: int, b_n: float) -> dict:
 
 @runs_already_tracked                     # a transmitter's measurement: its stress, already tracked
 def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: int = 32, seed: int = 0,
-             rin_links: Mapping[str, Link] | None = None) -> TdecRun:
+             rin_links: Mapping[str, Link] | None = None, clock_recovery: bool = False) -> TdecRun:
     """TDEC and the other transmitter figures of an NRZ optical transmitter against a profile's rows, through the time-domain engine
     (module notes).
 
@@ -308,6 +308,11 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
         The transmitter with the RIN test's reflector, by a label (:func:`rin_test_links`): RIN_OMA is read on each and the worst is
         the row's. None: RIN_OMA is read with no reflector, reported and not judged; nor is it judged where the transmitter's laser
         holds no intensity noise.
+    clock_recovery : bool, default False
+        True: TDEC is read on a clock recovered from each capture, the first-order loop of the profile's ``cru_corner_mhz`` (10 MHz,
+        IEEE Std 802.3-2022 95.8.5.1; :func:`~linkelf.core.analysis.optical.tdecq.recover_clock`), the recovered time's peak-to-peak
+        excursion reported per pattern as ``recovered_pp_ui``. False: on the transmitter's own clock. The other figures are read on
+        the transmitter's clock either way.
 
     Returns
     -------
@@ -342,11 +347,13 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
     from linkelf.core.analysis.optical.excursion import excursions
     from linkelf.core.analysis.optical.signal_checks import noise_bandwidth_hz, transition_time
     from linkelf.core.analysis.optical.tdec import oma_runs, tdec
-    from linkelf.core.analysis.optical.tdecq import capture
+    from linkelf.core.analysis.optical.tdecq import capture, recover_clock
     from linkelf.core.operators.filters import bessel_thomson_3db_zpk, zpk_response
     from linkelf.engines.timedomain import TimeDomainEngine
 
     p = _profile(profile)
+    if clock_recovery and "cru_corner_mhz" not in p.parameters:
+        raise ProfileConflict(f"{p.name}: no clock recovery (cru_corner_mhz) in the profile to read TDEC on")
     if int(periods) < 1 or int(rin_periods) < 1:
         raise ValueError("periods and rin_periods are at least 1")
     _check_transmitter(tx)
@@ -381,11 +388,15 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
         long[name] = (whole, held)
         c = capture(y[: int(periods) * bits.size * m], m, bits, offset=whole.offset)
         caps[name] = (c, bits)
-        res = tdec(c, method)
+        read, followed = (recover_clock(c, float(p.value("baud_gbd")) * 1e9, float(p.value("cru_corner_mhz")) * 1e6)
+                          if clock_recovery else (c, None))
+        res = tdec(read, method)
         out[f"tdec_{name.lower()}_db"] = float(res.tdec_db)
         out[f"tdec_{name.lower()}"] = {"tdec_db": float(res.tdec_db), "oma_w": float(res.oma), "p_ave_w": float(res.p_ave),
                                        "offset_samples": int(c.offset), "crossing_ui": float(res.crossing_ui),
                                        "windows_ui": [float(w) for w in res.windows_ui], "seconds": time.perf_counter() - t0}
+        if followed is not None:
+            out[f"tdec_{name.lower()}"]["recovered_pp_ui"] = float(np.ptp(followed))
     out["tdec_db"] = out[f"tdec_{names[0].lower()}_db"]
     out["tdec_pattern_difference_db"] = abs(out["tdec_db"] - out[f"tdec_{names[1].lower()}_db"])
 
@@ -447,7 +458,8 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
                       "and the run makes no claim against the interface")
     provenance = dataclasses.replace(provenance, profiles=(p.name,), warnings=tuple(warned),
                                      overrides=provenance.overrides + tuple(p.replaced),
-                                     methods=provenance.methods + (("patterns", ", ".join(names)),
+                                     methods=provenance.methods + ((("clock_recovery_mhz", f"{float(p.value('cru_corner_mhz')):g}"),)
+                                                                   if clock_recovery else ()) + (("patterns", ", ".join(names)),
                                                                    ("rin_reflector_phases", str(len(rin_links or {})))))
     return TdecRun(values=out, budget={}, provenance=provenance, checks=checks, not_judged=not_judged, links=links)
 

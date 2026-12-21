@@ -51,12 +51,9 @@ pi against 62.6 mV at 0). **The variants** (:data:`VARIANTS`): an under-coupled 
 100 ppm on a loop of 8 MHz, and the neighbours 3 dB above the victim at TP3 (``unequal_lanes``: the OCI lets two lanes' received
 OMA differ by up to 3 dB).
 
-**The stressed receiver test** (the design module's ``calibrate_srs_signal``; the OCI's
-own conditions only): the OCI's stressed eye closure (SEC 3.4 dB, Table 2-4), the aggressors' OMA (-3.2 dBm, Table 2-4) and the
-limit (-6.2 dBm OMA, Table 2-3) are the OCI's rows in :mod:`linkelf.profiles.tdec`, read at TP3 at BER 2.4e-4 on PRBS31; the
-stressed signal's recipe is this profile's (``srs_isi_sec_db``, ``srs_noise_band_hz``, ``srs_sec_tolerance_db``), assumptions where
-the OCI gives none. Nothing is added from IEEE 802.3's NRZ stressed receiver test (95.8.8): no sinusoidal jitter, no sinusoidal
-interference, no limiting amplifier and no final low-pass filter; the design module lists each difference.
+**The stressed receiver test** is not this profile's: its numbers, its signal's recipe and its sinusoidal jitter are the stressed
+receiver profile ``OCI-1.0-200G-NRZ`` (:mod:`linkelf.profiles.stressed_rx`), run by :mod:`linkelf.system.stressed_rx`. The design
+gives the receiver from TP3 on with its neighbours at the aggressor OMA.
 
 **The receiver**: the photodiode as its equivalent circuit, its port the Norton source of R_sh and C_PD,
 and a circuit TIA built from its response and its loading over the shunt-feedback topology:
@@ -814,16 +811,6 @@ DESIGN = {
                                                        "attenuators less this (past their loss, their lasers higher); "
                                                        "the OCI lets two lanes' received OMA differ by up to 3 dB (Table 2-3), the "
                                                        "variant unequal_lanes its worst in service"),
-    "srs_isi_sec_db": (2.5, "dB", "assumption", "the stressed signal's eye closure from its low-pass filter alone, before its noise: "
-                                                "the OCI gives the stressed receiver test's SEC (3.4 dB, Table 2-4) and states no "
-                                                "share of it for the filter, so this share is the design's assumption ("
-                                                "the test follows the OCI's own conditions; the value as IEEE 802.3's NRZ "
-                                                "test, 95.8.8.2, takes its filter's closure, the rest with noise)"),
-    "srs_noise_band_hz": (53.125e9, "Hz", "assumption", "the stressed signal's Gaussian noise, flat on its drive to f_b, with no final "
-                                                       "filter (the OCI names none)"),
-    "srs_sec_tolerance_db": (0.02, "dB", "assumption", "the stressed signal's calibration: the mean of its SECs over the calibration's "
-                                                     "seeds within this of the OCI's (one seed's SEC spreads about "
-                                                     "0.05 dB, wider than this)"),
 }
 DESIGN.update(_derived_rows(DESIGN, _TIA_DERIVED))
 

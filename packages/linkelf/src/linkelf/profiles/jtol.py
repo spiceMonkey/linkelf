@@ -15,7 +15,8 @@ at a case frequency and NaN at any other, :meth:`JtolCases.specified` holds at t
 :func:`~linkelf.core.analysis.jtol.jtol_sweep` given no frequencies sweeps exactly the cases (:attr:`JtolCases.sweep_hz`),
 judges only them, and passes only when every case was swept.
 
-**IEEE 802.3's masks.** Each single-mode PAM4 PMD clause sets the sinusoidal jitter of its stressed receiver sensitivity
+**IEEE 802.3's masks.** The NRZ clause the OCI-type links' stressed receiver test follows, Clause 95, sets its sinusoidal jitter by a
+table of ranges of its own. Each single-mode PAM4 PMD clause sets the sinusoidal jitter of its stressed receiver sensitivity
 test, directly or through the clause whose method it reuses; two tables of ranges result. Each electrical PMD clause of
 802.3ck and P802.3dj tests its receiver's jitter tolerance at the cases of a table, its own or its sibling's; two tables
 of cases result. Their values are profile data (``profiles/data/standards.json``, section ``"jtol"``), each with its
@@ -29,6 +30,7 @@ measurements.
 ============================ ===================== ======================================================================= ============
 name                         document              where the clause sets the sinusoidal jitter                             table
 ============================ ===================== ======================================================================= ============
+``802.3-2022-95``            IEEE Std 802.3-2022   95.8.8.5                                                                95-11
 ``802.3-2022-121``           IEEE Std 802.3-2022   121.8.10.4                                                              121-12
 ``802.3-2022-122``           IEEE Std 802.3-2022   122.8.10.1, which applies 121.8.10.4                                    121-12
 ``802.3-2022-124``           IEEE Std 802.3-2022   124.8.10, the method of 121.8.10 with no exception on the jitter         121-12
@@ -47,6 +49,9 @@ name                         document              where the clause sets the sin
 ``P802.3dj-D3.3-176D``       IEEE P802.3dj D3.3    176D.8.13 (C2M, the host and the module); calibration at Case G         176D-13
 ============================ ===================== ======================================================================= ============
 
+- **Table 95-11** (IEEE Std 802.3-2022, NRZ, whose measurements' clock recovery has a 10 MHz corner, 95.8.5.1): no requirement below
+  100 kHz; from 100 kHz to 10 MHz, 5 x 10^5 Hz over the frequency (5 UI to 0.05 UI); above 10 MHz, 0.05 UI, up to at least 10 times
+  the receiver's loop bandwidth.
 - **Table 121-12** (IEEE Std 802.3-2022, 26.5625 GBd and every rate that reuses it): no requirement below 40 kHz; from
   40 kHz to 4 MHz, 2 x 10^5 Hz over the frequency (5 UI to 0.05 UI, -20 dB per decade); above 4 MHz, 0.05 UI, up to at
   least 10 times the receiver's loop bandwidth.
@@ -541,7 +546,7 @@ def jtol_catalog() -> dict[str, JtolEntry]:
     --------
     >>> c = jtol_catalog()
     >>> len(c), c["802.3-2022-140"].table, c["P802.3dj-D3.3-182"].status
-    (16, '802.3-2022 Table 121-12', 'draft')
+    (17, '802.3-2022 Table 121-12', 'draft')
     >>> e = c["802.3ck-2022-163"]
     >>> e.table, e.calibration, e.cru.corner_mhz, e.cru.alternatives[0].corner_mhz
     ('802.3ck-2022 Table 162-17', 'F', 4, 1)

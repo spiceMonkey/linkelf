@@ -261,12 +261,40 @@ def capture(waveform, samples_per_ui, symbols, *, offset=None) -> CapturedWavefo
     return CapturedWaveform(r, m, s, int(offset) % r.size)
 
 
+def _crossing_times(c: CapturedWaveform) -> tuple[np.ndarray, np.ndarray]:
+    """The UIs of a capture that start with a crossing of its average, and each crossing's time from the nominal boundary, UI
+    (linear interpolation between samples, the crossing nearest the boundary within half a UI)."""
+    m = c.samples_per_ui
+    r = c.waveform
+    n_ui = r.size // m
+    level = float(r.mean())
+    sym = np.resize(c.symbols, n_ui)
+    side = 2 * sym > sym.max()                                             # the upper half of the pattern's levels
+    across = np.flatnonzero(side != np.roll(side, 1))                     # UI n starts with a crossing
+    if across.size == 0:
+        raise ValueError("the pattern never crosses its average: no clock to recover")
+    half = m // 2
+    start = c.offset - half                                                # the sample where UI 0 starts
+    k = np.arange(-half, half + 1)
+    idx = (start + across[:, None] * m + k[None, :]) % r.size
+    d = r[idx] - level
+    change = (d[:, :-1] < 0) != (d[:, 1:] < 0)
+    dist = np.where(change, np.abs(k[:-1] + 0.5), np.inf)
+    j = np.argmin(dist, axis=1)
+    found = np.isfinite(dist[np.arange(across.size), j])
+    if not found.any():
+        raise ValueError("no crossing of the average found near the UI boundaries: no clock to recover")
+    rows, j = np.flatnonzero(found), j[found]
+    d0, d1 = d[rows, j], d[rows, j + 1]
+    return across[found], (k[j] + d0 / (d0 - d1)) / m
+
+
 def recover_clock(c: CapturedWaveform, baud_hz, corner_hz) -> tuple[CapturedWaveform, np.ndarray]:
     """The capture read on a clock recovered from it: a first-order loop, 20 dB per decade, with its corner at ``corner_hz``.
 
     The clock recovery unit of the TDECQ setups (IEEE 802.3-2022 121.8.5.1: a 4 MHz corner and a 20 dB/decade slope, which
     a software unit may implement; P802.3dj D3.3 180.9.6 and its exceptions). Each UI boundary the waveform crosses its average
-    at (a symbol 0 or 1 next to a 2 or 3) gives the time of that crossing, by linear interpolation; a first-order loop
+    at (a symbol 0 or 1 next to a 2 or 3; on a two-level capture, a 0 next to a 1) gives the time of that crossing, by linear interpolation; a first-order loop
     follows those times, ``phi += g (t - phi)`` at each crossing, with ``g = 1 - exp(-2 pi corner_hz / (baud_hz d))`` and
     ``d`` the pattern's crossings per UI, so its jitter transfer is a low-pass at about the corner. It runs twice around the
     periodic capture and keeps the second turn, so it starts settled. The waveform is then read at each UI's recovered time,
@@ -308,28 +336,8 @@ def recover_clock(c: CapturedWaveform, baud_hz, corner_hz) -> tuple[CapturedWave
     n_ui = r.size // m
     if not 0 < float(corner_hz) < 0.1 * float(baud_hz):
         raise ValueError("corner_hz must be above 0 and below a tenth of the symbol rate")
-    level = float(r.mean())
-    sym = np.resize(c.symbols, n_ui)
-    side = sym >= 2
-    across = np.flatnonzero(side != np.roll(side, 1))                     # UI n starts with a crossing
-    if across.size == 0:
-        raise ValueError("the pattern never crosses its average: no clock to recover")
-    half = m // 2
-    start = c.offset - half                                                # the sample where UI 0 starts
-    k = np.arange(-half, half + 1)
-    idx = (start + across[:, None] * m + k[None, :]) % r.size
-    d = r[idx] - level
-    change = (d[:, :-1] < 0) != (d[:, 1:] < 0)
-    dist = np.where(change, np.abs(k[:-1] + 0.5), np.inf)
-    j = np.argmin(dist, axis=1)
-    found = np.isfinite(dist[np.arange(across.size), j])
-    if not found.any():
-        raise ValueError("no crossing of the average found near the UI boundaries: no clock to recover")
-    rows, j = np.flatnonzero(found), j[found]
-    d0, d1 = d[rows, j], d[rows, j + 1]
-    t = (k[j] + d0 / (d0 - d1)) / m                                       # UI from the nominal boundary
+    at, t = _crossing_times(c)                                            # UI from the nominal boundary
     t = t - t.mean()
-    at = across[found]
     g = 1.0 - np.exp(-2.0 * np.pi * float(corner_hz) / (float(baud_hz) * at.size / n_ui))
     phi = signal.lfilter([g], [1.0, -(1.0 - g)], np.r_[t, t])[t.size:]   # the second turn
     per_ui = phi[np.searchsorted(at, np.arange(n_ui), side="right") - 1]   # held from each crossing on

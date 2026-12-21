@@ -9,6 +9,11 @@ linkelf.system.stressed_rx
 .. autosummary::
    :toctree: generated
 
+   NrzStressedSignal
+   nrz_source_link
+   stressed_eye_closure
+   stress_to
+   calibrate_nrz_stressed_signal
    StressSettings
    StressedSignal
    AggressorLane

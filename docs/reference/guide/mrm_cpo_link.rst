@@ -486,50 +486,69 @@ What the runs show:
 The stressed receiver test
 --------------------------
 
-The test follows the OCI's own conditions only: the receiver must meet 2.4e-4 on PRBS31 with a stressed
-signal at TP3 of at most -6.2 dBm OMA (Table 2-3) and a stressed eye closure (SEC) of 3.4 dB, while each neighbour runs at
--3.2 dBm OMA, 3 dB above (Table 2-4). The OCI gives the SEC and the powers but not how the signal is made, so the design makes it
-this way:
+The OCI's receiver rows include a stressed receiver sensitivity. The test is the OCI's own: the receiver must meet 2.4e-4 on PRBS31
+with a stressed signal at TP3 of at most -6.2 dBm OMA (Table 2-3) and a stressed eye closure (SEC) of 3.4 dB, while each neighbour
+runs at -3.2 dBm OMA, 3 dB above (Table 2-4). The OCI gives the SEC and the powers but not how the signal is made, so the test
+follows the steps of IEEE 802.3's NRZ stressed receiver test (95.8.8.2) with the OCI's numbers. Everything the test reads, the
+numbers and where each comes from, is in the library's test profile ``"OCI-1.0-200G-NRZ"``
+(:func:`~linkelf.profiles.stressed_rx.stressed_rx_profile`), which names the OCI's TDEC profile for the values it shares with it.
+:func:`~linkelf.system.stressed_rx.calibrate_nrz_stressed_signal` makes the signal and
+:func:`~linkelf.system.stressed_rx.run_stressed_receiver` runs a receiver on it; no part of either belongs to this design:
 
 - the extinction ratio at the OCI's least, 3.5 dB;
-- a fourth-order Bessel-Thomson low-pass filter that closes the eye by 2.5 dB with nothing else on (``srs_isi_sec_db``, an
-  assumption: the OCI states no share);
-- then Gaussian noise, flat to f_b, until the mean SEC over four seeds of the noise is 3.4 dB, within ``srs_sec_tolerance_db``
-  (0.02 dB); one seed's SEC spreads about 0.05 dB.
+- a fourth-order Bessel-Thomson low-pass filter that closes the eye by 2.5 dB with nothing else on: the least 95.8.8.2 asks of the
+  filter and the E/O converter;
+- with the sinusoidal jitter chosen, the sinusoid on at the mask's amplitude (0.05 UI at a frequency from 50 MHz up) while the
+  closure is calibrated, so that the noise fills only what the filter and the jitter leave;
+- then Gaussian noise, flat to f_b, until the mean SEC over four seeds of the noise is 3.4 dB, within 0.02 dB (one seed's SEC
+  spreads about 0.05 dB). The total is met, not exceeded: the OCI's closure is the total in every run.
 
-SEC is TDEC's measurement on the signal at TP3 through the OCI's reference receiver (26.5625 GHz), on SSPR. What IEEE 802.3's NRZ
-stressed receiver test (95.8.8) has and this test does not add:
+SEC is TDEC's measurement on the signal at TP3 through the OCI's reference receiver (26.5625 GHz), on SSPR. The OCI names no
+sinusoidal jitter, so the OCI's own test, the default, has none. The sinusoidal jitter is a choice of the run, IEEE's and marked as
+such: ``jitter="802.3-2022-95"`` takes Table 95-11's mask with a 10 MHz clock recovery, and the alternative
+``"802.3-2022-121"`` Table 121-12's mask with the 4 MHz clock recovery of Clause 121. A mask goes with the clock recovery of its own
+clause as a named pair; a mask with the other's clock recovery is refused. With jitter, the verdict is pass or fail at the mask's
+amplitude at each frequency; the largest amplitude tolerated is reported beside it as information. The signal's J2 and J4 are
+measured and reported (with 0.05 UI at 50 MHz: 0.299 and 0.473 UI; with none: 0.292 and 0.473 UI), beside the 0.39 and 0.53 UI
+that 100GBASE-SR4 asks of its own stress; the OCI sets no target on either.
 
-- sinusoidal jitter: IEEE 95.8.8 adds it to the stressed signal; the OCI names none;
-- sinusoidal interference: IEEE 95.8.8 adds interferers to the stress; the OCI names none;
-- a limiting amplifier: IEEE 95.8.8's stressed signal passes one; the OCI names none;
-- a final low-pass filter after the noise: IEEE 95.8.8 filters the stress last; here the noise is flat to f_b;
-- J2 and J4 targets: IEEE 95.8.8 states the stressed eye's jitter; the OCI states its SEC alone;
-- the ISI share: IEEE 95.8.8's recipe sets the filter's closure first; the OCI states none, so the 2.5 dB is an assumption;
+What IEEE 802.3's NRZ stressed receiver test (95.8.8) has and this test does not use:
+
+- the sinusoidal amplitude interferers and the limiting amplifier: 95.8.8.2 allows another set-up that makes an equivalent stress,
+  and the filter, the sinusoid and the noise make it here;
+- a final low-pass filter after the noise and an eye mask on the signal: the noise is flat to f_b;
+- the closure's reading at 0.75 of the rate (39.84 GHz scaled to this rate): the closure is read through the OCI's reference
+  receiver, the only one the OCI gives, and the other would ask a harsher signal for the same 3.4 dB;
+- targets on J2 and J4: the OCI sets none;
 - the device's own transmitters: the neighbours are the design's own transmitters at the aggressor OMA; the victim's own transmit
   lanes do not run during the count.
 
-Three functions in :mod:`linkelf.system._designs.mrm_cpo_nrz` run the test:
+The design's part is thin, in :mod:`linkelf.system._designs.mrm_cpo_nrz`:
 
-- ``calibrate_srs_signal(profile)`` finds the filter and the noise.
+- ``srs_signal(profile)`` makes the stressed signal on the design's time grid and wavelength.
 - ``mrm_cpo_nrz_srs_link(profile, signal)`` builds the test. The stressed signal takes the victim's lane up to TP3, the
   neighbours' own transmitters are raised to the aggressor OMA, and the design's receiver runs from TP3 on, its equalizer solved
-  on the stressed signal.
+  on the stressed signal. ``stressed_receiver_test`` counts it through the library's run.
 - ``stressed_sensitivity`` finds the victim's OMA at 2.4e-4 the way the sensitivity is found, with a count on each side of the
   target whose interval lies wholly beyond it (bracketed). The clock recovery acquires at the limit, then the victim's power steps
   down within the run. Its loop is the design's (the detector gain of the design point's S-curve); the stressed eye's own gain is
   measured and reported beside. Its verdict comes from counts at the limit, doubled from 2.0M bits until the interval lies wholly
   below the target ("met") or wholly above ("not met"), or reads "inconclusive at this length" at 8.0M bits.
 
-The receiver is the one, the CTLE and a one-tap DFE at its system level (the rows ``dfe_taps`` 1 and
-``rx_dfe_model`` ``"system"``; the profile's defaults are still the slicer alone).
+The jitter tolerance of the same link, :func:`~linkelf.system.link_analysis.link_jitter_tolerance`, takes the mask by the profile's
+name. A sampler that wraps its offset into one UI cannot show more than about 1 UI peak to peak of a sinusoid its loop follows, so the
+sweep lets the sampler follow instead. On the design at the mask's amplitude, in 625k bits, all frequencies pass at 2.4e-4: with no
+jitter 3.2e-6; 1 MHz (0.5 UI) 9.6e-6; 10 MHz (0.05 UI) 4.8e-6; 100 kHz (5 UI) 6.3e-7. The largest amplitude tolerated is 0.595 UI at
+1 MHz and 0.436 UI at 10 MHz.
+
+The receiver is the CTLE and a one-tap DFE at its system level (the rows ``dfe_taps`` 1 and ``rx_dfe_model`` ``"system"``; the
+profile's defaults are still the slicer alone).
 
 The stressed signal reached a mean SEC of 3.41 dB over its four seeds (3.38 to 3.44 dB each), 2.49 dB of it from the filter at
 21.7 GHz, at an extinction ratio of 3.50 dB. The noise's RMS is 0.132 of the drive (the levels are plus and minus the drive). On
 three other seeds of the noise its SEC reads 3.37 to 3.42 dB. Every neighbour sits 3.01 dB above the design's own TP3 OMA: its
 plant attenuator is at 0 dB and its laser 0.51 dB higher. The stressed sensitivity is judged against the limit, beside the
-unstressed sensitivity, at the same CTLE setting (the figures, on a loop tuned to the stressed eye, in
-brackets):
+unstressed sensitivity, at the same CTLE setting:
 
 .. list-table::
    :header-rows: 1

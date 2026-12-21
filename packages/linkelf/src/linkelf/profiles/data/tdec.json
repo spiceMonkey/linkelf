@@ -8,14 +8,14 @@
       "source": "assumption: IEEE Std 802.3-2022 95.8.5's histogram width; the OCI names the method by reference and not the width"
     },
     "cru_corner_mhz": {
-      "value": 4,
+      "value": 10,
       "unit": "MHz",
-      "source": "assumption: the clock recovery of the TDEC measurement, first order; the OCI does not give it, and 4 MHz is IEEE Std 802.3's at this rate (Clause 121's TDECQ CRU)"
+      "source": "IEEE Std 802.3-2022 95.8.5.1, the clock recovery of the TDEC measurement, first order; the OCI names the method by reference and does not give the corner. run_tdec reads its captures on it when asked (clock_recovery=True)"
     },
     "cru_slope_db_per_decade": {
       "value": 20,
       "unit": "dB/decade",
-      "source": "assumption: first order, as cru_corner_mhz"
+      "source": "IEEE Std 802.3-2022 95.8.5.1, as cru_corner_mhz"
     },
     "oma_run_ui": {
       "value": 8,
@@ -357,7 +357,7 @@
         "srs_oma_dbm": {
           "value": -6.2,
           "unit": "dBm",
-          "source": "OCI MSA 200G line interface v1.0, Table 2-3, stressed receiver sensitivity (OMA), on PRBS31, at BER 2.4e-4 with the conformance signal at TP3 (note 2); the OCI-type design's stressed receiver test reads it under the OCI's own conditions (Table 2-4's SEC and aggressor OMA, nothing added from IEEE 802.3 95.8.8)"
+          "source": "OCI MSA 200G line interface v1.0, Table 2-3, stressed receiver sensitivity (OMA), on PRBS31, at BER 2.4e-4 with the conformance signal at TP3 (note 2); the test's conditions are Table 2-4's"
         },
         "srs_sec_db": {
           "value": 3.4,

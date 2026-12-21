@@ -44,6 +44,14 @@ its reference receiver, its clock recovery and its return loss are TDECQ's. The 
    allows), the interferer's frequency, and overshoot, undershoot and the power excursion where the clause names them (140 FR1 and LR1,
    151, 181, 183). The calibrated SECQ is the last :func:`~linkelf.system.tdecq.run_tdecq` of the calibration itself.
 
+**An NRZ signal** (:func:`calibrate_nrz_stressed_signal`; IEEE Std 802.3-2022 95.8.8, its numbers the profile's, as the OCI's). The same
+source with two levels and without the interferer (:data:`NRZ_SOURCE_BLOCKS`), its closure SEC, TDEC's measurement
+(:func:`stressed_eye_closure`), not SECQ: the extinction ratio at the least, the filter's share of the closure, then the noise to the
+total. The sinusoidal jitter is the run's choice: none, the OCI's own test, or a clause's mask with that clause's clock recovery
+(:class:`~linkelf.profiles.stressed_rx.JitterMethod`), on while the closure is calibrated so the total is the same. J2 and J4 of the
+stressed eye are measured and reported, not targets. The largest sinusoid a receiver tolerates on the signal is
+:func:`~linkelf.system.link_analysis.link_jitter_tolerance`'s, information beside the pass or fail at the mask.
+
 **The test** (:func:`run_stressed_receiver`). The calibrated source with an attenuator that puts
 its OMA at the receiver at the clause's stressed receiver sensitivity, the sinusoidal jitter at the test's frequency with the mask's
 amplitude there, aggressor lanes at the clause's OMA (:class:`AggressorLane`, joined to the receiver under test where the user's
@@ -75,10 +83,11 @@ from typing import Mapping, NamedTuple, Sequence
 import numpy as np
 
 from linkelf.blocks.clock.base import _require_live
+from linkelf.blocks.analog import Tia
 from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.linear import RationalFilter
 from linkelf.blocks.noise import NoiseAdder, SineInterferer
-from linkelf.blocks.optical import Eml, OpticalAttenuator
+from linkelf.blocks.optical import Eml, OpticalAttenuator, Photodetector
 from linkelf.blocks.receiver import RxPrecodingDecoder
 from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.blocks.tx_dsp import TxPrecoder
@@ -88,7 +97,7 @@ from linkelf.core.analysis.measure import count_dispersion
 from linkelf.core.analysis.optical import signal_checks as S
 from linkelf.core.analysis.optical import tdecq as T
 from linkelf.core.noise.jitter import PeriodicJitter
-from linkelf.core.operators.filters import bessel_thomson_zpk
+from linkelf.core.operators.filters import bessel_thomson_3db_zpk, bessel_thomson_zpk
 from linkelf.core.signal.sources.symbols import square_wave
 from linkelf.core.types import NoiseSource, Stimulus, TimeBase
 from linkelf.engines._jitter_account import runs_already_tracked
@@ -99,19 +108,27 @@ from linkelf.engines.timedomain.symbols import pattern_period
 from linkelf.profiles.base import Profile, ProfileConflict
 from linkelf.profiles.design import design_profile
 from linkelf.profiles.error_ratio import error_ratio_arguments, error_ratio_profile
-from linkelf.profiles.stressed_rx import RIN_METHODS, stressed_rx_catalog, stressed_rx_profile
+from linkelf.profiles.stressed_rx import RIN_METHODS, JitterMethod, jitter_method, stressed_rx_catalog, stressed_rx_profile
 from linkelf.profiles.tdecq import tdecq_profile
 from linkelf.system.config import ConfiguredLink, configure
+from linkelf.system.link_analysis import _at, following_sampler
 from linkelf.system.optical_tx import ReflectanceCheck, _analog_noise_bandwidth, _run_noise_bandwidth, judge_reflectance
 from linkelf.system.tdecq import TdecqRun, reference_receiver, run_tdecq
 
-__all__ = ["SOURCE_BLOCKS", "SQUARE_WAVE", "StressSettings", "StressedSignal", "AggressorLane", "StressedRxRun", "source_link",
+__all__ = ["NRZ_SOURCE_BLOCKS", "NrzStressedSignal", "nrz_source_link", "stressed_eye_closure", "stress_to",
+           "calibrate_nrz_stressed_signal", "SOURCE_BLOCKS", "SQUARE_WAVE", "StressSettings", "StressedSignal", "AggressorLane", "StressedRxRun", "source_link",
            "sinusoidal_jitter", "with_precoding", "source_rin", "calibrate_stressed_signal", "measure_stressed_signal",
            "stressed_receiver_link", "run_stressed_receiver", "ber_check", "bler_figures", "bler_objective",
            "check_receiver_reflectance"]
 
 #: the blocks of the stressed source, in order (``srs_lpf`` only with a filter)
 SOURCE_BLOCKS = ("srs_tx", "srs_lpf", "srs_si", "srs_noise", "srs_eo")
+
+#: the blocks of the two-level (NRZ) stressed source, in order
+NRZ_SOURCE_BLOCKS = ("srs_tx", "srs_lpf", "srs_noise", "srs_eo")
+
+#: the two-level calibration's search: at most this many measurements per stress, and the filter's range over the rate
+STRESS_MAX_EVALS, _LPF_RANGE = 24, (0.1, 2.0)
 
 #: 3 dB frequency of the fourth-order Bessel-Thomson prototype 105 / theta_4(s), rad/s
 _BT4_3DB = 2.1139176749042154
@@ -121,7 +138,7 @@ _BT4_3DB = 2.1139176749042154
 _MAX_OFFSET_UI = 3.5
 
 #: the patterns this builder sends for the test, by the profile's name for them
-_PATTERNS = {"PRBS31Q": Stimulus("PRBS31Q", convention="802.3")}
+_PATTERNS = {"PRBS31Q": Stimulus("PRBS31Q", convention="802.3"), "PRBS31": Stimulus("PRBS31")}
 
 
 def _linear_eo(v):
@@ -294,6 +311,8 @@ def with_precoding(link: Link, enabled: bool) -> Link:
 
 
 def _secq_profile(p: Profile) -> Profile:
+    if "tdecq_profile" not in p.parameters:
+        raise ProfileConflict(f"{p.name}: a two-level (NRZ) signal, calibrated to its stressed eye closure: calibrate_nrz_stressed_signal")
     return tdecq_profile(str(p.value("tdecq_profile")))
 
 
@@ -468,6 +487,357 @@ def _solve(f, lo, hi, target, tol, *, max_evals, grow=2.0, limit=None, log=False
             side = -1
     x, y = min(seen, key=lambda xy: abs(xy[1] - target))
     return x, y, len(seen)
+
+
+# ------------------------------------------------------------------------------------------------------------- the NRZ signal
+
+
+@dataclass(frozen=True)
+class NrzStressedSignal:
+    """A calibrated two-level stressed receiver test signal (:func:`calibrate_nrz_stressed_signal`).
+
+    Attributes
+    ----------
+    profile : str
+        The stressed receiver profile.
+    settings : StressSettings
+        The source's settings; ``sj_pp_ui`` 0 for a signal with no sinusoidal jitter.
+    timebase : TimeBase
+    jitter : JitterMethod or None
+        The mask and the clock recovery the signal was calibrated with; None: no sinusoidal jitter.
+    quantities : mapping
+        ``sec_db`` (the mean over the seeds), ``sec_seeds_db``, ``sec_isi_db`` (the filter's share), ``extinction_ratio_db``,
+        ``oma_outer_dbm`` and ``average_power_dbm`` (the source's), ``j2_ui`` and ``j4_ui`` (the stressed eye's jitter on the
+        recovered clock, pooled over the seeds, with ``jitter_crossings`` how many), ``sj_pp_ui``, ``sj_hz``.
+    checks : tuple of Check
+    steps : tuple of dict
+        Each search's measurements.
+    verdict : str
+        ``"calibrated"`` when every check passed, else ``"not calibrated"``.
+    overrides : tuple of str
+    """
+
+    profile: str
+    settings: StressSettings
+    timebase: TimeBase
+    jitter: JitterMethod | None
+    quantities: Mapping[str, object]
+    checks: tuple
+    steps: tuple
+    verdict: str
+    overrides: tuple = ()
+
+    @property
+    def link(self) -> Link:
+        """The calibrated source, every stress on."""
+        return nrz_source_link(self.settings, self.timebase)
+
+    @property
+    def sec_db(self) -> float:
+        return float(self.quantities["sec_db"])
+
+    def as_dict(self) -> dict:
+        """The signal as plain values, for a record: its settings, its quantities, its verdict and its searches."""
+        return {"profile": self.profile, **dataclasses.asdict(self.settings), **self.quantities, "oma_dbm": self.quantities["oma_outer_dbm"],
+                "jitter": None if self.jitter is None else self.jitter.name, "met": self.verdict == "calibrated",
+                "steps": [dict(s) for s in self.steps]}
+
+
+def _nrz_source(v: Mapping, tb: TimeBase, *, sj: bool = True, noise: bool = True, generator: str = "srs_tx") -> list:
+    """The two-level source's blocks at the settings ``v`` (:class:`StressSettings`' names). With a sinusoid in the settings the
+    generator keeps the offset range the masks ask for whether the sinusoid is on or off, so its delay does not move with it; with
+    none it is a plain generator."""
+    jitter, reach = (), {}
+    if float(v["sj_pp_ui"]) > 0:
+        if float(v["sj_pp_ui"]) / 2.0 > _MAX_OFFSET_UI - 0.25:
+            raise ValueError(f"the sinusoidal jitter's peak, {float(v['sj_pp_ui']) / 2.0:g} UI, is beyond the source's {_MAX_OFFSET_UI:g} UI")
+        reach = {"max_offset_ui": _MAX_OFFSET_UI, "jitter_mode": "edge"}
+        jitter = (PeriodicJitter(((float(v["sj_pp_ui"]) / 2.0, float(v["sj_hz"])),)),) if sj else ()
+    sigma, band = float(v["noise_rms_v"]), float(v["noise_band_hz"])
+    f = np.linspace(0.0, 0.5 / tb.dt_s, 2049)
+    psd = np.where(f <= band, sigma ** 2 / band, 0.0)
+    return [PamTransmitter(generator, tb, n_levels=2, amplitude_v=float(v["drive_v"]), jitter_extra=jitter, **reach),
+            RationalFilter("srs_lpf", bessel_thomson_3db_zpk(float(v["lpf_bw_hz"]), 4), tb),
+            NoiseAdder("srs_noise", (NoiseSource.voltage("srs.gaussian", f_hz=f, psd_v2_per_hz=psd),), tb, kind="waveform",
+                       bypass=not (noise and sigma > 0)),
+            Eml("srs_eo", tb, curve=_linear_eo, power_dbm=float(v["power_dbm"]), wavelength_nm=float(v["wavelength_nm"]))]
+
+
+def nrz_source_link(settings: StressSettings, timebase: TimeBase, *, sj: bool = True, noise: bool = True,
+                    generator: str = "srs_tx") -> Link:
+    """The two-level stressed source (:data:`NRZ_SOURCE_BLOCKS`): a pattern generator with the sinusoidal jitter on its clock, a
+    fourth-order Bessel-Thomson low-pass filter that makes the ISI, Gaussian noise flat to ``noise_band_hz``, and an E/O converter
+    linear in power. No interferer and no limiter: a signal whose settings hold an interferer is refused.
+
+    Parameters
+    ----------
+    settings : StressSettings
+    timebase : TimeBase
+    sj, noise : bool, default True
+        Each stress on, or off.
+    generator : str, default "srs_tx"
+        The pattern generator's name in the link.
+
+    Examples
+    --------
+    >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=16)
+    >>> s = StressSettings(0.38, 22e9, 0.05, 0.0, 0.0, 0.05, 50e6, 0.0, 1311.0, 53.125e9)
+    >>> nrz_source_link(s, tb).through == NRZ_SOURCE_BLOCKS
+    True
+    """
+    if settings.si_amplitude_v:
+        raise ValueError("the two-level source has no sinusoidal interferer: si_amplitude_v is 0")
+    return Link.chain(*_nrz_source(dataclasses.asdict(settings), timebase, sj=sj, noise=noise, generator=generator))
+
+
+def _sec(p: Profile, v: Mapping, tb: TimeBase, *, sj: bool = True, noise: bool = True, seed: int = 0, periods: int = 3,
+         engine=None, jitter: bool = False) -> dict:
+    """One capture of the two-level source through the profile's reference receiver and its SEC (:func:`stressed_eye_closure`); with
+    ``jitter`` also the capture on the recovered clock (``on_clock``)."""
+    from linkelf.core.analysis.optical.tdec import tdec
+    from linkelf.engines.timedomain import TimeDomainEngine
+    from linkelf.profiles.tdec import tdec_method, tdec_profile
+
+    tp = tdec_profile(p.value("tdec_profile"))
+    m = tb.samples_per_ui
+    bw = float(p.value("sec_receiver_bt4_ghz")) * 1e9
+    ref = [Photodetector("ref_pd", tb, responsivity_a_per_w=1.0, shot_noise=False), Tia("ref_oe", tb, z_t_ohm=1.0),
+           RationalFilter("ref_bt4", bessel_thomson_3db_zpk(bw, 4), tb)]
+    pattern = Stimulus(str(p.value("srs_calibration_pattern")))
+    with_warnings = configure(Link.chain(*_nrz_source(v, tb, sj=sj, noise=noise), *ref))
+    n = pattern_period(pattern)
+    r = (TimeDomainEngine() if engine is None else engine).run(with_warnings, pattern, n * (int(periods) + 1), record=("ref_bt4",),
+                                                               seed=int(seed), skip_ui=0)
+    x0, y = r.values["outputs"]["ref_bt4"]
+    sym = np.asarray(r.values["symbols"], dtype=int)
+    y = np.asarray(y, dtype=float)
+    held = int(periods)
+    k0 = -(-(int(x0) + n * m) // (n * m)) * n                   # the first symbol of a whole period after the first period
+    while k0 * m - int(x0) + held * n * m > y.size:
+        held -= 1
+    if held < 1:
+        raise ValueError(f"the stressed signal's run holds no whole period of {pattern.pattern} after the first")
+    c = T.capture(y[k0 * m - int(x0): k0 * m - int(x0) + held * n * m], m, sym[k0: k0 + n])
+    tone = sj and float(v["sj_pp_ui"]) > 0
+    on_clock = (T.recover_clock(c, 1.0 / tb.ui_s, jitter_method(p).cru_corner_mhz * 1e6 if v.get("cru_hz") is None else float(v["cru_hz"]))[0]
+                if tone or jitter else None)
+    res = tdec(on_clock if tone else c, tdec_method(tp))
+    p1, p0 = float(res.p_ave) + float(res.oma) / 2, float(res.p_ave) - float(res.oma) / 2
+    out = {"sec_db": float(res.tdec_db), "oma_w": float(res.oma), "oma_dbm": float(10 * np.log10(float(res.oma) * 1e3)),
+           "p_ave_dbm": float(10 * np.log10(float(res.p_ave) * 1e3)),
+           "extinction_ratio_db": float(10 * np.log10(p1 / p0)) if p0 > 0 else math.inf, "periods": held,
+           "pattern": pattern.pattern, "receiver_bt4_hz": bw}
+    return {**out, "on_clock": on_clock} if jitter else out
+
+
+def stressed_eye_closure(profile, settings: StressSettings, timebase: TimeBase, *, sj: bool = True, noise: bool = True, seed: int = 0,
+                         periods: int | None = None, jitter: JitterMethod | None = None, engine=None) -> dict:
+    """The stressed eye closure, SEC, of a two-level stressed signal: TDEC's measurement (IEEE Std 802.3-2022 95.8.5, the multimode
+    terms 0 as 95.8.8.2 sets them) on the source's light through the profile's reference receiver, over whole periods of its
+    calibration pattern after one that settles. With the sinusoidal jitter on it is read on the clock recovered from the capture,
+    ``jitter``'s corner (default the profile's); without, on the pattern generator's own clock.
+
+    Parameters
+    ----------
+    profile : Profile or str
+        An NRZ stressed receiver profile.
+    settings : StressSettings
+    timebase : TimeBase
+    sj, noise : bool, default True
+    seed : int, default 0
+    periods : int, optional
+        Default the profile's ``srs_capture_periods``.
+    jitter : JitterMethod, optional
+    engine : TimeDomainEngine, optional
+
+    Returns
+    -------
+    dict
+        ``sec_db``, ``oma_w``, ``oma_dbm``, ``p_ave_dbm``, ``extinction_ratio_db``, ``periods``, ``pattern``, ``receiver_bt4_hz``.
+    """
+    p = _nrz_profile(profile)
+    v = {**dataclasses.asdict(settings), "cru_hz": None if jitter is None else jitter.cru_corner_mhz * 1e6}
+    return _sec(p, v, timebase, sj=sj, noise=noise, seed=seed, engine=engine,
+                periods=int(p.value("srs_capture_periods") if periods is None else periods))
+
+
+def stress_to(closure_of, target_db: float, lo: float, hi: float, *, tol_db: float, rising: bool, max_evals: int = STRESS_MAX_EVALS) -> dict:
+    """The stress x in [``lo``, ``hi``] at which ``closure_of(x)`` (an eye closure, dB) is ``target_db`` within ``tol_db``: bisection on
+    log x (the noise's RMS and the filter's bandwidth are scales), ``rising`` whether the closure grows with x (the noise) or falls
+    (the filter's bandwidth). Returns ``x``, ``sec_db``, ``evals`` (every ``(x, sec_db)`` measured) and ``converged``.
+
+    Raises
+    ------
+    ValueError
+        A range not above 0, or one whose ends do not hold the target between them (the closure at each end named).
+
+    Examples
+    --------
+    >>> r = stress_to(lambda x: 10 * x, 3.4, 0.01, 1.0, tol_db=0.01, rising=True)
+    >>> abs(r["sec_db"] - 3.4) <= 0.01, r["converged"]
+    (True, True)
+    """
+    if not 0 < float(lo) < float(hi):
+        raise ValueError(f"a stress's range is above 0 and rising: {lo!r} to {hi!r}")
+    evals = []
+
+    def at(x):
+        v = float(closure_of(float(x)))
+        evals.append((float(x), v))
+        return v
+
+    a, b = float(lo), float(hi)
+    fa, fb = at(a), at(b)
+    sign = 1.0 if rising else -1.0
+    if not (sign * (fa - target_db) <= 0 <= sign * (fb - target_db)):
+        raise ValueError(f"the eye closure does not reach {target_db:g} dB within the stress's range: {fa:.4g} dB at {a:.4g}, "
+                         f"{fb:.4g} dB at {b:.4g}")
+    for x, v in ((a, fa), (b, fb)):
+        if abs(v - target_db) <= tol_db:
+            return {"x": x, "sec_db": v, "evals": evals, "converged": True}
+    while len(evals) < int(max_evals):
+        mid = math.sqrt(a * b)
+        v = at(mid)
+        if abs(v - target_db) <= tol_db:
+            return {"x": mid, "sec_db": v, "evals": evals, "converged": True}
+        if sign * (v - target_db) < 0:
+            a = mid
+        else:
+            b = mid
+    x, v = min(evals, key=lambda e: abs(e[1] - target_db))
+    return {"x": x, "sec_db": v, "evals": evals, "converged": False}
+
+
+def _nrz_profile(profile) -> Profile:
+    p = stressed_rx_profile(profile) if isinstance(profile, str) else profile
+    if not isinstance(p, Profile) or "sec_db" not in p.parameters:
+        raise ProfileConflict("give an NRZ stressed receiver profile, whose signal is calibrated to a stressed eye closure (SEC), or its "
+                              "name (OCI-1.0-200G-NRZ); a PAM4 profile's is calibrated to SECQ, by calibrate_stressed_signal")
+    return p
+
+
+@runs_already_tracked                     # a test's applied stress, tracked by the test
+def calibrate_nrz_stressed_signal(profile, *, jitter: str | None = None, sj_hz: float | None = None,
+                                  loop_bandwidth_hz: float | None = None, timebase: TimeBase | None = None,
+                                  wavelength_nm: float | None = None, seeds=None, periods: int | None = None,
+                                  engine=None) -> NrzStressedSignal:
+    """The stressed signal of an NRZ stressed receiver profile, calibrated to its stressed eye closure (the steps of IEEE Std
+    802.3-2022 95.8.8.2, in paraphrase, with the profile's numbers):
+
+    1. the extinction ratio at the profile's least (``srs_er_min_db``), from the linear E/O converter's drive in closed form,
+       d = (r - 1) / (r + 1);
+    2. every other stress off, the low-pass filter's bandwidth that closes the eye by ``srs_isi_sec_db``, the least 95.8.8.2 asks of
+       it. The pattern is fixed, so with no noise one capture is every capture;
+    3. with ``jitter``, the sinusoid on at the mask's amplitude, at a frequency from 50 MHz up;
+    4. the Gaussian noise that brings the closure, the mean over ``seeds``, to the profile's total ``sec_db``. The total is met, not
+       exceeded beyond ``sec_tolerance_db``: with the sinusoid on the noise fills only what the filter and the sinusoid leave.
+
+    Parameters
+    ----------
+    profile : Profile or str
+        An NRZ profile of :mod:`linkelf.profiles.stressed_rx` (``"OCI-1.0-200G-NRZ"``).
+    jitter : str, optional
+        None, the default: no sinusoidal jitter, the OCI's own test. A name of the profile's ``jitter_methods``: the signal of a test
+        with that clause's sinusoidal jitter; its closure is then read on that clause's clock recovery.
+    sj_hz : float, optional
+        The sinusoid's frequency while calibrating; default the profile's ``sj_default_hz``.
+    loop_bandwidth_hz : float, optional
+        The receiver's loop bandwidth, for the calibration window's top, 10 times it.
+    timebase : TimeBase, optional
+        Default the profile's rate and ``samples_per_ui``.
+    wavelength_nm : float, optional
+        Default the interface's first channel.
+    seeds : sequence of int, optional
+        The noise's; default the profile's ``srs_seeds``.
+    periods : int, optional
+    engine : TimeDomainEngine, optional
+
+    Returns
+    -------
+    NrzStressedSignal
+
+    Raises
+    ------
+    ProfileConflict
+        A profile whose signal is not calibrated to SEC.
+    KeyError
+        A jitter method the profile does not hold.
+    ValueError
+        A sinusoid outside the calibration's window, or given with no method; no seed; a stress whose range does not reach its
+        target.
+
+    Examples
+    --------
+    >>> calibrate_nrz_stressed_signal("OCI-1.0-200G-NRZ", jitter="802.3-2022-95", sj_hz=1e6)
+    Traceback (most recent call last):
+    ...
+    ValueError: OCI-1.0-200G-NRZ: the sinusoidal jitter is at 50 MHz or above while the signal is calibrated, not 1 MHz
+    """
+    from linkelf.core.analysis.optical.tdec import eye_jitter_ui
+    from linkelf.profiles.tdec import tdec_profile
+
+    p = _nrz_profile(profile)
+    baud = float(p.value("baud_gbd")) * 1e9
+    tb = TimeBase(ui_s=1.0 / baud, samples_per_ui=int(p.value("samples_per_ui"))) if timebase is None else timebase
+    seeds = tuple(int(s) for s in (p.value("srs_seeds") if seeds is None else seeds))
+    if not seeds:
+        raise ValueError("the stressed signal's calibration needs at least one seed")
+    periods = int(p.value("srs_capture_periods") if periods is None else periods)
+    method = None if jitter is None else jitter_method(p, jitter)
+    if method is None and sj_hz is not None:
+        raise ValueError(f"{p.name}: a sinusoid's frequency with no jitter method: name one of {sorted(p.value('jitter_methods'))}")
+    f_sj, pp = 0.0, 0.0
+    if method is not None:
+        f_sj = float(p.value("sj_default_hz") if sj_hz is None else sj_hz)
+        low, top = float(p.value("sj_calibration_hz")["low_hz"]), p.value("sj_calibration_hz")["high_lb_multiple"]
+        if f_sj < low:
+            raise ValueError(f"{p.name}: the sinusoidal jitter is at {low / 1e6:g} MHz or above while the signal is calibrated, not "
+                             f"{f_sj / 1e6:g} MHz")
+        if loop_bandwidth_hz is not None and f_sj > max(low, float(top) * float(loop_bandwidth_hz)):
+            raise ValueError(f"{p.name}: the sinusoidal jitter is at most {top} times the receiver's loop bandwidth while the signal is "
+                             f"calibrated, {float(top) * float(loop_bandwidth_hz) / 1e6:g} MHz, not {f_sj / 1e6:g} MHz")
+        pp = method.amplitude_ui(f_sj)
+    if wavelength_nm is None:
+        wavelength_nm = tdec_profile(p.value("tdec_profile")).value("wavelengths_nm")["A"][0][1]
+    target, isi, tol = (float(p.value(k)) for k in ("sec_db", "srs_isi_sec_db", "sec_tolerance_db"))
+    r = 10.0 ** (float(p.value("srs_er_min_db")) / 10.0)
+    d = (r - 1.0) / (r + 1.0)
+    v = {"drive_v": d, "lpf_bw_hz": baud, "noise_rms_v": 0.0, "si_amplitude_v": 0.0, "si_hz": 0.0, "sj_pp_ui": pp, "sj_hz": f_sj,
+         "power_dbm": 0.0, "wavelength_nm": float(wavelength_nm), "noise_band_hz": float(p.value("noise_band_baud")) * baud,
+         "cru_hz": None if method is None else method.cru_corner_mhz * 1e6}
+
+    def read(change, seed=seeds[0], **kw):
+        return _sec(p, {**v, **change}, tb, seed=seed, periods=periods, engine=engine, **kw)
+
+    def mean(x):
+        return float(np.mean([read({"noise_rms_v": x}, sd)["sec_db"] for sd in seeds]))
+
+    lpf = stress_to(lambda f: read({"lpf_bw_hz": f}, noise=False, sj=False)["sec_db"], isi, _LPF_RANGE[0] * baud, _LPF_RANGE[1] * baud,
+                    tol_db=tol, rising=False)
+    v["lpf_bw_hz"] = lpf["x"]
+    noise = stress_to(mean, target, 1e-4 * d, 0.5 * d, tol_db=tol, rising=True)
+    v["noise_rms_v"] = noise["x"]
+    each = {sd: read({}, sd, jitter=True) for sd in seeds}
+    eyes = [e["on_clock"] for e in each.values()]
+    first = each[seeds[0]]
+    sec_db = float(np.mean([e["sec_db"] for e in each.values()]))
+    q = {"sec_db": sec_db, "sec_seeds_db": {sd: float(e["sec_db"]) for sd, e in each.items()}, "sec_isi_db": lpf["sec_db"],
+         "extinction_ratio_db": first["extinction_ratio_db"], "oma_outer_dbm": first["oma_dbm"], "average_power_dbm": first["p_ave_dbm"],
+         "sj_pp_ui": pp, "sj_hz": f_sj}
+    if all(e is not None for e in eyes):
+        q.update(j2_ui=eye_jitter_ui(eyes, 1e-2), j4_ui=eye_jitter_ui(eyes, 1e-4),
+                 jitter_crossings=int(sum(T._crossing_times(e)[0].size for e in eyes)))
+    src = {k: p.parameters[k].source for k in ("sec_db", "srs_isi_sec_db", "srs_er_min_db")}
+    er_tol = 0.05
+    checks = (_check("sec_db", "target", target, sec_db, tol - abs(sec_db - target), src["sec_db"]),
+              _check("sec_isi_db", "target", isi, lpf["sec_db"], tol - abs(lpf["sec_db"] - isi), src["srs_isi_sec_db"]),
+              _check("extinction_ratio_db", "target", p.value("srs_er_min_db"), first["extinction_ratio_db"],
+                     er_tol - abs(first["extinction_ratio_db"] - float(p.value("srs_er_min_db"))), src["srs_er_min_db"]))
+    steps = ({"step": "filter", "evals": lpf["evals"], "converged": lpf["converged"]},
+             {"step": "noise", "evals": noise["evals"], "converged": noise["converged"]})
+    ok = all(c.passed for c in checks) and lpf["converged"] and noise["converged"]
+    v.pop("cru_hz")
+    return NrzStressedSignal(p.name, StressSettings(**v), tb, method, q, checks, steps, "calibrated" if ok else "not calibrated")
 
 
 # ------------------------------------------------------------------------------------------------------------- calibration
@@ -959,7 +1329,7 @@ def _join(src: Link, tail: Sequence, rx: Link) -> Link:
                                aggressors=list(rx.aggressors), routes=list(rx.routes))
 
 
-def stressed_receiver_link(signal: StressedSignal, rx: Link, *, voa_db: float, sj_hz: float | None = None,
+def stressed_receiver_link(signal: StressedSignal | NrzStressedSignal, rx: Link, *, voa_db: float, sj_hz: float | None = None,
                            precoding: bool | None = None, aggressors: Sequence[tuple[AggressorLane, float]] = ()) -> Link:
     """The link of one lane's stressed receiver test: the calibrated source (its sinusoidal jitter at ``sj_hz`` with the mask's
     amplitude there), an attenuator (``srs_voa``) and the receiver under test, with each aggressor lane (and its attenuator's loss)
@@ -978,9 +1348,13 @@ def stressed_receiver_link(signal: StressedSignal, rx: Link, *, voa_db: float, s
     if not float(voa_db) >= 0:
         raise ValueError(f"the attenuator attenuates: voa_db is 0 or more, not {voa_db!r}")
     st = signal.settings
-    if sj_hz is not None:
-        st = dataclasses.replace(st, sj_hz=float(sj_hz), sj_pp_ui=sinusoidal_jitter(signal.profile, sj_hz))
-    link = _join(source_link(st, signal.timebase), [OpticalAttenuator("srs_voa", float(voa_db))], rx)
+    if isinstance(signal, NrzStressedSignal):
+        src = nrz_source_link(_at_frequency(signal, sj_hz), signal.timebase)
+    else:
+        if sj_hz is not None:
+            st = dataclasses.replace(st, sj_hz=float(sj_hz), sj_pp_ui=sinusoidal_jitter(signal.profile, sj_hz))
+        src = source_link(st, signal.timebase)
+    link = _join(src, [OpticalAttenuator("srs_voa", float(voa_db))], rx)
     for i, (lane, loss) in enumerate(aggressors):
         voa = OpticalAttenuator(f"agg{i}_voa", float(loss))
         names = [lane.tx.blocks[n] for n in lane.tx.through] + [voa] + list(lane.coupling)
@@ -990,25 +1364,41 @@ def stressed_receiver_link(signal: StressedSignal, rx: Link, *, voa_db: float, s
     return link
 
 
+def _at_frequency(signal: NrzStressedSignal, sj_hz: float | None) -> StressSettings:
+    """A two-level signal's settings with its sinusoid at ``sj_hz`` and its mask's amplitude there; as calibrated with None."""
+    if sj_hz is None:
+        return signal.settings
+    if signal.jitter is None:
+        raise ValueError(f"{signal.profile}: the signal was calibrated with no sinusoidal jitter, so a sinusoid on it would close the eye "
+                         "beyond the test's total: calibrate it with a jitter method (calibrate_nrz_stressed_signal's jitter)")
+    return dataclasses.replace(signal.settings, sj_hz=float(sj_hz), sj_pp_ui=signal.jitter.amplitude_ui(sj_hz))
+
+
 def _aggressor_oma(lane: AggressorLane, tp: Profile, engine, seed) -> float:
     if lane.oma_dbm is not None:
         return float(lane.oma_dbm)
+    if "tdecq_pattern" not in tp.parameters:
+        raise ValueError("a two-level test's aggressor lane states its transmitter's OMA (oma_dbm)")
     pattern = Stimulus(str(tp.value("tdecq_pattern")))
     c = _capture(lane.tx, tp, engine=engine, seed=seed, pattern=pattern, periods=1, settle=int(tp.value("settle_periods")))
     p3, p0 = T.outer_levels(c)
     return float(10 * np.log10((p3 - p0) * 1e3))
 
 
-def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None, oma_dbm: float | None = None, sj_hz: float | None = None,
+def run_stressed_receiver(signal: StressedSignal | NrzStressedSignal, rx, *, pmd: str | None = None, oma_dbm: float | None = None, sj_hz: float | None = None,
                           precoding: bool | None = None, aggressors: Sequence[AggressorLane] = (), n_symbols: int = 100_000,
                           stimulus: Stimulus | None = None, tx_profiles=(), engine=None, seed: int = 0, mode: str | None = None,
-                          skip_ui: int | None = None) -> StressedRxRun:
+                          skip_ui: int | None = None, settings: Mapping[str, object] | None = None) -> StressedRxRun:
     """The stressed receiver test of a receiver against its profile, through the time-domain engine (module notes).
+
+    With an NRZ signal (:class:`NrzStressedSignal`) the sinusoidal jitter is the signal's choice: none, or its mask's amplitude at
+    ``sj_hz``, where the verdict is a pass or a fail at that amplitude; one run per frequency. A sampler that wraps its offset into one
+    UI then follows the clock for the run (:func:`~linkelf.system.link_analysis.following_sampler`).
 
     Parameters
     ----------
-    signal : StressedSignal
-        The calibrated conformance signal (:func:`calibrate_stressed_signal`).
+    signal : StressedSignal or NrzStressedSignal
+        The calibrated conformance signal (:func:`calibrate_stressed_signal`, :func:`calibrate_nrz_stressed_signal`).
     rx : Link or sequence of Link
         The receiver under test, one link per lane under test: its through path from a block that takes the field (a photodetector)
         to one that decides.
@@ -1017,7 +1407,8 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
     oma_dbm : float, optional
         The OMA at the receiver; default the receive table's stressed receiver sensitivity. An attenuator after the source sets it.
     sj_hz : float, optional
-        The sinusoidal jitter's frequency for the test, its amplitude the mask's there; default the calibration's.
+        The sinusoidal jitter's frequency for the test, its amplitude the mask's there; default the calibration's. Refused on an NRZ
+        signal calibrated with none.
     precoding : bool, optional
         The lane precoded at both ends (Clauses 180 to 183 enable it when the receiver requests it); None: the links as they are.
     aggressors : sequence of AggressorLane
@@ -1036,6 +1427,8 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
         Default closed loop when a link has routes (a clock recovery, a live adaptation).
     skip_ui : int, optional
         As the engine's.
+    settings : mapping of str to object, optional
+        The receiver's settings by ``"block.setting"``, a clock recovery's detector gain and start among them; default the blocks' own.
 
     Returns
     -------
@@ -1055,7 +1448,8 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
 
     _require_live(rx, "a stressed receiver test")
     p = _profile(signal.profile)
-    tp = _secq_profile(p)
+    nrz = isinstance(signal, NrzStressedSignal)
+    tp = p if nrz else _secq_profile(p)
     engine = TimeDomainEngine() if engine is None else engine
     lanes = [rx] if isinstance(rx, Link) else list(rx)
     if not lanes:
@@ -1067,8 +1461,14 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
     voa = float(signal.quantities["oma_outer_dbm"]) - oma
     if voa < 0:
         raise ValueError(f"the source's OMA is {signal.quantities['oma_outer_dbm']:.2f} dBm: it cannot give {oma:g} dBm")
-    sj_hz = float(signal.settings.sj_hz if sj_hz is None else sj_hz)
-    sj_pp = sinusoidal_jitter(p, sj_hz)
+    if nrz:
+        sj_pp = _at_frequency(signal, sj_hz).sj_pp_ui
+        sj_hz = None if signal.jitter is None else float(signal.settings.sj_hz if sj_hz is None else sj_hz)
+        if sj_pp > 0:
+            lanes = [following_sampler(lane, 0.5 * sj_pp + 0.5) for lane in lanes]
+    else:
+        sj_hz = float(signal.settings.sj_hz if sj_hz is None else sj_hz)
+        sj_pp = sinusoidal_jitter(p, sj_hz)
     overrides, warnings = list(signal.overrides), []
     name = str(p.value("srs_test_pattern"))
     if stimulus is None:
@@ -1076,14 +1476,14 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
             raise ProfileConflict(f"{p.name}: the test pattern is {name!r} ({p.parameters['srs_test_pattern'].source}), which this builder "
                                   "does not generate: give a stimulus (the run then makes no compliance claim)")
         stimulus = _PATTERNS[name]
-    elif (stimulus.pattern.upper(), stimulus.convention) != (name.upper(), "802.3"):
+    elif (stimulus.pattern.upper(), stimulus.convention) != (name.upper(), None if nrz else "802.3"):
         overrides.append(f"pattern {stimulus.pattern} in place of the profile's {name}: no compliance claim")
     if oma_dbm is not None and oma != float(p.value("srs_oma_max_dbm")):
         overrides.append(f"OMA {oma:g} dBm in place of the table's {float(p.value('srs_oma_max_dbm')):g} dBm")
     agg_level = p.value("aggressor_oma_dbm")
     if aggressors and agg_level is None:
         raise ProfileConflict(f"{p.name}: its test has no aggressor lanes ({p.parameters['aggressor_oma_dbm'].source})")
-    if not aggressors and agg_level is not None:
+    if not aggressors and agg_level is not None and not (nrz and any(lane.aggressors or lane.feeds for lane in lanes)):
         warnings.append(f"no aggressor lanes: the clause runs the other lanes at {float(agg_level):g} dBm OMA "
                         f"({p.value('aggressor_note')}); this run is of the lane alone")
     agg = [(a, _aggressor_oma(a, tp, engine, seed) - float(agg_level)) for a in aggressors]
@@ -1111,7 +1511,12 @@ def run_stressed_receiver(signal: StressedSignal, rx, *, pmd: str | None = None,
     lane_links = [stressed_receiver_link(signal, lane_rx, voa_db=voa, sj_hz=sj_hz, precoding=precoding, aggressors=agg)
                   for lane_rx in lanes]
     out, links, prov, run_warnings = _run_lanes(p, lane_links, er_args=er_args, stimulus=stimulus, n_symbols=n_symbols,
-                                                tx_profiles=tx_profiles, engine=engine, seed=seed, mode=mode, skip_ui=skip_ui)
+                                                tx_profiles=tx_profiles, engine=engine, seed=seed, mode=mode, skip_ui=skip_ui,
+                                                settings=settings)
+    if nrz and sj_hz is not None:
+        out["sj_periods"] = min(out["held"]) * signal.timebase.ui_s * sj_hz
+        if out["sj_periods"] < 2.0:
+            warnings.append(f"the count holds {out['sj_periods']:.2g} periods of the sinusoidal jitter: give n_symbols for two or more")
     out = {"family": family, "oma_dbm": oma, "voa_db": voa, "sj_hz": sj_hz, "sj_pp_ui": sj_pp, "precoding": precoding,
            "pattern": stimulus.pattern, "symbols": int(n_symbols), "inputs": tuple(inputs), **out}
     if family == "bler":
@@ -1196,7 +1601,8 @@ def bler_figures(report: E.ErrorRatioReport, allocation: Mapping, *, confidence:
 
 
 @runs_already_tracked                     # a clause's stress, already tracked
-def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_symbols, tx_profiles, engine, seed, mode, skip_ui):
+def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_symbols, tx_profiles, engine, seed, mode, skip_ui,
+               settings=None):
     """Each lane's link run on the time-domain engine (lane i with ``seed + i``) and judged by the profile's family: the BER
     against its target (:func:`ber_check`), or Annex 174A with either method (and the figures, :func:`bler_figures`). Returns
     the values the runs give, the configured links, the first run's provenance and the runs' warnings."""
@@ -1205,6 +1611,8 @@ def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_s
     links, verdicts, values_lane, decided_all, sent_all, prov, warnings = {}, {}, [], [], [], None, []
     for i, link in enumerate(lane_links):
         conf = configure(link, *tx_profiles)
+        if settings:
+            conf = _at(conf, settings)
         run_mode = mode or ("closed_loop" if link.routes else "open_loop")
         res = engine.run(conf, stimulus, int(n_symbols), seed=seed + i, mode=run_mode, skip_ui=skip_ui)
         prov = prov or res.provenance

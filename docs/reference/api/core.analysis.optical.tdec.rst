@@ -15,3 +15,4 @@ linkelf.core.analysis.optical.tdec
    oma_runs
    tdec_side_ber
    tdec
+   eye_jitter_ui

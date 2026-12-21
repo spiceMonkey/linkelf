@@ -15,6 +15,11 @@ anchored on COM: the IEEE 802.3 COM reference code is the benchmark both engines
 driven directly by engineers and by AI agents alike: it is plain Python, links and standards are data, every result carries its
 provenance, and a run that cannot do what it is asked refuses and says why.
 
+**Overview slides:** [`docs/reference/linkelf_overview_slides.pdf`](docs/reference/linkelf_overview_slides.pdf), an introductory
+deck: the architecture, the system, circuit and device layers, a CTLE built from its response, a micro-ring link judged against its
+specification, circuit and photonic co-design, clock and equalizer loops running live, two PAM4 pluggables, an exploration at 400 Gb/s
+per lane, and the agentic flow.
+
 ## What it does
 
 - **Links from blocks.** Transmitters and transmit DSP, S-parameter networks, CTLE, TIA, VGA, ADC, FFE, DFE, MLSE and clock

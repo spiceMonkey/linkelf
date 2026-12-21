@@ -45,7 +45,7 @@ from scipy.special import erfc, erfcinv
 
 from linkelf.core.analysis.optical.tdecq import CapturedWaveform, _crossing_ui, _grid, _runs, _window_columns, _wrap
 
-__all__ = ["TdecMethod", "TdecResult", "qt_from_ber", "oma_runs", "tdec_side_ber", "tdec"]
+__all__ = ["TdecMethod", "TdecResult", "qt_from_ber", "oma_runs", "tdec_side_ber", "tdec", "eye_jitter_ui"]
 
 #: the run length, in UI, of the square wave whose high and low intervals 52.9.5 reads the OMA on
 _SQUARE_RUN = 8
@@ -296,3 +296,50 @@ def tdec(c: CapturedWaveform, method: TdecMethod, *, oma=None) -> TdecResult:
     at_n = [tdec_side_ber(u, lo, p_ave, n) if n > 0.0 else np.nan for u, lo in sides]
     return TdecResult(tdec_db, float(n), float(r), float(sig[0]), float(sig[1]), float(o), p_ave, float(q_t), float(crossing),
                       tuple(float(w) for w in windows), tuple(int(k) for k in counts), float(at_n[0]), float(at_n[1]))
+
+
+def eye_jitter_ui(captures, outside: float = 1e-2) -> float:
+    """The jitter of an eye at its average power, all but the share ``outside`` of its distribution: J2 at 1e-2, J4 at 1e-4 (IEEE Std
+    802.3-2022 95.8.8.3).
+
+    The times at which each capture crosses its own average power, every crossing the pattern makes, pooled over the captures about
+    each one's mean; the interval from the share ``outside / 2`` of them to ``1 - outside / 2``. The standard takes them on a
+    recovered clock (:func:`~linkelf.core.analysis.optical.tdecq.recover_clock`).
+
+    Parameters
+    ----------
+    captures : CapturedWaveform or sequence of CapturedWaveform
+        Two-level captures. A J4 of fewer than 1e6 crossings is loose: the standard asks for that many.
+    outside : float, default 1e-2
+
+    Returns
+    -------
+    float
+        UI, peak to peak.
+
+    Raises
+    ------
+    ValueError
+        ``outside`` not in (0, 1), or a pattern with no crossing.
+
+    Examples
+    --------
+    Crossings moved by +-0.1 UI in turn hold 0.2 UI:
+
+    >>> from linkelf.core.analysis.optical.tdecq import capture
+    >>> m, s = 20, np.array([0, 1] * 32)
+    >>> edges = np.arange(64) + np.tile([0.1, 0.1, -0.1, -0.1], 16)
+    >>> y = np.interp(np.arange(64 * m) / m, np.sort(np.r_[edges - 0.2, edges + 0.2]), np.tile([1.0, 0.0, 0.0, 1.0], 32), period=64)
+    >>> round(eye_jitter_ui(capture(y, m, s, offset=m // 2)), 6)
+    0.2
+    """
+    from linkelf.core.analysis.optical.tdecq import CapturedWaveform, _crossing_times
+
+    if not 0.0 < float(outside) < 1.0:
+        raise ValueError(f"outside is a share in (0, 1), not {outside!r}")
+    every = []
+    for c in [captures] if isinstance(captures, CapturedWaveform) else captures:
+        _, at = _crossing_times(c)
+        every.append(at - at.mean())
+    lo, hi = np.quantile(np.concatenate(every), (0.5 * float(outside), 1.0 - 0.5 * float(outside)))
+    return float(hi - lo)

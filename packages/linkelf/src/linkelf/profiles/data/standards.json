@@ -1804,8 +1804,33 @@
     ]
   },
   "jtol": {
-    "_doc": "Jitter-tolerance masks of IEEE 802.3's PAM4 PMDs (linkelf.profiles.jtol): the sinusoidal jitter of each single-mode clause's stressed receiver sensitivity test, peak to peak in UI, and the receiver jitter tolerance cases of the electrical clauses 162, 163, 178 and 179. 'tables' holds each table as the clause states it: either 'rows', ranges of frequencies with their amplitude ('unspecified', 'k_over_f' with k_hz, the amplitude k_hz / f, or 'constant' with ui; a range includes its upper end; 'f_hi_lb' is a multiple of the receiver's loop bandwidth), or 'cases', test cases each with its jitter frequency (f_hz) and peak-to-peak amplitude (ui), with nothing stated between them. 'clauses' names, for each PMD clause, the subclauses by which it reaches its table ('path'); an electrical clause also names where its jitter is set ('test_point'), the case its test channel is calibrated at ('calibration', null when it names none), and the reference clock recovery unit of its transmitter measurements ('cru': corner, slope, the subclauses that state it, and an alternative corner with its condition). Values only, paraphrased: nothing is quoted. P802.3dj D3.3 is an unapproved draft (status 'draft').",
+    "_doc": "Jitter-tolerance masks of IEEE 802.3's PMDs (linkelf.profiles.jtol): the sinusoidal jitter of each optical clause's stressed receiver sensitivity test, peak to peak in UI, and the receiver jitter tolerance cases of the electrical clauses 162, 163, 178 and 179. 'tables' holds each table as the clause states it: either 'rows', ranges of frequencies with their amplitude ('unspecified', 'k_over_f' with k_hz, the amplitude k_hz / f, or 'constant' with ui; a range includes its upper end; 'f_hi_lb' is a multiple of the receiver's loop bandwidth), or 'cases', test cases each with its jitter frequency (f_hz) and peak-to-peak amplitude (ui), with nothing stated between them. 'clauses' names, for each PMD clause, the subclauses by which it reaches its table ('path'); an electrical clause also names where its jitter is set ('test_point'), the case its test channel is calibrated at ('calibration', null when it names none), and the reference clock recovery unit of its transmitter measurements ('cru': corner, slope, the subclauses that state it, and an alternative corner with its condition). Values only, paraphrased: nothing is quoted. P802.3dj D3.3 is an unapproved draft (status 'draft').",
     "tables": {
+      "802.3-2022 Table 95-11": {
+       "document": "IEEE Std 802.3-2022",
+       "subclause": "95.8.8.5",
+       "table": "95-11",
+       "status": "published",
+       "rows": [
+        {
+         "f_lo_hz": null,
+         "f_hi_hz": 100000.0,
+         "form": "unspecified"
+        },
+        {
+         "f_lo_hz": 100000.0,
+         "f_hi_hz": 10000000.0,
+         "form": "k_over_f",
+         "k_hz": 500000.0
+        },
+        {
+         "f_lo_hz": 10000000.0,
+         "f_hi_lb": 10,
+         "form": "constant",
+         "ui": 0.05
+        }
+       ]
+      },
       "802.3-2022 Table 121-12": {
         "document": "IEEE Std 802.3-2022", "subclause": "121.8.10.4", "table": "121-12", "status": "published",
         "rows": [
@@ -1859,6 +1884,17 @@
       }
     },
     "clauses": [
+      {
+       "name": "802.3-2022-95",
+       "document": "IEEE Std 802.3-2022",
+       "clause": "95",
+       "status": "published",
+       "pmds": [
+        "100GBASE-SR4"
+       ],
+       "table": "802.3-2022 Table 95-11",
+       "path": "95.8.8.5"
+      },
       {"name": "802.3-2022-121", "document": "IEEE Std 802.3-2022", "clause": "121", "status": "published", "pmds": ["200GBASE-DR4"],
        "table": "802.3-2022 Table 121-12", "path": "121.8.10.4"},
       {"name": "802.3-2022-122", "document": "IEEE Std 802.3-2022", "clause": "122", "status": "published",

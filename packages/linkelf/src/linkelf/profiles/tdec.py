@@ -18,7 +18,7 @@ end, over 500 m of single-mode fiber, from rings modulating an external laser so
 Bessel-Thomson response of 26.5625 GHz, with no equalizer, the histograms centred 0.4 and 0.6 UI after the crossing, and TDEC is
 calculated at the pre-FEC error ratio 2.4e-4 (Q_t 3.4917); TDEC is judged on SSPR, and differs from TDEC on PRBS13 by at most
 0.4 dB. What the OCI leaves open is a choice of the catalog's, each marked: the histograms' width (0.04 UI, 95.8.5's) and the
-measurement's clock recovery (4 MHz, first order), both assumptions; the instrument's noise S (0 in a simulation); the multimode
+measurement's clock recovery (10 MHz, first order), both 95.8.5's; the instrument's noise S (0 in a simulation); the multimode
 terms (0 on single-mode fiber); the runs the OMA is read from.
 
 A profile's parameters:
@@ -38,7 +38,8 @@ A profile's parameters:
 - ``test_patterns``: each measurement's test patterns; ``family`` (``"tdec"``), ``document``, ``section``, ``status``,
   ``standard``.
 
-The stressed receiver test (its stressed signal calibrated by NRZ SEC) is not built: its rows are values only.
+The stressed receiver test is a profile of its own, :func:`linkelf.profiles.stressed_rx.stressed_rx_profile` of the same name, which
+reads the rows here; :mod:`linkelf.system.stressed_rx` calibrates its signal and runs it.
 """
 
 from __future__ import annotations

@@ -35,6 +35,8 @@ from linkelf.blocks.receiver import DecisionFeedback, Sampler
 from linkelf.blocks.transmitter import JitterDoubleCountWarning
 from linkelf.core.operators import distributions as P
 from linkelf.core.types import Stimulus
+from linkelf.profiles.base import Profile
+from linkelf.profiles.stressed_rx import jitter_method
 from linkelf.system.config import ConfiguredLink, at_settings
 
 __all__ = ["walk_ber", "moved_jitter", "error_bursts", "optical_sensitivity", "JitterTransfer", "link_jitter_transfer",
@@ -765,6 +767,22 @@ def _reach(at: ConfiguredLink, reach_ui: float, names: _Clock) -> ConfiguredLink
                                                             routes=list(at.link.routes)))
 
 
+def following_sampler(link: Link, reach_ui: float) -> Link:
+    """The link with every sampler that wraps its offset into one UI following it instead, ``reach_ui`` and a quarter UI either way.
+
+    A wrapped offset keeps each sample in its own UI, as a phase rotator's decisions are counted by a checker that finds its place
+    again at once. A clock that follows a sinusoid of more than half a UI of peak leaves that UI and comes back, so its wrapped
+    samples are paired with the wrong symbols and a receiver that tracks the sinusoid reads errors it does not make: about 1 UI peak
+    to peak is the most a wrapped sampler can show. A link whose samplers do not wrap is returned as it is."""
+    wrapped = {n: b for n, b in link.blocks.items() if isinstance(b, Sampler) and b.offset_wrap}
+    if not wrapped:
+        return link
+    blocks = {**link.blocks, **{n: dataclasses.replace(b, offset_wrap=False, max_offset_ui=max(float(b.max_offset_ui),
+                                                                                               float(reach_ui) + 0.25))
+                                for n, b in wrapped.items()}}
+    return dataclasses.replace(link, blocks=blocks, aggressors=list(link.aggressors), routes=list(link.routes))
+
+
 def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str, object] | None = None, f_hz=None,
                           target: float | None = None, mask=None, min_amplitude: float = 0.02, max_amplitude: float | None = None,
                           rtol: float = 0.05, reach_ui: float = 2.5, dfe_feedback: str = "decisions", stimulus: Stimulus | None = None,
@@ -777,7 +795,9 @@ def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str
     the decision it observes, at the settings given or a design profile's search's.
 
     The transmitter's jittered hold and the sampler's reach are raised to ``reach_ui`` for the sweep (the hold's delay moved by whole
-    UIs, so the sampler's phase follows and each crosstalk path's phase stays).
+    UIs, so the sampler's phase follows and each crosstalk path's phase stays). In the time domain a sampler that wraps its offset into
+    one UI follows the clock for the sweep instead, as far as ``reach_ui`` (:func:`following_sampler`): wrapped, it could show no
+    tolerance above about 1 UI peak to peak.
 
     **The walk's** (the statistical engine, the default): at each frequency the amplitude at which :func:`walk_ber` of the link with
     the sinusoid on its transmitter is the target, bracketed from the mask's amplitude (or the frequency before's tolerance) by
@@ -806,8 +826,9 @@ def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str
         Default: the mask's corner times 1/8, 1/4, 1/2, 1, 2, 4 and 8.
     target : float, optional
         The bit error ratio. Default the profile's ``DER_0``, which the walk reads its detector at in either case.
-    mask : JtolMask, optional
-        Default the profile's ``jtol_mask`` (:func:`~linkelf.profiles.jtol.mask_parameter`; the NRZ reference links' profiles hold an
+    mask : JtolMask, Profile or str, optional
+        A mask, or a stressed receiver profile (or its name) whose test's mask it is
+        (:func:`~linkelf.profiles.stressed_rx.jitter_method`). Default the profile's ``jtol_mask`` (:func:`~linkelf.profiles.jtol.mask_parameter`; the NRZ reference links' profiles hold an
         illustrative one, :func:`~linkelf.profiles.jtol.illustrative_jtol_mask`).
     min_amplitude, max_amplitude : float
         The search's range, peak to peak UI; ``max_amplitude`` default 2 (``reach_ui`` - 0.25).
@@ -858,11 +879,14 @@ def link_jitter_tolerance(conf: ConfiguredLink, engine, *, settings: Mapping[str
         if conf.profile is None or "jtol_mask" not in conf.profile.parameters:
             raise ValueError("give mask=: the link's profile holds no jitter tolerance mask (jtol_mask)")
         mask = conf.profile.value("jtol_mask")
+    elif isinstance(mask, (str, Profile)):
+        mask = jitter_method(mask).mask
     corner = float(mask.f_hz[-1])
     f = corner * np.array([1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8]) if f_hz is None else np.atleast_1d(np.asarray(f_hz, dtype=float))
     top = 2.0 * (float(reach_ui) - 0.25) if max_amplitude is None else float(max_amplitude)
     at = _reach(_at(conf, _settings(conf, settings)), float(reach_ui), names)
     if engine.name == "time_domain":
+        at = dataclasses.replace(at, link=following_sampler(at.link, float(at.link.blocks[names.tx].max_offset_ui)))
         if dfe_feedback == "known":
             at = _known(at, names.dfe)
         run = _sj_run(at, Stimulus("random") if stimulus is None else stimulus, engine, periods=float(periods),

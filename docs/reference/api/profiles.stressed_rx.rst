@@ -9,6 +9,8 @@ linkelf.profiles.stressed_rx
 .. autosummary::
    :toctree: generated
 
+   JitterMethod
+   jitter_method
    StressedRxEntry
    stressed_rx_catalog
    stressed_rx_profile

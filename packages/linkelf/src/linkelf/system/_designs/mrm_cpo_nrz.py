@@ -196,32 +196,32 @@ neighbour's ring on the victim's transmit bus carries the victim's light and is 
 ``aggressor_offset_db`` (0) puts every neighbour above the victim by its value; the variant ``unequal_lanes`` at 3 dB, the OCI's
 largest difference between two lanes' received OMA in service.
 
-**The stressed receiver test** (the OCI's own conditions only): the OCI's Table 2-4,
-a stressed eye closure (SEC) of 3.4 dB and each aggressor at -3.2 dBm OMA, at TP3, the stressed receiver sensitivity read at BER
-2.4e-4 on PRBS31 against Table 2-3's -6.2 dBm OMA. :func:`calibrate_srs_signal` makes the stressed signal, an NRZ source at the
-OCI's least extinction ratio through a fourth-order Bessel-Thomson filter and Gaussian noise, its SEC (TDEC at TP3 through the
-OCI's reference receiver, :func:`srs_sec`) set to 3.4 dB on the mean over :data:`SRS_SEEDS`, 2.5 dB of it from the filter
-(``srs_isi_sec_db``, an assumption: the OCI states no share); :func:`mrm_cpo_nrz_srs_link` puts it on the victim's lane at TP3 with
-the neighbours' own transmitters at the aggressor OMA and the design's receiver after; :func:`stressed_sensitivity` finds the
-victim's OMA at 2.4e-4 as the sensitivity is found, bracketed by counts on both sides of the target, the victim's power stepped
-down after the loop acquires at the SRS limit, and judges it by counts at the limit lengthened until they decide (``"met"``,
-``"not met"`` or ``"inconclusive at this length"`` at 8,000,000 bits). The loop is the design's (its ``pd_gain`` the design point's,
-as the record tool passes it; the stressed eye's own detector gain is measured and reported beside). The receiver is the design's
-default (the CTLE and the DFE) with the current photodiode, ESD and TIA front end.
+**The stressed receiver test**: the OCI's Table 2-4, a stressed eye closure (SEC) of 3.4 dB and each aggressor at -3.2 dBm OMA, at
+TP3, the stressed receiver sensitivity read at BER 2.4e-4 on PRBS31 against Table 2-3's -6.2 dBm OMA. Everything the test reads is
+the library's test profile ``"OCI-1.0-200G-NRZ"`` (:func:`~linkelf.profiles.stressed_rx.stressed_rx_profile`), and the signal and the
+run are the library's (:func:`~linkelf.system.stressed_rx.calibrate_nrz_stressed_signal`,
+:func:`~linkelf.system.stressed_rx.run_stressed_receiver`): an NRZ source at the OCI's least extinction ratio through a
+fourth-order Bessel-Thomson filter and Gaussian noise, its SEC (TDEC at TP3 through the OCI's reference receiver) set to 3.4 dB on
+the mean over the profile's seeds, 2.5 dB of it from the filter (IEEE 802.3's 95.8.8.2 asks the filter for at least that). The OCI's
+own test has no sinusoidal jitter; IEEE's, if chosen, is on while the closure is calibrated and the noise fills only what is left.
+This module adds the design's part: :func:`srs_signal` the signal on the design's time grid, :func:`mrm_cpo_nrz_srs_link` puts it on
+the victim's lane at TP3 with the neighbours' own transmitters at the aggressor OMA and the design's receiver after,
+:func:`stressed_receiver_test` counts it, and :func:`stressed_sensitivity` finds the victim's OMA at 2.4e-4 as the sensitivity is
+found, bracketed by counts on both sides of the target, the victim's power stepped down after the loop acquires at the limit, and
+judges it by counts at the limit lengthened until they decide (``"met"``, ``"not met"`` or ``"inconclusive at this length"`` at
+8,000,000 bits). The loop is the design's (its ``pd_gain`` the design point's; the stressed eye's own detector gain is measured and
+reported beside). The receiver is the design's default (the CTLE and the DFE) with the current photodiode, ESD and TIA front end.
 
-What IEEE 802.3's NRZ stressed receiver test (95.8.8) has and this one, the OCI's reading, does not add:
+What IEEE 802.3's NRZ stressed receiver test (95.8.8) has and this one does not use:
 
-- no sinusoidal jitter: IEEE 95.8.8 adds it to the stressed signal; the OCI names none;
-- no sinusoidal interference: IEEE 95.8.8 adds interferers to the stress; the OCI names none;
-- no limiting amplifier: IEEE 95.8.8's stressed signal passes a limiter; the OCI names none;
-- no final low-pass filter after the noise: IEEE 95.8.8 filters the stress last; here the noise is flat to ``srs_noise_band_hz``
-  after the ISI filter and the SEC is measured through the OCI's reference receiver;
-- no J2 or J4 targets: IEEE 95.8.8 states the stressed eye's jitter; the OCI states its SEC alone;
-- the ISI share an assumption: IEEE 95.8.8's recipe sets the filter's closure first; the OCI states no share;
+- the sinusoidal amplitude interferers and the limiting amplifier: 95.8.8.2 allows another set-up that makes an equivalent stress;
+- a final low-pass filter after the noise (the noise is flat to the profile's noise band) and an eye mask on the signal;
+- the closure's reading at 0.75 of the rate: it is read through the OCI's reference receiver, the only one the OCI gives;
+- targets on J2 and J4: the OCI sets none, both are measured and reported;
 - the device under test's own transmitters idle during the count: the neighbours are the design's transmitters at the aggressor
   OMA, the victim's own transmit lanes do not run.
 
-What it shows (the record above): on 2.5D the stressed sensitivity is -6.11 dBm OMA (-6.45 to -5.92), at the limit,
+What it shows: on 2.5D the stressed sensitivity is -6.11 dBm OMA (-6.45 to -5.92), at the limit,
 its counts at -6.2 dBm lengthened to 8,000,000 bits reading 2.26e-4 with the target still inside their interval: "inconclusive at
 this length"; on 3D -10.28 dBm (-10.54 to -9.59), met by 4.08 dB. The stressed eye's detector gain is 0.76 of the design's on 2.5D
 and 0.48 on 3D. The unstressed sensitivity's own verdict at the OCI's limit (max(-8.2, TDEC - 9.6) dBm, the crossing's TDEC):
@@ -3339,16 +3339,11 @@ def _at_lane_power(conf: ConfiguredLink, settings: Mapping, x_db: float, lanes) 
 
 #: the OCI's stressed receiver rows (:mod:`linkelf.profiles.tdec`): the limit, the stressed eye closure, the aggressors' OMA
 _OCI_NAME = "OCI-1.0-200G-NRZ"
+#: the stressed receiver test's profile, whose signal :mod:`linkelf.system.stressed_rx` calibrates
+SRS_PROFILE = _OCI_NAME
 #: the stressed signal's blocks, in order (its pattern generator the victim's transmitter, ``tx``, as the design's solves read it),
 #: then its attenuator to TP3 (the victim's lane's plant)
 SRS_SOURCE = ("tx", "srs_lpf", "srs_noise", "srs_eo")
-#: the calibration's captures: the pattern (the OCI's TDEC pattern, SSPR), its whole periods after one that settles, and the seed
-SRS_PATTERN, SRS_PERIODS, SRS_SEED = "SSPR", 3, 0
-#: the seeds whose SECs' mean the noise is calibrated on: one seed's SEC spread 3.38 to 3.44 dB over seeds 0 to 3, wider
-#: than the 0.02 dB tolerance, so the tolerance holds the mean, and each seed's SEC is reported beside it
-SRS_SEEDS = (0, 1, 2, 3)
-#: the calibration's search: at most this many measurements per step, and the low-pass filter's search range over f_b
-SRS_MAX_EVALS, SRS_LPF_RANGE = 24, (0.1, 2.0)
 
 
 def _oci_rows() -> Profile:
@@ -3357,192 +3352,35 @@ def _oci_rows() -> Profile:
     return tdec_profile(_OCI_NAME)
 
 
-def _oci_extinction_min_db() -> float:
-    """The OCI's least extinction ratio (Table 2-2, 3.5 dB): the stressed signal's, as a stressed receiver test sets it."""
-    for lim in _oci_rows().value("transmitter_limits"):
-        if lim["quantity"] == "extinction_ratio_db" and lim["bound"] == "min":
-            return float(lim["value"])
-    raise ProfileConflict(f"{_OCI_NAME}: no least extinction ratio among its transmitter's rows")
+def _signal_settings(p: Profile, signal):
+    """A stressed signal's :class:`~linkelf.system.stressed_rx.StressSettings`: a calibrated signal's own, or a recorded one's from its
+    mapping (``drive_v`` or ``drive``, ``lpf_bw_hz`` or ``lpf_hz``)."""
+    from linkelf.system.stressed_rx import NrzStressedSignal, StressSettings
+
+    if isinstance(signal, NrzStressedSignal):
+        return signal.settings
+    v = dict(signal)
+    return StressSettings(float(v.get("drive_v", v.get("drive"))), float(v.get("lpf_bw_hz", v.get("lpf_hz"))), float(v["noise_rms_v"]),
+                          0.0, 0.0, float(v.get("sj_pp_ui", 0.0)), float(v.get("sj_hz", 0.0)), float(v.get("power_dbm", 0.0)),
+                          float(_wavelengths(p)[0]), float(v["noise_band_hz"]))
 
 
-def srs_source(p: Profile, tb: TimeBase, signal: Mapping, *, noise: bool = True) -> list:
-    """The stressed signal's source, the conformance signal of the OCI's stressed receiver test up to TP3 before
-    its attenuator: an NRZ pattern generator, ``tx``, at the drive ``signal["drive"]`` (its levels +-drive), a fourth-order Bessel-Thomson
-    low-pass filter of 3 dB bandwidth ``signal["lpf_hz"]`` (its ISI), Gaussian noise of RMS ``signal["noise_rms_v"]`` flat on the
-    drive to ``signal["noise_band_hz"]``, and a linear E/O converter, power 0.5 (1 + v) of its laser's ``signal["power_dbm"]`` at
-    the victim's wavelength (so its extinction ratio is (1 + drive) / (1 - drive)), with no chirp, no laser noise and no jitter (the
-    OCI states none for the test)."""
-    from linkelf.blocks import NoiseAdder
-    from linkelf.blocks.optical import Eml
-    from linkelf.core.operators.filters import bessel_thomson_3db_zpk
-    from linkelf.core.types import NoiseSource
-    from linkelf.system.stressed_rx import _linear_eo
+def srs_signal(profile: Profile | None = None, *, corner: str = "nominal", jitter: str | None = None, **options):
+    """The OCI's stressed signal at the victim's wavelength on the design's time grid
+    (:func:`~linkelf.system.stressed_rx.calibrate_nrz_stressed_signal`, whose ``options`` pass through): ``jitter`` None for the
+    OCI's own test, a name of the test profile's ``jitter_methods`` for a test with sinusoidal jitter."""
+    from linkelf.system.stressed_rx import calibrate_nrz_stressed_signal
 
-    own, _ = _wavelengths(p)
-    band = float(signal["noise_band_hz"])
-    f = np.linspace(0.0, 0.5 / tb.dt_s, 2049)
-    sigma = float(signal["noise_rms_v"])
-    psd = np.where(f <= band, sigma ** 2 / band, 0.0)
-    return [PamTransmitter("tx", tb, n_levels=2, amplitude_v=float(signal["drive"])),
-            RationalFilter("srs_lpf", bessel_thomson_3db_zpk(float(signal["lpf_hz"]), 4), tb),
-            NoiseAdder("srs_noise", (NoiseSource.voltage("srs.gaussian", f_hz=f, psd_v2_per_hz=psd),), tb, kind="waveform",
-                       bypass=not (noise and sigma > 0)),
-            Eml("srs_eo", tb, curve=_linear_eo, power_dbm=float(signal.get("power_dbm", 0.0)), wavelength_nm=float(own))]
-
-
-def srs_sec(p: Profile, signal: Mapping, *, noise: bool = True, seed: int = SRS_SEED, periods: int = SRS_PERIODS) -> dict:
-    """The stressed signal's eye closure, SEC, at TP3: its light through the OCI's reference receiver (an O/E of
-    1 A/W and 1 ohm, a fourth-order Bessel-Thomson response at ``receiver_bt4_ghz``, 26.5625 GHz), ``periods`` whole periods of
-    SSPR after one that settles, read by TDEC's method at the OCI's 2.4e-4 (:func:`~linkelf.core.analysis.optical.tdec.tdec`;
-    single-mode, so its multimode terms 0, as IEEE 802.3 95.8.8.2 reads SEC: TDEC's measurement on the stressed signal). Returns
-    ``sec_db``, the OMA (W and dBm, read on the capture's long runs), the average power and the extinction ratio."""
-    from linkelf.core.analysis.optical.tdec import tdec
-    from linkelf.core.analysis.optical.tdecq import capture
-    from linkelf.core.operators.filters import bessel_thomson_3db_zpk
-    from linkelf.engines.timedomain import TimeDomainEngine
-    from linkelf.engines.timedomain.symbols import pattern_period
-    from linkelf.profiles.tdec import tdec_method
-    from linkelf.system.config import configure
-
-    oci = _oci_rows()
-    tb = _timebase(p)
-    m = tb.samples_per_ui
-    bw = float(oci.value("receiver_bt4_ghz")) * 1e9
-    ref = [Photodetector("ref_pd", tb, responsivity_a_per_w=1.0, shot_noise=False), Tia("ref_oe", tb, z_t_ohm=1.0),
-           RationalFilter("ref_bt4", bessel_thomson_3db_zpk(bw, 4), tb)]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        conf = configure(Link.chain(*srs_source(p, tb, signal, noise=noise), *ref))
-    n = pattern_period(Stimulus(SRS_PATTERN))
-    r = TimeDomainEngine().run(conf, Stimulus(SRS_PATTERN), n * (int(periods) + 1), record=("ref_bt4",), seed=int(seed), skip_ui=0)
-    x0, y = r.values["outputs"]["ref_bt4"]
-    sym = np.asarray(r.values["symbols"], dtype=int)
-    y = np.asarray(y, dtype=float)
-    held = int(periods)
-    k0 = -(-(int(x0) + n * m) // (n * m)) * n                   # the first symbol of a whole period after the first period
-    while k0 * m - int(x0) + held * n * m > y.size:
-        held -= 1
-    if held < 1:
-        raise ValueError(f"the stressed signal's run holds no whole period of {SRS_PATTERN} after the first")
-    y = y[k0 * m - int(x0): k0 * m - int(x0) + held * n * m]
-    c = capture(y, m, sym[k0: k0 + n])
-    res = tdec(c, tdec_method(oci))
-    p1, p0 = float(res.p_ave) + float(res.oma) / 2, float(res.p_ave) - float(res.oma) / 2
-    return {"sec_db": float(res.tdec_db), "oma_w": float(res.oma), "oma_dbm": float(10 * np.log10(float(res.oma) * 1e3)),
-            "p_ave_dbm": float(10 * np.log10(float(res.p_ave) * 1e3)),
-            "extinction_ratio_db": float(10 * np.log10(p1 / p0)) if p0 > 0 else math.inf, "periods": held,
-            "pattern": SRS_PATTERN, "receiver_bt4_hz": bw}
-
-
-def stress_to(sec_of, target_db: float, lo: float, hi: float, *, tol_db: float, rising: bool, max_evals: int = SRS_MAX_EVALS) -> dict:
-    """The stress x in [``lo``, ``hi``] at which ``sec_of(x)`` (an eye closure, dB) is ``target_db`` within ``tol_db``: bisection on
-    log x (the noise's RMS and the filter's bandwidth are scales), ``rising`` whether the closure grows with x (the noise) or falls
-    (the filter's bandwidth). Returns ``x``, ``sec_db``, ``evals`` (every ``(x, sec_db)`` measured) and ``converged``.
-
-    Raises
-    ------
-    ValueError
-        A range not above 0, or one whose ends do not hold the target between them (the closure at each end named).
-
-    Examples
-    --------
-    >>> r = stress_to(lambda x: 10 * x, 3.4, 0.01, 1.0, tol_db=0.01, rising=True)
-    >>> abs(r["sec_db"] - 3.4) <= 0.01, r["converged"]
-    (True, True)
-    """
-    if not 0 < float(lo) < float(hi):
-        raise ValueError(f"a stress's range is above 0 and rising: {lo!r} to {hi!r}")
-    evals = []
-
-    def at(x):
-        v = float(sec_of(float(x)))
-        evals.append((float(x), v))
-        return v
-
-    a, b = float(lo), float(hi)
-    fa, fb = at(a), at(b)
-    sign = 1.0 if rising else -1.0
-    if not (sign * (fa - target_db) <= 0 <= sign * (fb - target_db)):
-        raise ValueError(f"the eye closure does not reach {target_db:g} dB within the stress's range: {fa:.4g} dB at {a:.4g}, "
-                         f"{fb:.4g} dB at {b:.4g}")
-    for x, v in ((a, fa), (b, fb)):
-        if abs(v - target_db) <= tol_db:
-            return {"x": x, "sec_db": v, "evals": evals, "converged": True}
-    while len(evals) < int(max_evals):
-        mid = math.sqrt(a * b)
-        v = at(mid)
-        if abs(v - target_db) <= tol_db:
-            return {"x": mid, "sec_db": v, "evals": evals, "converged": True}
-        if sign * (v - target_db) < 0:
-            a = mid
-        else:
-            b = mid
-    x, v = min(evals, key=lambda e: abs(e[1] - target_db))
-    return {"x": x, "sec_db": v, "evals": evals, "converged": False}
-
-
-def calibrate_srs_signal(profile: Profile | None = None, *, corner: str = "nominal", seeds: tuple = SRS_SEEDS,
-                         periods: int = SRS_PERIODS) -> dict:
-    """The stressed signal of the OCI's stressed receiver test, calibrated (the OCI's Table 2-4 gives its
-    SEC, 3.4 dB, and no recipe, so the steps follow IEEE 802.3's NRZ test, 95.8.8.2, in paraphrase, with this profile's numbers, and
-    only as far as the OCI's own conditions go):
-
-    1. the extinction ratio at the OCI's least (3.5 dB, Table 2-2), from the linear E/O's drive in closed form, d = (r - 1) / (r + 1);
-    2. the noise off, the low-pass filter's bandwidth that puts the SEC at ``srs_isi_sec_db`` (2.5 dB, an assumption: the OCI states
-       no share of the closure for the filter), within ``srs_sec_tolerance_db`` (:func:`stress_to`; SSPR is a fixed pattern, so with
-       no noise one seed is every seed);
-    3. the noise's RMS that then puts the mean of the SECs on ``seeds`` (:data:`SRS_SEEDS`) at the OCI's 3.4 dB, within the
-       tolerance (one seed's SEC spreads wider than the tolerance, so the tolerance holds the mean).
-
-    Each SEC by :func:`srs_sec` on the same symbols and noise per seed, so the closure, and the mean, are monotone in each stress.
-    Returns the signal (``drive``, ``lpf_hz``, ``noise_rms_v``, ``noise_band_hz``, ``power_dbm``) with its measured ``sec_db`` (the
-    mean), ``sec_seeds_db`` (each seed's), ``sec_isi_db``, extinction ratio and OMA at the converter's output (``oma_dbm``, the first
-    seed's), the targets, every measurement, and ``met`` (the mean within the tolerance).
-
-    Raises
-    ------
-    ValueError
-        A stress whose range does not reach its target (:func:`stress_to`).
-    """
-    t0 = time.perf_counter()
     p = _profile(profile, corner)
-    oci = _oci_rows()
-    target, isi = float(oci.value("srs_sec_db")), _num(p, "srs_isi_sec_db")
-    tol = _num(p, "srs_sec_tolerance_db")
-    r = 10.0 ** (_oci_extinction_min_db() / 10.0)
-    d = (r - 1.0) / (r + 1.0)
-    f_b = _num(p, "f_b") * 1e9
-    seeds = tuple(int(sd) for sd in seeds)
-    if not seeds:
-        raise ValueError("the stressed signal's calibration needs at least one seed")
-    base = {"drive": d, "lpf_hz": f_b, "noise_rms_v": 0.0, "noise_band_hz": _num(p, "srs_noise_band_hz"), "power_dbm": 0.0}
-    sec = lambda sig, seed=seeds[0], **kw: srs_sec(p, sig, seed=seed, periods=periods, **kw)      # noqa: E731
-    mean = lambda sig: float(np.mean([sec(sig, seed=sd)["sec_db"] for sd in seeds]))            # noqa: E731
-    lpf = stress_to(lambda f: sec({**base, "lpf_hz": f}, noise=False)["sec_db"], isi, SRS_LPF_RANGE[0] * f_b, SRS_LPF_RANGE[1] * f_b,
-                    tol_db=tol, rising=False)
-    base["lpf_hz"] = lpf["x"]
-    noise = stress_to(lambda v: mean({**base, "noise_rms_v": v}), target, 1e-4 * d, 0.5 * d, tol_db=tol, rising=True)
-    base["noise_rms_v"] = noise["x"]
-    each = {sd: sec(base, seed=sd) for sd in seeds}
-    final = each[seeds[0]]
-    sec_db = float(np.mean([e["sec_db"] for e in each.values()]))
-    return {**base, "sec_db": sec_db, "sec_seeds_db": {int(sd): float(e["sec_db"]) for sd, e in each.items()},
-            "sec_isi_db": lpf["sec_db"], "extinction_ratio_db": final["extinction_ratio_db"],
-            "oma_dbm": final["oma_dbm"], "p_ave_dbm": final["p_ave_dbm"], "target_sec_db": target, "target_isi_db": isi,
-            "tolerance_db": tol, "extinction_target_db": _oci_extinction_min_db(),
-            "met": bool(abs(sec_db - target) <= tol), "lpf_evals": lpf["evals"], "noise_evals": noise["evals"],
-            "converged": bool(lpf["converged"] and noise["converged"]), "pattern": SRS_PATTERN, "periods": int(periods),
-            "seeds": list(seeds), "receiver_bt4_hz": final["receiver_bt4_hz"], "seconds": time.perf_counter() - t0}
+    return calibrate_nrz_stressed_signal(SRS_PROFILE, jitter=jitter, timebase=_timebase(p), wavelength_nm=float(_wavelengths(p)[0]), **options)
 
 
-def mrm_cpo_nrz_srs_link(profile: Profile | None = None, signal: Mapping | None = None, *, corner: str = "nominal",
-                         **build) -> Link:
-    """The design's receiver under the OCI's stressed receiver test: the victim's lane up to TP3 replaced by the
-    stressed signal (:func:`srs_source`, calibrated by :func:`calibrate_srs_signal` when ``signal`` is None) and its attenuator, the
-    victim's ``plant``, set so its OMA at TP3 is the OCI's SRS limit (-6.2 dBm); the neighbours' lanes the design's own transmitters,
-    each at the OCI's aggressor OMA at TP3 (-3.2 dBm, 3 dB above the victim's limit; their closed-form OMA at TP3 from
-    :func:`mrm_cpo_nrz_power_budget` moved by :func:`with_lane_powers`); the receiver the design's, everything from TP3 on. The
-    victim's transmit bus (its neighbours' rings on its light) goes with its transmitter: the stressed signal is a test source's.
+def mrm_cpo_nrz_srs_receiver(profile: Profile | None = None, *, corner: str = "nominal", **build) -> Link:
+    """The design's receiver as a stressed receiver test takes it
+    (:func:`~linkelf.system.stressed_rx.run_stressed_receiver`'s ``rx``): everything from TP3 on, with the neighbours' lanes, the
+    design's own transmitters, each at the OCI's aggressor OMA at TP3 (-3.2 dBm; their closed-form OMA there from
+    :func:`mrm_cpo_nrz_power_budget` moved by :func:`with_lane_powers`). The victim's lane up to TP3, its transmit bus with it, is the
+    test's to give.
 
     ``build``: :func:`mrm_cpo_nrz_link`'s keywords (``neighbours`` stays True: the test runs every lane).
 
@@ -3554,10 +3392,7 @@ def mrm_cpo_nrz_srs_link(profile: Profile | None = None, signal: Mapping | None 
     p = _profile(profile, corner)
     if not build.get("neighbours", True):
         raise ValueError("the OCI's stressed receiver test runs every lane: neighbours=False is not this test")
-    sig = calibrate_srs_signal(p) if signal is None else dict(signal)
-    oci = _oci_rows()
     base = mrm_cpo_nrz_link(p, corner=corner, **build)
-    tb = base.blocks["sampler"].timebase
     cut = base.through.index("plant_mpi" if "plant_mpi" in base.through else PLANT) + 1
     gone = set(base.through[:cut])
     feeds = dict(base.feeds)
@@ -3568,22 +3403,62 @@ def mrm_cpo_nrz_srs_link(profile: Profile | None = None, signal: Mapping | None 
             if key.partition(".")[0] in gone:
                 gone |= set(feeds.pop(key))
                 moved = True
-    src = srs_source(p, tb, sig)
-    voa = OpticalAttenuator(PLANT, loss_db=float(sig["oma_dbm"]) - float(oci.value("srs_oma_dbm")))
-    if voa.loss_db < 0:
-        src[-1] = dataclasses.replace(src[-1], power_dbm=float(src[-1].power_dbm) - voa.loss_db)
-        voa = OpticalAttenuator(PLANT, loss_db=0.0)
-    blocks = {b.name: b for b in (*src, voa)}
-    blocks.update({n: b for n, b in base.blocks.items() if n not in gone})
-    link = Link(blocks=blocks, through=(*(b.name for b in src), PLANT, *base.through[cut:]), aggressors=list(base.aggressors),
-                routes=list(base.routes), feeds=feeds, feed_symbols={k: v for k, v in base.feed_symbols.items() if k in feeds},
-                adapters=dict(base.adapters))
+    link = Link(blocks={n: b for n, b in base.blocks.items() if n not in gone}, through=tuple(base.through[cut:]),
+                aggressors=list(base.aggressors), routes=list(base.routes), feeds=feeds,
+                feed_symbols={k: v for k, v in base.feed_symbols.items() if k in feeds}, adapters=dict(base.adapters))
     tp3 = mrm_cpo_nrz_power_budget(p, reflections=build.get("reflections", True))["tp3_oma_dbm"]
     now = tp3 + float(_num(p, "aggressor_offset_db")) if "aggressor_offset_db" in p.parameters else tp3
-    offset = float(oci.value("srs_aggressor_oma_dbm")) - now
+    offset = float(_oci_rows().value("srs_aggressor_oma_dbm")) - now
     out = dict(link.blocks)
     out.update(with_lane_powers(link, {pre: offset for pre in lanes_of(link) if pre}))
     return dataclasses.replace(link, blocks=out, aggressors=list(link.aggressors), routes=list(link.routes))
+
+
+def mrm_cpo_nrz_srs_link(profile: Profile | None = None, signal=None, *, corner: str = "nominal", sj: bool = False, **build) -> Link:
+    """The stressed receiver test's link as the design's own solves read it: the stressed signal (``signal``, :func:`srs_signal`'s or a
+    recorded one's mapping; None calibrates it), its generator named ``tx``, and its attenuator, the victim's ``plant``, set so its
+    OMA at TP3 is the OCI's limit (-6.2 dBm); then :func:`mrm_cpo_nrz_srs_receiver`. ``sj`` False, the default: a signal calibrated
+    with sinusoidal jitter has it off here, its generator's delay unchanged, for the receiver's settings are found without it."""
+    from linkelf.system.stressed_rx import _join, nrz_source_link
+
+    p = _profile(profile, corner)
+    rx = mrm_cpo_nrz_srs_receiver(p, corner=corner, **build)
+    sig = srs_signal(p) if signal is None else signal
+    oma = float(sig["oma_dbm"] if isinstance(sig, Mapping) else sig.quantities["oma_outer_dbm"])
+    st = _signal_settings(p, sig)
+    voa = OpticalAttenuator(PLANT, loss_db=oma - float(_oci_rows().value("srs_oma_dbm")))
+    if voa.loss_db < 0:
+        st = dataclasses.replace(st, power_dbm=st.power_dbm - voa.loss_db)
+        voa = OpticalAttenuator(PLANT, loss_db=0.0)
+    return _join(nrz_source_link(st, rx.blocks["sampler"].timebase, sj=sj, generator=SRS_SOURCE[0]), [voa], rx)
+
+
+def srs_settings(profile: Profile, signal, ctle_index: int, *, design_gain: float | None = None, **build) -> dict:
+    """The design's receiver at a CTLE setting solved on the stressed signal, its loop the design's (``design_gain``, the design point's
+    detector gain): the settings a stressed receiver test runs it with
+    (:func:`~linkelf.system.stressed_rx.run_stressed_receiver`'s ``settings``)."""
+    from linkelf.system.config import configure
+
+    conf = configure(mrm_cpo_nrz_srs_link(profile, signal, **build), profile)
+    return _plain(_with_loop(conf, profile, _solved(conf, profile, int(ctle_index)), design_gain=design_gain))
+
+
+def stressed_receiver_test(profile: Profile, signal, settings: Mapping, *, sj_hz: float | None = None, n_bits: int = _TD_SYMBOLS,
+                           seed: int = 1, stimulus: Stimulus | None = None, **build):
+    """The stressed receiver test of the design's receiver at the OCI's limit, through
+    :func:`~linkelf.system.stressed_rx.run_stressed_receiver`: the receiver from TP3 on with its neighbours, at ``settings``
+    (:func:`srs_settings`), the count after the design's own wait (its training, its reflections). ``sj_hz``: the sinusoidal jitter's
+    frequency, at the signal's mask's amplitude there, at least six periods of it counted; a signal calibrated with none takes none."""
+    from linkelf.system.config import configure
+    from linkelf.system.stressed_rx import run_stressed_receiver
+
+    rx = mrm_cpo_nrz_srs_receiver(profile, **build)
+    full = configure(mrm_cpo_nrz_srs_link(profile, signal, **build), profile).link
+    wait = max(int(full.blocks[CDR].train_ui or 0), int(full.blocks["dfe"].train_ui or 0)) + _TD_AFTER_TRAINING
+    wait = max(wait, _reflection_settle_ui(full))
+    periods = 0 if sj_hz is None else int(math.ceil(6.0 * _num(profile, "f_b") * 1e9 / float(sj_hz)))
+    return run_stressed_receiver(signal, rx, settings=_plain(settings), sj_hz=sj_hz, n_symbols=wait + max(int(n_bits), periods),
+                                 skip_ui=wait, tx_profiles=(profile,), seed=seed, stimulus=stimulus)
 
 
 def srs_count(conf: ConfiguredLink, settings: Mapping, profile: Profile, x_db: float, n_symbols: int, *, seed: int = 1,

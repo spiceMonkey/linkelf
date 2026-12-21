@@ -33,8 +33,13 @@ The contract, each a method or property of the model:
   (in UI) after its start; a time-domain run's default skip waits for it after the FIRs fill. It is the linear model's: a
   slew-limited pull-in from a large start can take longer, which the run's lock report finds and warns of.
 - ``lock_report(updates, drift_ui=None, band_ui=None)``: a :class:`~linkelf.blocks.clock.base.LockReport` of a live run, whether it
-  locked, when, and how many slips. Every whole UI its lock point moves is a slip, however many in one
-  event; its pull-in from the start to the first lock point the offset itself reaches is none (a start past the unstable point
+  locked, when, and how many slips, read on the loop's tracking error: its phase less what the run's
+  clocks make it follow, a frequency offset and a spread spectrum, and of a deliberate sinusoidal jitter the part the loop
+  follows, each tone through the loop's jitter transfer at its lock read at its updates, the data's less the sampler's
+  (``drift_ui``; the time domain's run gives it): a tone well inside the loop's bandwidth is taken out
+  nearly whole, one well above it nearly not at all, so what the loop does not follow stays in the offset as it stays in the
+  sampling instant. Every whole UI its lock point moves is a slip, however
+  many in one event; its pull-in from the start to the first lock point the offset itself reaches is none (a start past the unstable point
   pulls in to the far one); the start's hold, the loop idle, is left out, and the smoothing window is the loop's own time
   constants, shrinking over the run's last half window so that a slip there shows whole; each slip is one UI past three
   quarters (1.6 UI is one); the lattice is where the run held, the circular mean of its offset; the lock is read after the last

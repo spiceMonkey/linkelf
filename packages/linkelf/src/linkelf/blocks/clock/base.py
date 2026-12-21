@@ -604,8 +604,14 @@ class ClockRecovery(Block):
         It changes nothing in the loop.
 
         **The criterion.** The sampling offset of update n is the loop's phase there, less the drift the run's clocks put between
-        the data and the sampler where given (``drift_ui``: the data's deterministic timing less the sampler's own, a frequency offset
-        or a spread spectrum, at each update's UI): what the loop must follow, so that at its lock the offset stays put.
+        the data and the sampler where given (``drift_ui``: the data's deterministic timing less the sampler's own, a frequency offset,
+        a spread spectrum or a deliberate sinusoidal jitter, at each update's UI): what the loop must follow, so that at its lock the
+        offset stays put, and the report reads the loop's tracking error. Of a deliberate sinusoid only the part the loop follows is
+        taken out: the tone through the loop's jitter transfer at its lock, read at its updates (the time
+        domain's drift). Left in, a sinusoid of half a UI peak to peak or more that the loop tracks spreads the offset past the widest
+        band, or across a slip's threshold, and an ideal tracking phase reads unlocked; taken out whole, one the loop does not follow
+        (above its bandwidth) is put in the offset by the subtraction, and the band goes to its cap. So the offset holds what the loop
+        does not follow, as the sampling instant against the data holds it, and no more.
 
         *Slips* are counted first, over the run after its start's hold: the offset smoothed over a window
         of updates (its slow time constant's length, its start's hold not counted, at least 16 updates) is followed on the lattice
@@ -649,8 +655,8 @@ class ClockRecovery(Block):
         updates : array_like
             Its recorded updates, rows ``(ui, error_ui, phase_ui, integral_ui)`` (the engine's ``values["loops"][name]["updates"]``).
         drift_ui : array_like, optional
-            One value per update: the data's timing less the sampler's own clock drift at that update's UI, which the loop must
-            follow; None: none.
+            One value per update: what the loop must follow of the data's deterministic timing less the sampler's own at that
+            update's UI (a clock drift; of a deliberate sinusoidal jitter, the part its jitter transfer at its lock follows); None: none.
         band_ui : float, optional
             The band about the final value, UI: above 0 and below half a UI, so that a slip, which leaves the offset about a UI from
             the final value before it, leaves the band. None: read from the run.

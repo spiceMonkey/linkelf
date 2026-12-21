@@ -2620,6 +2620,8 @@ def tp2_figures(tx: Link, profile: Profile | None = None, *, periods: int = 4, r
     :func:`~linkelf.system.tdec.run_tdec`, every row judged, with the design's own driver and jitter beside them. From time-domain
     captures of its light through the OCI's reference receiver (an O/E converter of 1 A/W and 1 ohm and a fourth-order
     Bessel-Thomson response at ``receiver_bt4_ghz``): TDEC on SSPR and PRBS13 (:func:`~linkelf.core.analysis.optical.tdec.tdec`),
+    each on the clock the measurement recovers from its capture (``cru_corner_mhz``, the default of
+    :func:`~linkelf.system.tdec.run_tdec`),
     the row's TDEC the SSPR one and the two's difference against the OCI's 0.4 dB, the OMA, extinction ratio and average power on
     PRBS13, the transition time and the overshoot on SSPR (the overshoot judged at a hit ratio of 1e-2, an assumption: the OCI
     gives none; 1e-4 reported beside it), RIN_OMA on PRBS13 (its noise on the outer levels, Equation (180-21)'s form).

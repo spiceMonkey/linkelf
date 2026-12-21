@@ -340,15 +340,67 @@ def _update_ui(block) -> int:
     return int(block.loop_design().update_ui) if isinstance(block, ClockRecovery) else int(block.update_ui)
 
 
-def _loop_drift(link: Link, lp: dict, ui) -> np.ndarray:
-    """The drift a clock recovery's phase follows at the UIs ``ui`` (for its lock report): the transmitter's
-    frequency offset and spread spectrum less the sampler's, summed UI by UI, as the walk's
-    :func:`~linkelf.engines.statistical.walk.clock_rotation` signs them (0 at UI 0)."""
+def _followed_share(cdr, gain, f_hz) -> list:
+    """The share of a tone at each frequency of ``f_hz`` that a clock recovery's phase follows at its updates: a
+    complex factor T(f), or None where its model gives none.
+
+    T is the loop's jitter transfer at its lock, H(f) (:meth:`~linkelf.blocks.clock.base.ClockRecovery.lock_model` at the
+    detector's gain ``gain``, None: as designed; :meth:`~linkelf.blocks.clock.base.LockModel.transfer`), less the hold that H holds:
+    H is the phase the sampler takes at each UI, which holds update n's phase from L UI after it for its U UIs, and the lock
+    report reads the phase each update writes at the update's own UI, nU. In
+    :func:`~linkelf.core.signal.dsp.cdr.jitter_transfer`'s closed form H = Phi G_hold, Phi the update's phasor and
+    G_hold = (1/U) sum_(k=0..U-1) exp(j omega (U floor((k - L) / U) - k)) at omega = 2 pi f / f_baud per UI, about a delay of
+    L + (U - 1) / 2 UI; T = H / G_hold = Phi. (On a jitter tolerance point with a tone at F_B/150, ten times the loop's
+    bandwidth, a run's recorded phases lead H by 0.38 rad and lie within 0.02 rad of Phi.)
+
+    None for every frequency where the loop has no model at its lock (a source that is not a
+    :class:`~linkelf.blocks.clock.base.ClockRecovery`, or one with no :meth:`loop_design`), where that model is unstable or has no
+    bandwidth below its update rate's half, and at a frequency where T is not finite (an alias of 0 Hz on the update rate):
+    :func:`_loop_drift` then takes the whole tone."""
+    none = [None] * len(f_hz)
+    if not isinstance(cdr, ClockRecovery):
+        return none
+    f_b = 1.0 / cdr.timebase.ui_s
+    try:
+        lm = cdr.lock_model(f_b, gain)
+    except NotImplementedError:
+        return none
+    if not lm.stable or not np.isfinite(lm.bandwidth_hz):
+        return none
+    u, lat = int(lm.loop.update_ui), int(lm.loop.latency_ui)
+    w = 2 * np.pi * np.asarray(f_hz, dtype=float) / f_b
+    k = np.arange(u)
+    hold = np.exp(1j * np.outer(w, u * np.floor((k - lat) / u) - k)).mean(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.asarray(lm.transfer(f_hz), dtype=complex) / hold
+    return [complex(x) if np.isfinite(x) else None for x in t]
+
+
+def _loop_drift(link: Link, lp: dict, ui, gain=None) -> np.ndarray:
+    """The data's deterministic timing less the sampler's own that a clock recovery's phase follows, at the UIs ``ui`` (for its lock report, so that it reads the loop's tracking error): the transmitter's frequency offset and spread spectrum
+    less the sampler's, summed UI by UI, as the walk's :func:`~linkelf.engines.statistical.walk.clock_rotation` signs them (0 at
+    UI 0), which the loop follows by design; and of a deliberate sinusoidal jitter, each
+    :class:`~linkelf.core.noise.jitter.PeriodicJitter` tone on the through path's transmitter less those on the sampler the loop
+    drives, the part the loop follows: the tone A sin(2 pi f k / f_b + phi) through the loop's
+    jitter transfer at its lock, read at its updates (:func:`_followed_share`: T(f), H(f) less its hold),
+    |T| A sin(2 pi f k / f_b + phi + arg T), a stream of the run's own form
+    (:func:`~linkelf.core.noise.streams.sine_noise_new` at the block's own symbol rate, its value k at UI k, the amplitude its peak,
+    its phase at UI 0). A tone well inside the loop's bandwidth (|T| near 1) is then taken out nearly whole, and one well above it
+    (|T| small) nearly not at all, so that what the loop does not follow stays in the tracking error, as it stays in the sampling
+    offset, and does not spread the report's band (a tone at ten times the bandwidth, taken out whole, would put the band at its
+    cap). The detector's gain is ``gain`` (the engine passes a locked or stated clock's), None: as
+    designed, the live run's (a bang-bang detector's gain at its lock depends on the jitter it sees, which a live run does not
+    know before its report). A sampler's tone goes through the same T: the loop sees it as it sees the data's. Where the loop has
+    no model at its lock, an unstable one or one with no bandwidth, each tone is taken whole. Random, dual-Dirac,
+    duty-cycle and bounded jitter are not followed and stay out; a transmitter's clip of its total offset at its
+    ``max_offset_ui``, which the run counts, is not taken. With no tone the drift is the clocks' frequency offset and spread
+    spectrum alone."""
     from linkelf.core.analysis.clock_path import _drift_ui
-    from linkelf.core.noise.jitter import FrequencyOffset, SpreadSpectrum
+    from linkelf.core.noise.jitter import FrequencyOffset, PeriodicJitter, SpreadSpectrum
+    from linkelf.core.noise.streams import noise_read, sine_noise_new
 
     targets = {t["target"] for t in lp.get("targets", ())}
-    ppm, spread = 0.0, []
+    ppm, spread, tones = 0.0, [], []
     for name, el in link.blocks.items():
         sign = 1.0 if isinstance(el, PamTransmitter) and name in link.through else -1.0 if name in targets else 0.0
         if not sign or el.bypass:
@@ -358,11 +410,25 @@ def _loop_drift(link: Link, lp: dict, ui) -> np.ndarray:
                 ppm += sign * lv.ppm
             elif isinstance(lv, SpreadSpectrum):
                 spread.append((sign, lv))
+            elif isinstance(lv, PeriodicJitter):         # as jitter_new makes its streams: a tone of amplitude 0 makes none
+                tones += [(sign, t, 1.0 / el.timebase.ui_s) for t in lv.tones if t[0]]
     ui = np.asarray(ui, dtype=np.int64)
-    if not ppm and not spread or ui.size == 0:
+    if not ppm and not spread and not tones or ui.size == 0:
         return np.zeros(ui.size)
-    f_b = 1.0 / link.blocks[next(iter(targets))].timebase.ui_s
-    return _drift_ui(ppm, spread, f_b, int(ui.max()) + 1)[np.clip(ui, 0, None)]
+    k = np.clip(ui, 0, None)
+    n = int(ui.max()) + 1
+    if ppm or spread:
+        f_b = 1.0 / link.blocks[next(iter(targets))].timebase.ui_s
+        out = _drift_ui(ppm, spread, f_b, n)[k]
+    else:
+        out = np.zeros(ui.size)
+    shares = _followed_share(link.blocks.get(lp.get("source")), gain, [t[1][1] for t in tones]) if tones else []
+    for (sign, (amp, f_hz, *ph), f_b), share in zip(tones, shares):
+        phase = ph[0] if ph else 0.0                         # a stream of the run's form, read to UI n - 1
+        if share is not None:                                # the part the loop follows; None: the whole tone
+            amp, phase = abs(share) * amp, phase + float(np.angle(share))
+        out = out + sign * noise_read(sine_noise_new(amp, f_hz, f_b, phase), n).samples[k]
+    return out
 
 
 def _counted_before_lock(locks: dict, first_k: int, skip_ui) -> list[str]:
@@ -1855,7 +1921,8 @@ class TimeDomainEngine(Engine):
                 values["loops"][src]["slips_ui"] = _slip_rows(lg)
                 warnings += _slip_notes(lp["targets"][0]["target"], values["loops"][src]["slips_ui"])
             if isinstance(link.blocks.get(src), ClockRecovery) and rows.size:      # whether it locked, when, its slips
-                locks[src] = link.blocks[src].lock_report(rows, drift_ui=_loop_drift(link, lp, rows[:, 0]))
+                drift = _loop_drift(link, lp, rows[:, 0], gain=locked[src].gain if src in locked else None)
+                locks[src] = link.blocks[src].lock_report(rows, drift_ui=drift)
                 values["loops"][src]["lock"] = locks[src]
             if src in locked:                                                    # its model at the lock
                 values["loops"][src]["locked"] = locked[src].report

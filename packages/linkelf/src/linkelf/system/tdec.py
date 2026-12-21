@@ -12,7 +12,9 @@ so a capture is in W of optical power. The profile names the two patterns (``tde
 for the OCI). Each is run for one period that settles the link and the captured whole periods after it. From the captures:
 
 - TDEC on each pattern (:func:`~linkelf.core.analysis.optical.tdec.tdec`, the method of IEEE Std 802.3-2022 95.8.5), the row's TDEC
-  the one on ``tdec_pattern``, and the two's difference;
+  the one on ``tdec_pattern``, and the two's difference; each read, as the measurement reads it, on the clock recovered from its
+  capture by the profile's first-order loop (``cru_corner_mhz``, 95.8.5.1), by default (``clock_recovery=False``:
+  on the transmitter's own clock);
 - the OMA, the extinction ratio and the average power on ``tdec_check_pattern``;
 - the transition time and the overshoot on ``tdec_pattern`` (the overshoot judged at a hit ratio of 1e-2, an assumption: the OCI
   gives none; 1e-4 reported beside it);
@@ -286,7 +288,7 @@ def _rin(waveform, bits, m: int, held: int, offset: int, b_n: float) -> dict:
 
 @runs_already_tracked                     # a transmitter's measurement: its stress, already tracked
 def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: int = 32, seed: int = 0,
-             rin_links: Mapping[str, Link] | None = None, clock_recovery: bool = False) -> TdecRun:
+             rin_links: Mapping[str, Link] | None = None, clock_recovery: bool = True) -> TdecRun:
     """TDEC and the other transmitter figures of an NRZ optical transmitter against a profile's rows, through the time-domain engine
     (module notes).
 
@@ -308,11 +310,12 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
         The transmitter with the RIN test's reflector, by a label (:func:`rin_test_links`): RIN_OMA is read on each and the worst is
         the row's. None: RIN_OMA is read with no reflector, reported and not judged; nor is it judged where the transmitter's laser
         holds no intensity noise.
-    clock_recovery : bool, default False
-        True: TDEC is read on a clock recovered from each capture, the first-order loop of the profile's ``cru_corner_mhz`` (10 MHz,
-        IEEE Std 802.3-2022 95.8.5.1; :func:`~linkelf.core.analysis.optical.tdecq.recover_clock`), the recovered time's peak-to-peak
-        excursion reported per pattern as ``recovered_pp_ui``. False: on the transmitter's own clock. The other figures are read on
-        the transmitter's clock either way.
+    clock_recovery : bool, default True
+        True, the default, as the standard's measurement reads it: TDEC is read on a clock recovered from each
+        capture, the first-order loop of the profile's ``cru_corner_mhz`` (10 MHz, IEEE Std 802.3-2022 95.8.5.1;
+        :func:`~linkelf.core.analysis.optical.tdecq.recover_clock`), the recovered time's peak-to-peak excursion reported per pattern
+        as ``recovered_pp_ui``. False: on the transmitter's own clock. The other figures are read on the transmitter's clock either
+        way.
 
     Returns
     -------
@@ -326,7 +329,8 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
         A transmitter whose last block gives no field, that sends other than two levels, or that holds a block of a reference
         receiver block's name.
     ProfileConflict
-        A profile that lacks a value the run reads (:data:`READS`), or that is no two-level measurement without an equalizer.
+        A profile that lacks a value the run reads (:data:`READS`), or that is no two-level measurement without an equalizer; with
+        ``clock_recovery``, one that gives no ``cru_corner_mhz``.
 
     Examples
     --------
@@ -343,6 +347,11 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
     ['tx_reflectance_db', 'wavelength_nm']
     >>> "rin_oma_db_per_hz" in r.not_judged
     True
+
+    TDEC read on the profile's recovered clock, the default (``clock_recovery=False`` reads it on the transmitter's own):
+
+    >>> dict(r.provenance.methods)["clock_recovery_mhz"], r.values["tdec_sspr"]["recovered_pp_ui"] > 0
+    ('10', True)
     """
     from linkelf.core.analysis.optical.excursion import excursions
     from linkelf.core.analysis.optical.signal_checks import noise_bandwidth_hz, transition_time
@@ -353,7 +362,8 @@ def run_tdec(tx: Link, profile, *, engine=None, periods: int = 4, rin_periods: i
 
     p = _profile(profile)
     if clock_recovery and "cru_corner_mhz" not in p.parameters:
-        raise ProfileConflict(f"{p.name}: no clock recovery (cru_corner_mhz) in the profile to read TDEC on")
+        raise ProfileConflict(f"{p.name}: no clock recovery (cru_corner_mhz) in the profile to read TDEC on; give clock_recovery=False "
+                              "to read it on the transmitter's own clock")
     if int(periods) < 1 or int(rin_periods) < 1:
         raise ValueError("periods and rin_periods are at least 1")
     _check_transmitter(tx)

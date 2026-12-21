@@ -10,7 +10,7 @@
     "cru_corner_mhz": {
       "value": 10,
       "unit": "MHz",
-      "source": "IEEE Std 802.3-2022 95.8.5.1, the clock recovery of the TDEC measurement, first order; the OCI names the method by reference and does not give the corner. run_tdec reads its captures on it when asked (clock_recovery=True)"
+      "source": "IEEE Std 802.3-2022 95.8.5.1, the clock recovery of the TDEC measurement, first order; the OCI names the method by reference and does not give the corner. run_tdec reads TDEC's captures on it by default, as the measurement does (clock_recovery=False reads them on the transmitter's own clock)"
     },
     "cru_slope_db_per_decade": {
       "value": 20,

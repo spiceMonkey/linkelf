@@ -354,7 +354,9 @@ The transmitter's TDEC
 ``build_link(profile, part="transmitter")`` builds the transmitter alone, to TP2, on the profile's TDEC grid of 64 samples per UI. The
 OCI's reference receiver is an O/E converter and a fourth-order Bessel-Thomson response at 26.5625 GHz; TDEC is IEEE 802.3's method
 at the OCI's settings (:func:`~linkelf.core.analysis.optical.tdec.tdec` with :func:`~linkelf.profiles.tdec.tdec_method`), on SSPR,
-the OCI's pattern, with PRBS13 beside it.
+the OCI's pattern, with PRBS13 beside it, each read on the clock recovered from its capture by 95.8.5.1's first-order loop at
+10 MHz (``clock_recovery=True``, the default, as the measurement reads it; ``False`` reads it on the transmitter's own clock).
+The recovered clock follows the capture's slow timing wander, which the transmitter's own clock leaves in the eye.
 
 :func:`~linkelf.system.tdec.run_tdec` runs the whole test, TDEC and every transmitter row of the OCI's that a capture gives, and
 judges each: ``run_tdec(tx, "OCI-1.0-200G-NRZ", rin_links=rin_test_links(tx, profile))``, where

@@ -1498,7 +1498,7 @@ def run_stressed_receiver(signal: StressedSignal | NrzStressedSignal, rx, *, pmd
         if pmd not in pmds:
             raise ProfileConflict(f"{p.name}: no PMD {pmd!r}; it has {pmds}")
         er_args = error_ratio_arguments(str(p.value("error_ratio_profile")), pmd)
-    # the test's inputs against the receive table (Q6)
+    # the test's inputs against the receive table
     avg_dbm = float(signal.quantities["average_power_dbm"]) - voa
     inputs = [_check("average_receive_power_dbm", "max", p.value("average_receive_power_max_dbm"), avg_dbm,
                      float(p.value("average_receive_power_max_dbm")) - avg_dbm, p.parameters["average_receive_power_max_dbm"].source),

@@ -49,12 +49,12 @@ asks for it (``precoding``: ``"on_request"``; the 2022 clauses: ``"none"``).
 
 A profile's parameters (:class:`~linkelf.profiles.base.Parameter`) carry their value, unit and source:
 
-- the receive table (Q6): ``damage_threshold_dbm``, ``average_receive_power_max_dbm``, ``average_receive_power_min_dbm``,
+- the receive table: ``damage_threshold_dbm``, ``average_receive_power_max_dbm``, ``average_receive_power_min_dbm``,
   ``receive_oma_max_dbm``, ``lane_oma_difference_max_db`` (None where the table has no row), ``receiver_reflectance_max_db``,
   ``rx_sensitivity_oma_max`` (its form: an equation in SECQ, or two pieces in TECQ), ``srs_oma_max_dbm`` (the stressed receiver
   sensitivity), and the test's conditions ``secq_db``, ``secq_less_ceq_max_db`` (None where the clause has none),
   ``aggressor_oma_dbm`` (None for the single-lane 140 PMDs) and ``aggressor_note``;
-- the conformance signal (Q1): ``srs_method``, ``srs_exceptions``, ``srs_er_min_db`` and ``srs_er_rule``, ``srs_transition_time_max_ps``,
+- the conformance signal: ``srs_method``, ``srs_exceptions``, ``srs_er_min_db`` and ``srs_er_rule``, ``srs_transition_time_max_ps``,
   ``srs_rin_max_db_per_hz`` with its return loss ``srs_rin_orl_db``, the strength of the RIN condition ``srs_rin_strength`` and how
   LinkElf reads RIN (``rin_method``), ``srs_overshoot_max_pct`` and ``srs_power_excursion_max_dbm`` where the clause names them,
   ``si_frequency_hz`` (the interferer's range; the drafts state only its bottom), ``sj_calibration_hz`` (50 MHz to 10 times the

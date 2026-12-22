@@ -44,7 +44,10 @@ transmitter rows at TP2, TDEC (3.45 dB against 3.4) and OMA - TDEC (-7.15 agains
 (2.62 dB, -6.32 dBm) for about 2 fJ/b more. A given edge is taken on either crossing.
 
 **The corners** (:data:`CORNERS`): the lock's residual 10 pm either way (``lock_red``, the resonance red of its set point, and
-``lock_blue``), the hot corner of the self-heating coefficient, 160 pm/mW (``hot_k``), and the modules' coherent pairs both at
+``lock_blue``; of it up to 1 pm the wander the data's light heats into the ring about its balance, 0.15 pm rms and at most 0.5
+pm at 0.5 us with a correlation time near 0.2 us, which a lock this slow does not follow: the design holds the ring at its balance
+by default), the hot corner of the self-heating coefficient, 160 pm/mW (``hot_k``; it acts only on a link built
+with ``thermal=True``: a held ring sits at its balance whatever its coefficient), and the modules' coherent pairs both at
 pi (``mpi_worst_phase``), the phase of the eight k pi / 4 that closes the eye the most (the eye at 1e-3 60.5 mV at
 pi against 62.6 mV at 0). **The variants** (:data:`VARIANTS`): an under-coupled ring, a 37 ohm driver, a drop ring of 40 or
 100 GHz, a one-tap DFE, the loss-shift ratio 0.04, two drifts of the receiver's clock: 50 ppm on the design's 4 MHz loop, and
@@ -352,7 +355,8 @@ DESIGN = {
     "ring_thermal_tau_s": (0.5e-6, "s", "assumption", "the ring's thermal time constant, the long end of 1.6 ns to 0.5 us ("
                                                       "a one-pole thermal state)"),
     "lock_offset_pm": (0.0, "pm", "design", _OWN + ": the lock's residual, the resonance red of its set point by this much (the lock "
-                                                   "corners' +-10 pm)"),
+                                                   "corners' +-10 pm, of it up to 1 pm the ring's self-heating wander"
+                                                   ")"),
     # the transmitter to TP2, the plant and the receiver to the photodiode
     "tx_bus_loss_db": (0.5, "dB", "assumption", "the transmit bus past three detuned rings and its waveguide"),
     "bidi_tx_loss_db": (0.5, "dB", "assumption", "the band splitter on the transmit side; no published value for an OCI engine"),

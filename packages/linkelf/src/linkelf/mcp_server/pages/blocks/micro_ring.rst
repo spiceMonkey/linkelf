@@ -231,7 +231,7 @@ Knobs
      - s
      - ``None``
      - above 0; keyword only
-     - The ring's thermal time constant: its own absorbed power moves its resonance through this one pole, sample by sample.
+     - The ring's thermal time constant: its own absorbed power moves its resonance through this one pole in time.
        ``None`` or ``inf``: no thermal state.
    * - ``self_heating_pm_per_mw``
      - pm/mW
@@ -299,7 +299,9 @@ the ring absorbs, :math:`K` the shift per watt absorbed and :math:`\delta\theta`
 :math:`\bar P` = ``mean_absorbed_w``, the power the lock's setting balances, so the mean detuning stays the set one
 (:func:`~linkelf.core.signal.optical.microring.micro_ring_read_thermal`). Over each sample the ring is held at the shift of the
 sample's middle and stepped exactly, its output read at the middle of the hold as without the thermal state,
-:math:`P` is the step's own mean in closed form, and the shift follows its pole exactly for that mean. A still drive settles to the static state at the heater's setting; about it a small change settles with
+:math:`P` is the step's own mean in closed form, and the shift follows its pole exactly for that mean. Where the heat moves slowly
+against a block of samples (a time constant above about 0.13 us at 1.7 THz) these equations are solved a block at a time, the
+shift's path over the block iterated until it meets them at every sample, to rounding; faster, sample by sample. A still drive settles to the static state at the heater's setting; about it a small change settles with
 :math:`\tau_{th}/(1 + G)`, :math:`G` the static loop gain. For the design (136 pm/mW, 5.28 dBm at the ring, the loss held) a
 run of 72 equal bits from the balance moves the resonance, closed form against the block: 30.0 pm open loop and 17.7 against 17.5 pm
 closed (G 1.66) at :math:`\tau_{th}` = 1.6 ns, 1.75 times the lock's +-10 pm corner (an estimate the block confirms; 18.5 pm at

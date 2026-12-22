@@ -66,7 +66,9 @@ multipath penalty and dispersion, the laser source's RIN and linewidth) come fro
 - **the ring** (:doc:`MicroRing </blocks/micro_ring>`): 6 um radius, group index 4.0, loaded Q 4,000 and intrinsic Q 9,000, over-coupled,
   19.1 dB deep; at its bias of 1 V of reverse bias its resonance sits 0.6 of its half-width red of the laser, and its abrupt
   junction moves it 29 pm/V at the bias on the square-root law, the loss moving with it by q 0.06; it heats by
-  136 pm/mW of absorbed power through a one-pole thermal state of 0.5 us, its heater's lock holding the mean; the
+  136 pm/mW of absorbed power, its heater's lock holding the mean: by default the ring is held at that balance and the wander the
+  data's light adds about it (0.15 pm rms, at most 0.5 pm) is counted in the lock's 10 pm; with ``thermal=True``
+  it runs in time through a one-pole thermal state of 0.5 us; the
   driver puts 2 Vpp across the junction (0 V and 2 V) through the package's crossing (below);
 - **to TP2**: 2.8 dB of bus, coupler and pigtail. The levels in closed form give -3.71 dBm of OMA and -3.38 dBm of average power
   at TP2, an extinction of 4.36 dB;
@@ -343,7 +345,8 @@ tolerance (not the 21.4 dB of the module transmitter's RIN test).
 ``build_link(profile, reflections=False)`` builds the link before the decision.
 
 The corners are the heater lock's residual 10 pm red (``"lock_red"``) or blue (``"lock_blue"``) of its set point, the hotter
-self-heating coefficient (``"hot_k"``, 160 pm/mW), and the modules' reflections at their worst phase, pi
+self-heating coefficient (``"hot_k"``, 160 pm/mW; it acts only with ``thermal=True``, since a held ring sits at its heater's
+balance whatever its coefficient), and the modules' reflections at their worst phase, pi
 (``"mpi_worst_phase"``). The variants: an under-coupled ring, a 37 ohm driver, a drop ring of 40 or 100 GHz, a one-tap DFE, the
 loss shift q 0.04, two drifts of the receiver's clock, and the neighbours 3 dB above the victim at TP3 (``"unequal_lanes"``: the
 OCI lets two lanes' received OMA differ by up to 3 dB; the profile's ``aggressor_offset_db``, 0 by default).

@@ -507,9 +507,10 @@ class MicroRing(_OpticalPower, Block):
     the data, so the lock is a static set point: :func:`~linkelf.core.signal.optical.microring.ring_self_heating` finds the
     heater's setting that holds the hot detuning, every state at that setting and the onset of bistability, and a design sets
     ``detuning_hz`` from it, with the lock's residual error as a corner (+-10 pm in the design). The ring's own heat is
-    faster: with ``thermal_tau_s`` the block runs it in time, a one-pole thermal state driven by the power the ring absorbs,
-    sample by sample, balanced at ``mean_absorbed_w`` so the mean detuning stays the set one; without it the
-    hot detuning is held. Estimates for the design (136 pm/mW, the drive's levels absorbing 0.856 and 0.627 of the bus,
+    faster: with ``thermal_tau_s`` the block runs it in time, a one-pole thermal state driven by the power the ring absorbs
+    (solved a block of samples at a time where the heat is slow), balanced at ``mean_absorbed_w`` so
+    the mean detuning stays the set one; without it the hot detuning is held, as the design does by default, its wander
+    counted in the lock's residual. Estimates for the design (136 pm/mW, the drive's levels absorbing 0.856 and 0.627 of the bus,
     the loss held): with a time constant near 0.5 us (26,562 UI at 53.125 GBd) a pattern moves the absorbed power little, its
     rms over N UI |A_0 - A_1| / (A_0 + A_1) / sqrt N of its mean, 0.095 % over 26,562 UI, 0.3 pm of resonance, 0.001 of the
     linewidth; a run of 72 equal bits from the mean moves the resonance 0.14 pm. With a short time constant, 1.6 ns (a ring

@@ -29,8 +29,9 @@ errors.
   :class:`~linkelf.blocks.LumpedElectrode` of the junction's series resistance and capacitance;
 - ``ring``: a :class:`~linkelf.blocks.MicroRing` of the profile's loaded Q, its depth from its intrinsic Q and its coupling
   (over-coupled), the abrupt junction's square-root law with its slope at the bias, the loss moving
-  with the resonance by q, and its one-pole thermal state, balanced at the operating point's mean
-  absorbed power, as a heater's lock holds the mean; its carrier the external laser source ``els`` through ``els_patch``,
+  with the resonance by q, held at its heater's balance by default, the wander its own heat would add counted in
+  the lock's residual, and with ``thermal=True`` its one-pole thermal state in time, balanced at
+  the operating point's mean absorbed power, as a heater's lock holds the mean; its carrier the external laser source ``els`` through ``els_patch``,
   ``els_split`` and ``els_route`` (the profile's 11.72 dB). The resonance, hot, sits ``ring_detuning_hw`` half-widths red of the
   laser at the bias, moved red by the lock's residual ``lock_offset_pm`` (the corners);
 - ``tx_path``, the transmit bus, band splitter, output coupler and pigtail (2.8 dB), and ``tx_mpi``, the module's own reflections,
@@ -93,7 +94,7 @@ joined before ``pd_out`` as current: the neighbours' light lands on the same pho
 shot noise, and a field sum would beat their carriers together. Their mean current through the drop ring is the closed form the
 record checks. The
 neighbours' rings hold no thermal state (each held at its balance): they reach the victim only through the drop ring's leak, some
-22 dB down, and the thermal state's loop, run sample by sample, would more than double the run's time.
+22 dB down; the victim's own is held by default too.
 
 **The transmit bus's neighbour rings** (``bus_rings``, default True with the neighbours): the victim's
 light passes the other three lanes' modulator rings on the transmit bus before its own, each a through-port at its own offset from
@@ -437,7 +438,8 @@ def mrm_cpo_nrz_power_budget(profile: Profile | None = None, *, reflections: boo
     dict
         ``ring``: the operating point; ``loss_db``: the losses; per point ``ring_out``, ``tp2``, ``tp3``, ``pd``: ``*_w`` (the two
         levels, low first), ``*_avg_dbm``, ``*_oma_dbm``; ``extinction_ratio_db``; ``rx_avg_dbm`` and ``rx_oma_dbm`` the receiver's
-        input, TP3's; ``current_a`` the photocurrents of the two levels with the dark current.
+        input, TP3's; ``current_a`` the photocurrents of the two levels with the dark current, at the responsivity and dark current
+        of the photodiode the link builds (the co-designed device's where the design builds one).
 
     Examples
     --------
@@ -463,8 +465,16 @@ def mrm_cpo_nrz_power_budget(profile: Profile | None = None, *, reflections: boo
         out[f"{name}_avg_dbm"] = float(10 * np.log10(w.mean() * 1e3))
         out[f"{name}_oma_dbm"] = float(10 * np.log10((w[1] - w[0]) * 1e3))
     out["rx_avg_dbm"], out["rx_oma_dbm"] = out["tp3_avg_dbm"], out["tp3_oma_dbm"]
-    out["current_a"] = _num(p, "pd_responsivity_a_per_w") * out["pd_w"] + _num(p, "pd_dark_current_a")
+    pd = _built_photodiode(p)
+    out["current_a"] = float(pd.responsivity_a_per_w) * out["pd_w"] + float(pd.dark_current_a)
     return out
+
+
+def _built_photodiode(p: Profile) -> Photodetector:
+    """The photodiode block the link builds: the co-designed device at its solved or held length where the design
+    builds one (its responsivity and dark current its own, not ``pd_responsivity_a_per_w`` and ``pd_dark_current_a``), else the
+    photodiode by those figures."""
+    return _photodiode(p, _timebase(p))[0]
 
 
 # ------------------------------------------------------------------ the blocks
@@ -2345,7 +2355,7 @@ def tx_jitter_mechanisms(profile: Profile | None = None, circuit=None) -> tuple:
 
 
 def _transmitter(p: Profile, tb: TimeBase, prefix: str, wavelength_nm: float, *, tx_jitter: bool = True, laser_noise: bool = True,
-                 thermal: bool = True, bus: dict | None = None, by_response: bool = False,
+                 thermal: bool = False, bus: dict | None = None, by_response: bool = False,
                  reflections: bool = False) -> tuple[list, list]:
     """One lane's transmitter to TP2 and its laser's feed: ``(through, feed)``; ``bus``, :func:`_bus_tails`, when the neighbour rings
     are blocks on its light (their mean off the flat bus loss, their share off the ring's input); ``by_response``, the ring takes
@@ -2503,7 +2513,7 @@ def neighbour_copy(pd: Photodetector, name: str, *, shot_noise: bool = True) -> 
 
 
 def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal", dispersion: str | None = None, neighbours: bool = True,
-                     tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = True, samples_per_ui: int | None = None,
+                     tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = False, samples_per_ui: int | None = None,
                      neighbour_shot_noise: bool = True, bus_rings: bool = True, reflections: bool = True) -> Link:
     """The micro-ring co-packaged NRZ link end to end at neutral settings (module notes).
 
@@ -2517,8 +2527,11 @@ def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal",
         The fiber's own dispersion at each lane's wavelength, or the plant's extreme.
     neighbours : bool, default True
         The group's other three lanes as aggressors at the photodiode.
-    tx_jitter, laser_noise, thermal : bool, default True
-        The transmitters' random jitter, the lasers' RIN and phase noise, the rings' thermal state.
+    tx_jitter, laser_noise : bool, default True
+        The transmitters' random jitter, the lasers' RIN and phase noise.
+    thermal : bool, default False
+        The victim's ring's self-heating in time (its one-pole thermal state, solved in blocks where its heat is slow). False: the ring held at its heater's balance, the wander the data's light would add (about 0.15 pm rms, at
+        most 0.5 pm, at 0.5 us) counted in the lock's 10 pm.
     samples_per_ui : int, optional
         Default the profile's ``M``. :func:`~linkelf.system.config.configure` takes the link with a profile of the same ``M``, so
         :func:`~linkelf.system.build.build_link` offers no other: the rate is the profile's (``mrm_cpo_nrz_profile(M=16)``).
@@ -2591,10 +2604,11 @@ def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal",
 
 
 def mrm_cpo_nrz_transmitter(profile: Profile | None = None, *, corner: str = "nominal", samples_per_ui: int | None = None,
-                            tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = True, reflections: bool = True,
+                            tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = False, reflections: bool = True,
                             rin_test: bool = False, rin_test_phase_rad: float | None = None) -> Link:
     """The victim's transmitter to TP2 alone (the external laser source, the drive, the ring and the transmit losses), on the
-    profile's TDEC grid ``tdec_samples_per_ui`` unless ``samples_per_ui`` is given: what the transmitter's checks take.
+    profile's TDEC grid ``tdec_samples_per_ui`` unless ``samples_per_ui`` is given: what the transmitter's checks take. ``thermal``
+    as :func:`mrm_cpo_nrz_link` takes it (default False).
 
     ``reflections``: the module's own pair before TP2, ``tx_mpi`` (module notes); False, the transmitter before that
     decision. ``rin_test``: past TP2, ``rin_reflector``, the OCI's RIN test's reflector (``rin_test_return_loss_db`` of return
@@ -3242,7 +3256,7 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
 
 
 def _build(profile: Profile, *, corner: str = "nominal", part: str = "link", dispersion: str | None = None, neighbours: bool = True,
-           tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = True, samples_per_ui: int | None = None,
+           tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = False, samples_per_ui: int | None = None,
            neighbour_shot_noise: bool = True, bus_rings: bool = True, reflections: bool = True, rin_test: bool = False) -> Link:
     """The link of :data:`BUILDER`: end to end (``part="link"``, :func:`mrm_cpo_nrz_link`), or the transmitter to TP2
     (``part="transmitter"``, :func:`mrm_cpo_nrz_transmitter`)."""
@@ -3579,9 +3593,9 @@ def stressed_sensitivity(conf: ConfiguredLink, settings: Mapping, profile: Profi
 
 
 BUILDER = Builder("mrm_cpo_nrz", _build, corners=tuple(CORNERS), parts=("link", "transmitter"),
-                  variants={"link": {"dispersion": None, "neighbours": True, "tx_jitter": True, "laser_noise": True, "thermal": True,
+                  variants={"link": {"dispersion": None, "neighbours": True, "tx_jitter": True, "laser_noise": True, "thermal": False,
                                      "neighbour_shot_noise": True, "bus_rings": True, "reflections": True},
-                            "transmitter": {"samples_per_ui": None, "tx_jitter": True, "laser_noise": True, "thermal": True,
+                            "transmitter": {"samples_per_ui": None, "tx_jitter": True, "laser_noise": True, "thermal": False,
                                             "reflections": True, "rin_test": False}},
                   run=_run, run_options=("stimulus", "n_symbols", "settle_ui", "seed"), settings=_found, count_at_power=_count_at_power,
                   tdec_profile=_OCI_NAME)

@@ -121,7 +121,8 @@ K the shift per watt absorbed and P_mean the absorbed power the heater's setting
 static operating point of :func:`ring_self_heating` dtheta = 0 and the mean detuning is the set one). A still drive settles where
 d + K P A(d) = d_set + K P_mean, the static solution; about it a small change settles with tau_th / (1 + G), G the static loop
 gain. A run of N equal bits from the mean moves the resonance, open loop, by K P (A_bit - A_mean)(1 - exp(-N T / tau_th)), and
-the loop divides it by 1 + G and speeds it up as much.
+the loop divides it by 1 + G and speeds it up as much. The read is solved a block of samples at a time where the heat moves slowly
+against a block, sample by sample where it does not: the same equations, to rounding.
 
 **The add-drop ring** (:func:`add_drop_rates`, :func:`ring_add_drop_transmission`). A ring between two buses couples out on
 the second, the drop port, at a rate 1/tau_d of its own: 1/tau = 1/tau_e + 1/tau_d + 1/tau_l. The coupled-mode equation is the
@@ -585,10 +586,18 @@ def micro_ring_read_thermal(stream: MicroRingStream, thermal: RingThermal, field
     The ring absorbs P(t) = 2 (1/tau_l) |a(t)|^2 of its own stored energy, and the shift from the heater's balance follows
     d(dtheta)/dt = (K (P - P_mean) - dtheta) / tau_th. Over sample n the ring's detuning is held at ``detuning_hz[n]`` less the
     shift at the sample's middle (predicted from the absorbed power at its start), and its step is :func:`micro_ring_read`'s, exact
-    for a field and a detuning held over the sample, run sample by sample, as the feedback needs, with the output read at the
-    sample's middle from the same exact step over half a sample, as :func:`micro_ring_read` reads it; P[n] is the
-    mean of P(t) over that exact step, in closed form, and the shift moves by dtheta[n+1] = alpha dtheta[n] + (1 - alpha) K (P[n] -
-    P_mean), alpha = exp(-dt / tau_th), exact for P held at its mean.
+    for a field and a detuning held over the sample, with the output read at the sample's middle from the same exact step over half
+    a sample, as :func:`micro_ring_read` reads it; P[n] is the mean of P(t) over that exact step, in closed form, and
+    the shift moves by dtheta[n+1] = alpha dtheta[n] + (1 - alpha) K (P[n] - P_mean), alpha = exp(-dt / tau_th), exact for P held at
+    its mean.
+
+    Where the heat moves slowly against a block of samples, the equations are solved a block at a time: the shift's
+    path over the block guessed, the ring stepped across it by the exact held-sample step, the power it absorbs giving the path by
+    the same update, and again until no sample's held shift moves between passes by more than 1e-13 of the ring's half-width; the
+    block then meets the equations at every sample, to rounding. Each pass shrinks the path's error by about M dt / tau_th times the
+    thermal loop's gain, M the block's samples, so a block spans 0.004 tau_th (and at most 300 of the ring's own decay times). A ring
+    whose heat moves faster (a block under 512 samples: tau_th under about 0.13 us at 1.7 THz), or a block that has not settled in
+    12 passes, is stepped sample by sample.
 
     Parameters
     ----------
@@ -622,6 +631,12 @@ def micro_ring_read_thermal(stream: MicroRingStream, thermal: RingThermal, field
     >>> round(th.shift_hz / 1e9, 3), round(-float(ring_self_heating_states(0.0, r, 3e-3, 2.4e13)[0][0]) / 1e9, 3)
     (30.255, 30.255)
     """
+    return _micro_ring_read_thermal_blocks(stream, thermal, field_in, detuning_hz, loss_per_s=loss_per_s)
+
+
+def _micro_ring_read_thermal_per_sample(stream: MicroRingStream, thermal: RingThermal, field_in, detuning_hz, *, loss_per_s=None):
+    """:func:`micro_ring_read_thermal`'s equations stepped sample by sample: a ring whose heat moves fast against a block, and a
+    block that does not settle. Takes and returns what :func:`micro_ring_read_thermal` takes and returns."""
     tau, k, p_ref = float(thermal.tau_s), float(thermal.shift_hz_per_w), float(thermal.mean_absorbed_w)
     if not tau > 0:
         raise ValueError(f"the thermal time constant must be above 0 (inf: held), got {thermal.tau_s!r}")
@@ -682,6 +697,132 @@ def micro_ring_read_thermal(stream: MicroRingStream, thermal: RingThermal, field
         dev = alpha * dev + beta * (k * (2.0 * lossl[i] * p - p_ref))
     last = np.array(amp, dtype=complex).reshape(x.shape[:-1])
     return out.reshape(x.shape), stream._replace(amplitude=last), thermal._replace(shift_hz=dev), shifts
+
+
+#: the share of the thermal time constant one block of :func:`micro_ring_read_thermal` spans: over a
+#: block the shift moves by about this share of its distance to where the absorbed power drives it, so each pass of the block's
+#: solve shrinks its error by about this share times the thermal loop's gain
+_THERMAL_BLOCK_SHARE = 4e-3
+#: the fewest samples a block spans; a ring whose heat moves faster than that is stepped sample by sample
+_THERMAL_BLOCK_MIN = 512
+#: the most passes a block's solve takes; a block that has not settled by then is stepped sample by sample
+_THERMAL_PASSES = 12
+#: a block's solve has settled when no sample's held shift moves between passes by more than this share of the ring's half-width
+_THERMAL_TOL = 1e-13
+
+
+def _thermal_block_pass(x, a0, dev0, w0, loss, held, dt, ge, kappa, alpha, beta, alpha_h, beta_h, k, p_ref):
+    """One pass of a block's solve (:func:`_micro_ring_read_thermal_blocks`): the ring stepped across the block with its shift held
+    at ``held`` per sample, then the shift the absorbed power gives, as :func:`micro_ring_read_thermal` takes them sample by sample.
+
+    ``x`` is (rows, M), ``a0`` (rows,) the field at the block's start, ``dev0`` the shift there. Returns the output (rows, M), the
+    field after the block, the shift after it, the shift at each sample's start and the held shift each sample's own start gives."""
+    from scipy.signal import lfilter
+
+    lam = -(ge + loss) + 1j * (w0 - 2.0 * math.pi * held)
+    z = lam * dt
+    # the half step's exp(z / 2) - 1 from three functions (cos b = 1 - 2 sin^2(b / 2), sin b = 2 sin(b / 2) cos(b / 2)), exact as
+    # z -> 0; the whole step's from it, exp(z) - 1 = (exp(z / 2) - 1)(exp(z / 2) + 1)
+    hr = np.expm1(0.5 * z.real)
+    sh, ch = np.sin(0.25 * z.imag), np.cos(0.25 * z.imag)
+    em1_h = (hr * (1.0 - 2.0 * sh * sh) - 2.0 * sh * sh) + 1j * ((hr + 1.0) * (2.0 * sh * ch))
+    e_h = em1_h + 1.0
+    gain_h = em1_h / lam
+    gain = gain_h * (e_h + 1.0)
+    sig2 = 2.0 * z.real
+    decay = np.expm1(sig2) / np.where(sig2 != 0.0, sig2, 1.0)
+    decay[sig2 == 0.0] = 1.0                                           # (e^(2 sigma dt) - 1) / (2 sigma dt)
+    drive = kappa * x * gain
+    grown = np.exp(np.cumsum(z))                                       # the exact step's recursion a[j+1] = e[j] a[j] + drive[j]
+    after = grown * (a0[:, None] + np.cumsum(drive / grown, axis=-1))
+    amp = np.empty(x.shape, dtype=complex)
+    amp[:, 0] = a0
+    amp[:, 1:] = after[:, :-1]
+    p0 = np.sum(amp.real * amp.real + amp.imag * amp.imag, axis=0)    # the stored energy at each sample's start
+    rest = -kappa * x / lam
+    b = amp - rest
+    cross = np.conj(rest) * b * gain
+    p = np.sum(rest.real * rest.real + rest.imag * rest.imag + 2.0 * cross.real / dt + (b.real * b.real + b.imag * b.imag) * decay,
+               axis=0)                                                 # its mean over each sample's exact step
+    dev_next = lfilter([beta], [1.0, -alpha], k * (2.0 * loss * p - p_ref), zi=[alpha * dev0])[0]
+    shifts = np.empty(x.shape[-1])
+    shifts[0] = dev0
+    shifts[1:] = dev_next[:-1]
+    held_new = alpha_h * shifts + beta_h * (k * (2.0 * loss * p0 - p_ref))
+    out = x - kappa * (e_h * amp + kappa * x * gain_h)                 # a(t_n + dt / 2), from a(t_n)
+    return out, after[:, -1], float(dev_next[-1]), shifts, held_new
+
+
+def _micro_ring_read_thermal_blocks(stream: MicroRingStream, thermal: RingThermal, field_in, detuning_hz, *, loss_per_s=None,
+                                    block=None):
+    """:func:`micro_ring_read_thermal`'s solve: the same equations, every sample's, solved a block at a time where the
+    ring's heat moves slowly against a block.
+
+    Over a block of M samples the shift's path is guessed (held at the block's start), the ring is stepped across the block with
+    that path by the exact held-sample step :func:`micro_ring_read` takes, the power it absorbs gives the shift's path by the same
+    one-pole update, and so on until no sample's held shift moves between passes by more than ``_THERMAL_TOL`` of the ring's
+    half-width: the block then meets :func:`micro_ring_read_thermal`'s equations at every sample, to rounding. Each pass shrinks
+    the path's error by about M dt / tau_th times the thermal loop's gain, so M is ``_THERMAL_BLOCK_SHARE`` of tau_th (and within
+    ``_BLOCK_DECAY``); a ring whose heat moves faster (M below ``_THERMAL_BLOCK_MIN``), or a block that has not settled in
+    ``_THERMAL_PASSES`` passes, is stepped sample by sample (:func:`_micro_ring_read_thermal_per_sample`). ``block`` overrides M.
+
+    Takes and returns what :func:`micro_ring_read_thermal` takes and returns."""
+    tau, k, p_ref = float(thermal.tau_s), float(thermal.shift_hz_per_w), float(thermal.mean_absorbed_w)
+    if not tau > 0:
+        raise ValueError(f"the thermal time constant must be above 0 (inf: held), got {thermal.tau_s!r}")
+    if not (math.isfinite(k) and k >= 0 and math.isfinite(p_ref) and p_ref >= 0):
+        raise ValueError("the thermal state's shift_hz_per_w and mean_absorbed_w must be finite and 0 or more")
+    x = np.asarray(field_in, dtype=complex)
+    n = x.shape[-1]
+    if n == 0:
+        return x.copy(), stream, thermal, np.empty(0)
+    rows = x.reshape(-1, n)
+    dt = 1.0 / stream.fs_hz
+    det = np.broadcast_to(np.asarray(detuning_hz, dtype=float), (n,))
+    loss = np.broadcast_to(np.asarray(stream.loss_per_s if loss_per_s is None else loss_per_s, dtype=float), (n,))
+    if np.any(loss < 0):
+        raise ValueError("a loss rate cannot be negative")
+    ge = float(stream.coupling_per_s)
+    gamma = ge + float(np.max(loss))
+    m = int(block) if block is not None else min(int(_BLOCK_DECAY / max(gamma * dt, 1e-300)),
+                                                 int(min(_THERMAL_BLOCK_SHARE * tau / dt, float(n))))
+    if m < (1 if block is not None else _THERMAL_BLOCK_MIN):
+        return _micro_ring_read_thermal_per_sample(stream, thermal, x, det, loss_per_s=loss)
+    kappa = math.sqrt(2.0 * ge)
+    alpha, beta = math.exp(-dt / tau), -math.expm1(-dt / tau)
+    alpha_h, beta_h = math.exp(-0.5 * dt / tau), -math.expm1(-0.5 * dt / tau)
+    w0 = 2.0 * math.pi * det
+    dev = float(thermal.shift_hz)
+    if stream.amplitude is None:
+        lam0 = complex(-(ge + float(loss[0])), float(w0[0]) - 2.0 * math.pi * dev)
+        a = np.array([-kappa * complex(v) / lam0 for v in rows[:, 0]], dtype=complex)
+    else:
+        a = np.array(np.broadcast_to(stream.amplitude, x.shape[:-1]).reshape(-1), dtype=complex)
+    half_width = gamma / (2.0 * math.pi)
+    out = np.empty(rows.shape, dtype=complex)
+    shifts = np.empty(n)
+    for s0 in range(0, n, m):
+        s1 = min(n, s0 + m)
+        xb, wb, lb = rows[:, s0:s1], w0[s0:s1], loss[s0:s1]
+        p_start = float(np.sum(a.real * a.real + a.imag * a.imag))
+        held = np.full(s1 - s0, alpha_h * dev + beta_h * (k * (2.0 * float(lb[0]) * p_start - p_ref)))
+        for _ in range(_THERMAL_PASSES):
+            yb, a_end, dev_end, sb, held_new = _thermal_block_pass(xb, a, dev, wb, lb, held, dt, ge, kappa, alpha, beta, alpha_h,
+                                                                   beta_h, k, p_ref)
+            tol = max(_THERMAL_TOL * half_width, 16.0 * np.finfo(float).eps * float(np.max(np.abs(held_new))))
+            settled = float(np.max(np.abs(held_new - held))) <= tol
+            held = held_new
+            if settled:
+                break
+        else:                                                          # not settled: this block sample by sample
+            yb, st, th, sb = _micro_ring_read_thermal_per_sample(stream._replace(amplitude=a), thermal._replace(shift_hz=dev), xb, det[s0:s1],
+                                                     loss_per_s=lb)
+            a_end, dev_end = np.asarray(st.amplitude, dtype=complex).reshape(-1), float(th.shift_hz)
+        out[:, s0:s1] = yb
+        shifts[s0:s1] = sb
+        a, dev = np.asarray(a_end, dtype=complex), dev_end
+    last = a.reshape(x.shape[:-1])
+    return out.reshape(x.shape), stream._replace(amplitude=np.array(last, dtype=complex)), thermal._replace(shift_hz=dev), shifts
 
 
 # ------------------------------------------------------------------ self-heating

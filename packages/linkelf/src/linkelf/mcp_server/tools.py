@@ -330,7 +330,7 @@ _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter
                                                  "neighbours' leaked light (default on)."},
                         "bus_rings": {"type": "boolean", "description": "nrz-200g-mrm-cpo's link: the neighbours' modulator rings on "
                                       "the lane's light, driven by their own data (default on)."},
-                        "thermal": {"type": "boolean", "description": "nrz-200g-mrm-cpo: the rings' self-heating (default on)."},
+                        "thermal": {"type": "boolean", "description": "nrz-200g-mrm-cpo: the ring's self-heating in time (default off: held at its heater's balance, its wander counted in the lock's error)."},
                         "reflections": {"type": "boolean", "description": "nrz-200g-mrm-cpo: the fiber plant's and the modules' "
                                         "reflections (default on)."},
                         "rin_test": {"type": "boolean", "description": "nrz-200g-mrm-cpo's transmitter: the RIN test's reflector past "

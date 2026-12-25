@@ -32,7 +32,6 @@ import dataclasses
 import math
 import os
 import sys
-import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -62,7 +61,7 @@ from linkelf.blocks.linear import RationalFilter, _same_kind
 from linkelf.blocks.network import SparamsOption
 from linkelf.blocks.stages import Filter, Source, Stage, TransferCurve
 from linkelf.blocks.tx_dsp import TxFfe
-from linkelf.warn import LevelDoubleCountWarning, LinkElfWarning, NotFromCircuitWarning
+from linkelf.warn import _warn_outside, LevelDoubleCountWarning, LinkElfWarning, NotFromCircuitWarning
 
 __all__ = ["Tia", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "DriverFfe", "CtleStage", "Ctle", "CTLE_DISCRETIZATIONS", "CtleNoiseDoubleCountWarning",
            "CtleNonlinearityDoubleCountWarning", "CtleOverloadWarning", "StatedFigures", "TxFrontEndDoubleCountWarning"]
@@ -640,7 +639,7 @@ class Tia(SparamsOption):
                 (Knob("averaged_noise_a_per_rthz", "value", "A/rtHz"),) if self.averaged_noise_a_per_rthz is not None else ())
             twice = self.circuit.noise_double_count()
             if twice:
-                warnings.warn(f"{self.name}: {twice}", TiaNoiseDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+                _warn_outside(f"{self.name}: {twice}", TiaNoiseDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
             self._curves = self._curves_in_run()
             self._warn_forms()
             self._level_notes = self._levels()
@@ -1148,7 +1147,7 @@ class Tia(SparamsOption):
         if "circuit" in forms:                      # form 3 beside a circuit: what lies outside its loop, an output buffer's
             forms = tuple(f for f in forms if f != "noise_output_v2_per_hz")
         if len(forms) > 1:
-            warnings.warn(f"{self.name}: its noise is given in {len(forms)} forms ({', '.join(forms)}), and each is placed and added, "
+            _warn_outside(f"{self.name}: its noise is given in {len(forms)} forms ({', '.join(forms)}), and each is placed and added, "
                           "so the same noise may be counted twice: keep one", TiaNoiseDoubleCountWarning, stacklevel=3,
                           skip_file_prefixes=_SKIP_FRAMES)
 
@@ -1257,7 +1256,7 @@ class Tia(SparamsOption):
     def _warn_levels(self) -> None:
         """Warn of each of :meth:`_levels`'s notes."""
         for kind, text in self._level_notes:
-            warnings.warn(text, NotFromCircuitWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+            _warn_outside(text, NotFromCircuitWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
 
     def _running(self):
         """The code of a step: as every block's (its ``transfer_curve`` on its output), and a stated curve the system level answers for
@@ -1626,7 +1625,7 @@ class TxDriver(SparamsOption):
         if isinstance(before, TxDriver) and before._noise_forms() == forms:
             return
         if len(forms) > 1:
-            warnings.warn(f"{self.name}: its noise is given in {len(forms)} forms ({', '.join(forms)}), and each is drawn and added, "
+            _warn_outside(f"{self.name}: its noise is given in {len(forms)} forms ({', '.join(forms)}), and each is drawn and added, "
                           "so the same noise may be counted twice: keep one",
                           TxFrontEndDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
 
@@ -2896,9 +2895,9 @@ class Ctle(SparamsOption):
             return
         for kind, text in self._level_notes:
             if kind == "not_from_circuit":
-                warnings.warn(text, NotFromCircuitWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+                _warn_outside(text, NotFromCircuitWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
             else:
-                warnings.warn(text, CtleNonlinearityDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+                _warn_outside(text, CtleNonlinearityDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
 
     def with_circuit(self, topology, **device) -> "Ctle":
         """Step 2: the same CTLE with a circuit of ``topology`` derived from its response and its loading.
@@ -3328,7 +3327,7 @@ class Ctle(SparamsOption):
         if isinstance(before, Ctle) and before._counted_forms() == forms:
             return
         if len(forms) > 1:
-            warnings.warn(f"{self.name}: its noise is given in {len(forms)} forms ({', '.join(forms)}), and each is drawn and added, "
+            _warn_outside(f"{self.name}: its noise is given in {len(forms)} forms ({', '.join(forms)}), and each is drawn and added, "
                           "so the same noise may be counted twice: keep one", CtleNoiseDoubleCountWarning,
                           stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
 

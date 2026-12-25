@@ -1,14 +1,30 @@
 [project]
 name = "linkelf"
 version = "0.0.1"
-description = "High-speed link architecture workbench"
-license = {text = "BSD-3-Clause"}
+description = "LinkElf, the link evaluation framework: statistical and time-domain simulation of high-speed serial links, electrical and optical"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{name = "the LinkElf authors"}]
+keywords = ["SerDes", "signal integrity", "optical links", "silicon photonics", "PAM4", "IEEE 802.3", "simulation", "MCP"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
 requires-python = ">=3.11,<3.14"
 dependencies = ["numpy>=2.0", "scipy>=1.13", "scikit-rf>=1.0"]
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.9"]  # linkelf.viz (plots); imported only when a plot is drawn
 mcp = ["mcp==2.3.0", "matplotlib>=3.9"]  # linkelf.mcp_server (the MCP server, linkelf-mcp; matplotlib for its plot tool, as viz)
+
+[project.urls]
+Repository = "https://github.com/spiceMonkey/linkelf"
+Issues = "https://github.com/spiceMonkey/linkelf/issues"
 
 [project.scripts]
 linkelf-mcp = "linkelf.mcp_server.cli:main"

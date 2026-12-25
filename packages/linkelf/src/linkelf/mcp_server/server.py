@@ -14,7 +14,7 @@ how to put it right. A failure the tool did not expect is a tool error too, with
 own machine. It installs no telemetry: the SDK's OpenTelemetry middleware, which makes a span of every message for an exporter when
 one is installed, is taken off. It serves stdio only and reaches no network.
 
-The SDK is the package's extra (``pip install "linkelf[mcp]"``) and is imported when a server is built, so this module, like the rest
+The SDK is the package's extra (``linkelf[mcp]``) and is imported when a server is built, so this module, like the rest
 of :mod:`linkelf.mcp_server`, imports without it.
 """
 
@@ -29,7 +29,7 @@ __all__ = ["SERVER_NAME", "SDK_MISSING", "build_server", "run_stdio"]
 #: the name the server gives itself
 SERVER_NAME = "linkelf"
 #: what is said when the SDK is not installed: one line, how to install it
-SDK_MISSING = 'linkelf-mcp needs the MCP SDK, the "mcp" extra of linkelf: pip install "linkelf[mcp]"'
+SDK_MISSING = 'linkelf-mcp needs the MCP SDK, the "mcp" extra of linkelf: pip install "linkelf[mcp] @ git+https://github.com/spiceMonkey/linkelf#subdirectory=packages/linkelf"'
 
 
 def _sdk():

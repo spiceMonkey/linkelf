@@ -115,7 +115,7 @@ from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.linear import AcCoupling, ConvolutionFIR
 from linkelf.blocks.stages import Filter
 from linkelf.io.com_channels import read_channel_sparameters
-from linkelf.warn import LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning
 from linkelf.io.touchstone import (limit_frequency_range, mixed_mode, port_order_doubt, port_order_given, read_touchstone,
                                    renormalize, reorder_ports, resolve_port_order)
 
@@ -2109,7 +2109,7 @@ def _read_end(name, path, z0_ohm, f_max_hz, port_order, s1p_as=None):
         reading = _s1p_reading(t.z_ref_ohm, z0_ohm, s1p_as)
         z_ref = 2 * z0_ohm if reading == "differential" else z0_ohm
         if not np.isclose(t.z_ref_ohm, z_ref):
-            warnings.warn(_reference_said(name, Path(path).name, t.z_ref_ohm, z0_ohm, reading, "s1p_as"), LinkElfWarning,
+            _warn_outside(_reference_said(name, Path(path).name, t.z_ref_ohm, z0_ohm, reading, "s1p_as"), LinkElfWarning,
                           stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)     # at the line that built the port
         return f_hz, one_port_renormalized(s, t.z_ref_ohm, z_ref), None, (0,)
     t = read_touchstone(path, z0_ohm)                                  # a pair: its differential reflection

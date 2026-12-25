@@ -141,6 +141,41 @@ except NameError:
         """
 
 
+def _warn_outside(message: str, category: type, *, stacklevel: int, skip_file_prefixes: tuple) -> None:
+    """:func:`warnings.warn` with its ``skip_file_prefixes``, on every Python the package runs on: the argument came with
+    Python 3.12, and on 3.11 the same walk is made here.
+
+    The frames whose file starts with one of ``skip_file_prefixes`` are not counted, so the warning names the line outside the
+    package that built the block. This function's own frame is one of the package's, so it changes nothing.
+
+    Parameters
+    ----------
+    message : str
+        The warning's text.
+    category : type
+        Its class.
+    stacklevel : int
+        One more than the number of frames counted outward, at least 2, as :func:`warnings.warn` takes it.
+    skip_file_prefixes : tuple of str
+        The starts of the paths that are not counted; the package's own folder is one of them.
+    """
+    if sys.version_info >= (3, 12):
+        warnings.warn(message, category, stacklevel=stacklevel, skip_file_prefixes=skip_file_prefixes)
+        return
+    frame = sys._getframe()
+    for _ in range(max(2, stacklevel) - 1):
+        frame = frame.f_back
+        while frame is not None and (frame.f_code.co_filename.startswith(skip_file_prefixes)
+                                     or ("importlib" in frame.f_code.co_filename and "_bootstrap" in frame.f_code.co_filename)):
+            frame = frame.f_back
+        if frame is None:
+            break
+    names, file, line = ((sys.__dict__, "sys", 1) if frame is None
+                         else (frame.f_globals, frame.f_code.co_filename, frame.f_lineno))
+    warnings.warn_explicit(message, category, file, line, module=names.get("__name__", "<string>"),
+                           registry=names.setdefault("__warningregistry__", {}))
+
+
 #: bold and yellow, which a terminal's theme shows as amber or yellow against its own background; and the reset
 _STYLE, _RESET = "\x1b[1;33m", "\x1b[0m"
 #: the values of ``LINKELF_COLOR`` that mean never and always

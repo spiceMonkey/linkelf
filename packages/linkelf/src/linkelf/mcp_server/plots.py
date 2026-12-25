@@ -30,7 +30,8 @@ __all__ = ["KINDS", "VIZ_MISSING", "draw", "have_matplotlib"]
 #: the plots a run may have
 KINDS = ("eye", "bathtub", "pulse", "budget", "taps", "frequency_response")
 #: what is said when matplotlib is not installed
-VIZ_MISSING = 'the plots need matplotlib, the "viz" extra of linkelf (the "mcp" extra brings it): pip install "linkelf[viz]"'
+VIZ_MISSING = 'the plots need matplotlib, the "viz" extra of linkelf (the "mcp" extra brings it): ' \
+              'pip install "linkelf[viz] @ git+https://github.com/spiceMonkey/linkelf#subdirectory=packages/linkelf"'
 _DPI = 110
 
 

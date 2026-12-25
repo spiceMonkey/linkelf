@@ -82,7 +82,6 @@ from __future__ import annotations
 
 import math
 import os
-import warnings
 from dataclasses import dataclass, field, fields, replace
 from typing import NamedTuple
 
@@ -94,7 +93,7 @@ from linkelf.core.operators.sampled_filters import discretize_zpk
 from linkelf.core.operators.transfer_curves import PAIR_LAWS, DifferentialPairLaw
 from linkelf.core.signal.analog.circuit_contract import ChainPath, LargeSignalPath, LinearPath, PathLaw, SampleGrid, UnrealizableResponse
 from linkelf.core.signal.analog.ctle_contract import CtleCircuit
-from linkelf.warn import LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning
 
 __all__ = ["SourceDegeneratedCtle", "PassiveRcCtle", "CtleCascade", "TextbookCtle", "PairSections", "pair_sections", "pair_output",
            "PairPath", "PAIR_TOLERANCE", "PAIR_MAX_ITERATIONS", "ctle_circuit_stages", "CtleDegenerationCapacitanceWarning"]
@@ -486,7 +485,7 @@ class SourceDegeneratedCtle(CtleCircuit):
         big = np.flatnonzero(c_s > _C_S_OVER_C_L_LIMIT * c_node)
         if big.size:
             k = int(big[np.argmax(c_s[big])])
-            warnings.warn(f"the setting{'s' if big.size > 1 else ''} at g_DC {', '.join(f'{float(g_db[i]):g}' for i in big)} dB "
+            _warn_outside(f"the setting{'s' if big.size > 1 else ''} at g_DC {', '.join(f'{float(g_db[i]):g}' for i in big)} dB "
                           f"derive{'' if big.size > 1 else 's'} a C_S above {_C_S_OVER_C_L_LIMIT:g} C_L, up to "
                           f"{c_s[k] * 1e12:.3g} pF ({c_s[k] / c_node:.3g} C_L) at {float(g_db[k]):g} dB: a peaking of "
                           f"{20 * math.log10(float(peaking[k])):.3g} dB needs g_m R_S / 2 = {float(peaking[k]) - 1:.3g}, so C_S, which holds "

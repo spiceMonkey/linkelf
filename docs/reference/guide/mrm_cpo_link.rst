@@ -75,8 +75,8 @@ multipath penalty and dispersion, the laser source's RIN and linewidth) come fro
 - **the plant**: 500 m of fiber, its dispersion at the lane's wavelength (or the OCI's extremes), 2.5 dB of loss and its
   reflections, to TP3;
 - **the receiver**: 3.1 dB to the drop ring (pigtail, coupler, splitter-rotator and waveguides), a drop ring of 57.2 GHz (0.92 dB
-  at its peak, 22.3 dB of isolation at the 400 GHz neighbours), the photodiode of 0.9 A/W as its equivalent circuit (15 fF of its
-  own), the package's crossing, the TIA from its response and its loading over the shunt-feedback circuit (:doc:`tia_circuit`;
+  at its peak, 22.3 dB of isolation at the 400 GHz neighbours), the photodiode realized with the front end (below; 0.92 A/W on 2.5D,
+  0.94 A/W on 3D) as its equivalent circuit, the package's crossing, the TIA from its response and its loading over the shunt-feedback circuit (:doc:`tia_circuit`;
   2 kohm through its buffer, 35 GHz), its offset loop taken as an AC coupling, a CTLE of 0 to -7 dB of DC gain (0 to 5.3 dB of
   peaking), a slicer
   of four interleaved comparator groups with their offsets drawn and trimmed, and a digital bang-bang clock recovery
@@ -199,24 +199,46 @@ CTLE and a one-tap DFE at its system level, the clock recovery locked, 2.0M bits
      - 4, 251, 9.61
      - -11.18
      - 4.97 (4.88 to 5.05)
-   * - 2.5D, the defaults
+   * - 2.5D, the defaults with every carrier collected
      - 2.922
      - 30.4
      - 4, 243, 9.77
      - -11.75
      - 5.54 (5.44 to 5.62)
+   * - 2.5D, the defaults (90 % collected)
+     - 3.060
+     - 12.5
+     - 4, 338, 8.20
+     - -11.51
+     - 5.30 (5.18 to 5.38)
    * - 3D, before (T-coil)
      - 1.419
      - 14.2
      - 5, 1115, 4.48
      - -14.88
      - 8.67 (8.64 to 8.81)
-   * - 3D, the defaults
+   * - 3D, the defaults with every carrier collected
      - 1.360
      - 20.2
      - 2, 945, 2.44
      - -15.07
      - 8.86 (8.79 to 8.94)
+   * - 3D, the defaults (90 % collected)
+     - 1.441
+     - 18.0
+     - 2, 936, 2.37
+     - -14.77
+     - 8.56 (8.48 to 8.64)
+
+**The photodiode's collection** (row ``pd_quantum_efficiency``). The photodiode collects 90 % of the carriers its
+light frees, an assumption that stands for its coupling and contact losses. The anchored device keeps its measured 0.93 A/W at
+14.2 um, and a longer one approaches 0.95 A/W, inside the 0.9 to 1.0 A/W measured on published O-band waveguide diodes. With every
+carrier collected the solve would lengthen the photodiode to 1.05 A/W on 2.5D and 1.01 A/W on 3D, and the sensitivity would read
+0.24 dB better on 2.5D and 0.31 dB better on 3D. With the driver as its circuit the sensitivity is -10.39 dBm OMA with a power
+margin of 4.18 dB (4.10 to 4.31) on 2.5D and -13.39 dBm OMA with 7.18 dB (7.00 to 7.23) on 3D. With the slicer alone, the profile's
+own receiver, it is -10.99 dBm OMA with 4.78 dB (4.70 to 4.88) on 2.5D.
+The other counts of the co-designed fronts on this page (the paragraphs below, the table of drifts, the stressed receiver test)
+are with every carrier collected.
 
 On the interposer the node falls from 179.5 to 137.45 fF (122.45 fF without the traces), and the noise at the optical input by
 13 %; without the traces it would be 2.758 uW and -12.01 dBm OMA (counted the same way), so the two traces cost 5.9 % of the
@@ -261,7 +283,8 @@ diode (:mod:`~linkelf.core.signal.optical.waveguide_photodiode`). Three forms:
   apart, 103 ohm, 0.93 A/W and 44 GHz at 1310 nm, 2.4 nA). A parallel-plate law gives 68 to 73 % less than that device, because
   its capacitance is the depletion in the doped silicon, which moves with the bias. So the capacitance scales with the length at
   the measured 0.479 fF/um, of which the contact rails' 0.04 fF/um is the ledger's contact part. The series resistance goes as 1 /
-  L, the dark current as W² L, and the responsivity as 1 - exp(-Γ α L) (Γ 0.181 on germanium's 8,260 /cm). The transit term is
+  L, the dark current as W² L, and the responsivity as 1 - exp(-Γ α L) (Γ 0.325 on germanium's 8,260 /cm with
+  ``pd_quantum_efficiency``'s 90 % of the carriers collected, 0.181 with every one). The transit term is
   the measured device's: the uniform form that gives its 44 GHz with its own RC, 46.7 GHz, the same at any length.
   ``pd_c_corner`` takes the low corner (5 fF, ``pd_c_low_f``) or the high one (17 fF, ``pd_c_high_f``, a vertical diode's
   class) over the same length.

@@ -10,7 +10,7 @@ several curves as a dict keyed by label. One shared look (:mod:`linkelf.viz.them
 background, a fixed categorical palette, a wide grey reference curve. Plots are a layer of their own, with no
 superclass: they read results and change none, and blocks and engines never import them.
 
-matplotlib is an optional dependency (``pip install linkelf[viz]``) imported only when a function
+matplotlib is an optional dependency (the extra ``linkelf[viz]``) imported only when a function
 draws, so ``import linkelf`` and ``import linkelf.viz`` never need it.
 
 Modules:

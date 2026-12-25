@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import reduce
@@ -60,6 +59,7 @@ from linkelf.profiles.standard import profile_record
 from linkelf.system._designs import _devices
 from linkelf.system.reference import channel_differences, package_scenarios, path_amplitudes, sheet_parameters
 from linkelf.system.table import SHEET_BINDINGS, BindingTable, _listed
+from linkelf.warn import _warn_outside
 
 __all__ = ["ConfigRecord", "DeviceTableUse", "ConfiguredLink", "ConfigureError", "configure", "at_settings"]
 
@@ -844,7 +844,7 @@ def _jitter_homes(link: Link) -> None:
     tx = next((b for b in through if isinstance(b, PamTransmitter)), None)
     sampler = next((b for b in through if isinstance(b, Sampler)), None)
     for text in shared_between_clocks(tx, sampler):
-        warnings.warn(text, JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+        _warn_outside(text, JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
 
 
 def _rin_homes(link: Link, profile: Profile) -> None:
@@ -856,7 +856,7 @@ def _rin_homes(link: Link, profile: Profile) -> None:
         return
     reflections = [name for name, block in link.blocks.items() if type(block).__name__ == "Reflections"]
     for name in marked if reflections else ():
-        warnings.warn(f"{name}: the laser's RIN is taken from a RIN_xOMA figure ({profile.parameters[name].source}), measured with "
+        _warn_outside(f"{name}: the laser's RIN is taken from a RIN_xOMA figure ({profile.parameters[name].source}), measured with "
                       f"a stated optical return loss, so it already holds reflection-induced noise; the link also reflects its light "
                       f"({', '.join(reflections)}): if that reflection is the one the figure was measured with, its noise is counted "
                       f"twice. Give the laser's own RIN, or leave the reflection out.",

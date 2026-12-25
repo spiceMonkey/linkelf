@@ -145,20 +145,20 @@ _TIA_DERIVED = (_OWN + ": derived in closed form from the TIA's response (tia_z_
                 "300 K and tia_i_n_a_per_rthz kept")
 
 #: the receive front end's group at the reference design's rows, by integration: the solve at the defaults step's
-#: rows, every member met, seeded with the two fronts of the crossing (the distributed
-#: clamp's and the T-coil's; the step's record keeps them beside it): the anchored photodiode's length, the receive clamp's
-#: sections and the resistance it is designed against, the TIA's input capacitance, its stages' gain, count and pole ratio
+#: rows with the photodiode collecting 90 % of the carriers, every member
+#: met, seeded with the fronts before it and the three best of a scan of the photodiode's length: the anchored photodiode's length,
+#: the receive clamp's sections and the resistance it is designed against, the TIA's input capacitance, its stages' gain, count and pole ratio
 #: (``rx_front_values``)
 RX_FRONT_VALUES = {
     '2p5d': {
-        'pd': {'length_m': 3.0406060123596622e-05},
-        'rx_esd': {'sections': 4.0, 'r_design_ohm': 52.83036369365296},
-        'tia': {'c_in_f': 5.1154518278351504e-14, 'post_gain': 9.519373941127538, 'stages': 4.0, 'stage_pole_ratio': 2.500009376105015},
+        'pd': {'length_m': 1.2546772463879762e-05},
+        'rx_esd': {'sections': 4.0, 'r_design_ohm': 55.18079902922726},
+        'tia': {'c_in_f': 5.325176872563245e-14, 'post_gain': 6.530948962483777, 'stages': 4.0, 'stage_pole_ratio': 2.5092634601888597},
     },
     '3d': {
-        'pd': {'length_m': 2.0213338614589674e-05},
-        'rx_eic': {'sections': 4.0, 'r_design_ohm': 428.9189604321251},
-        'tia': {'c_in_f': 2.3649370457366942e-14, 'post_gain': 2.381550864448751, 'stages': 2.0, 'stage_pole_ratio': 1.880598772842738},
+        'pd': {'length_m': 1.8000258611028226e-05},
+        'rx_eic': {'sections': 4.0, 'r_design_ohm': 428.89992967836076},
+        'tia': {'c_in_f': 2.4660647699301147e-14, 'post_gain': 2.380844684048287, 'stages': 2.0, 'stage_pole_ratio': 1.7365164555672514},
     },
 }
 
@@ -166,7 +166,7 @@ RX_FRONT_VALUES = {
 #: (``rx_front_rows``; written by linkelf.system._designs.mrm_cpo_nrz.rx_front_rows at the reference design's rows; the receive
 #: side's temperature, 300 K, added, where the die's figures came to be read from a device table; the
 #: ``die_*`` names the TIA's figures, read from its table, oci_design_rx, where those rows retired; written
-#: again by the defaults step)
+#: again by the defaults step, and for the photodiode's collection)
 RX_FRONT_ROWS = {
     '2p5d': {
         'M': 'e29c9c180c', 'die_a_v0': '585348dbd2', 'die_c_gd_ratio': '221764976e', 'die_f_t_hz': '5f4e778e33',
@@ -179,7 +179,7 @@ RX_FRONT_ROWS = {
         'pd_anchor_responsivity_a_per_w': 'faf3c00099', 'pd_anchor_wavelength_m': '4a531f016f', 'pd_anchor_width_m': '4c64212124',
         'pd_bond_sparams': '2e38e77b22', 'pd_c_contact_per_m': 'cbae4b8f85', 'pd_c_corner': '349eb78051', 'pd_c_f': 'ec677e7862',
         'pd_geometry_free': '3cbc87c768', 'pd_length_m': '8607e2c23a', 'pd_length_max_m': '7a84fa024a',
-        'pd_length_min_m': 'eeab3922e1', 'pd_port_r_ohm': 'e9bae7bed3', 'pd_quantum_efficiency': 'd0ff5974b6',
+        'pd_length_min_m': 'eeab3922e1', 'pd_port_r_ohm': 'e9bae7bed3', 'pd_quantum_efficiency': '8139b33952',
         'pd_topology': 'd01b4ad5eb', 'pic_pad_c_f': '73ac371bbf', 'pic_trace_2p5d_m': '8ea0c6aafd', 'rdl_tan_delta': '8d938122d3',
         'rx_esd_topology': 'd29d56f736', 'rx_groups': 'd745cde03e', 'rx_rdl_c_f_per_mm': 'e5a964e44d',
         'rx_rdl_l_h_per_mm': 'ea971a9252', 'rx_rdl_length_mm': 'a976726b1d', 'rx_rdl_r_dc_ohm_per_mm': 'cad7531a5d',
@@ -208,7 +208,7 @@ RX_FRONT_ROWS = {
         'pd_anchor_responsivity_a_per_w': 'faf3c00099', 'pd_anchor_wavelength_m': '4a531f016f', 'pd_anchor_width_m': '4c64212124',
         'pd_bond_sparams': '2e38e77b22', 'pd_c_contact_per_m': 'cbae4b8f85', 'pd_c_corner': '349eb78051', 'pd_c_f': 'ec677e7862',
         'pd_geometry_free': '3cbc87c768', 'pd_length_m': '8607e2c23a', 'pd_length_max_m': '7a84fa024a',
-        'pd_length_min_m': 'eeab3922e1', 'pd_port_r_ohm': 'e9bae7bed3', 'pd_quantum_efficiency': 'd0ff5974b6',
+        'pd_length_min_m': 'eeab3922e1', 'pd_port_r_ohm': 'e9bae7bed3', 'pd_quantum_efficiency': '8139b33952',
         'pd_topology': 'd01b4ad5eb', 'pic_trace_3d_m': 'eeab3922e1', 'rx_esd_topology': 'd29d56f736', 'rx_groups': '748814630d',
         'rx_temperature_k': 'a970559125', 'rx_trace_corner': '349eb78051', 'tia_bandwidth_hz': '5d90e837d6',
         'tia_buffer_gain': 'fbd04e1aae', 'tia_buffer_pole_ratio': '9f29a13043', 'tia_c_fixed_f': '450c457dcb',
@@ -656,7 +656,8 @@ DESIGN = {
                       "(the depletion in the doped silicon), so the device scales this with its length (" + _SURVEY_PD + ")"),
     "pd_anchor_r_s_ohm": (103.0, "ohm", "measured", "the measured device's series resistance at -1 V, " + _CHEN16),
     "pd_anchor_responsivity_a_per_w": (0.93, "A/W", "measured", "the measured device's responsivity at 1310 nm, " + _CHEN16 + "; with "
-                                       "germanium's 8,260 /cm (Nunley et al. 2016) the mode's confinement Gamma is 0.181"),
+                                       "germanium's 8,260 /cm (Nunley et al. 2016) the mode's confinement Gamma is 0.325 at "
+                                       "pd_quantum_efficiency 0.90 (0.181 at 1.0)"),
     "pd_anchor_wavelength_m": (1310e-9, "m", "measured", "the wavelength the anchor's responsivity and bandwidth are measured at"),
     "pd_anchor_bandwidth_hz": (44e9, "Hz", "measured", "the measured device's bandwidth at 1310 nm and -1 V, transit-limited (its RC "
                                "into 50 ohm 153 GHz), " + _CHEN16 + "; the device's transit term is the one that gives it with its "
@@ -679,7 +680,11 @@ DESIGN = {
                             "94 % quantum efficiency on " + _XIA26 + "'s 18 um O-band diode, 1 - exp(-alpha 18 um) = 0.94; the "
                             "material's absorption times the mode's confinement in the germanium"),
     "pd_vertical_absorption_per_m": (1.563e5, "1/m", "assumption", "the mode's effective absorption in a vertical diode at 1310 nm"),
-    "pd_quantum_efficiency": (1.0, "", "assumption", "the carriers collected per photon absorbed (the absorption carries the rest)"),
+    "pd_quantum_efficiency": (0.90, "", "assumption", "the carriers collected per photon absorbed, coupling and contact losses in it "
+                              "(the absorption carries the rest, so the anchored device keeps its measured responsivity at its own "
+                              "length): a longer diode then approaches 0.95 A/W at 1310 nm, inside the 0.9 to 1.0 A/W measured on "
+                              "published O-band waveguide diodes, where 1.0 would let it approach a perfect diode's 1.06 A/W ("
+                              + _SURVEY_PD + ")"),
     "pd_v_sat_e_m_per_s": (6.0e4, "m/s", "measured", "germanium's saturated electron drift velocity near 300 K"),
     "pd_v_sat_h_m_per_s": (6.5e4, "m/s", "measured", "germanium's saturated hole drift velocity near 300 K (" + _LIU22 + ", Eq. (1))"),
     "pd_c_contact_f": (2e-15, "F", "assumption", "the photodiode's contacts, vias and local metal beside its junction, not its pads "

@@ -46,9 +46,12 @@ per lane, and the agentic flow.
   margin on the clause's sheet), and one call, `check_compliance`, that runs a PMD's listed tests and gives its compliance report
   as JSON and as an HTML page.
 - **Reference designs.** An NRZ link at 25.78125 Gb/s, an optical NRZ link at 64 GBd, a 100G PAM4 pluggable (an EML calibrated
-  to the literature, judged by TDECQ and end to end), and a 200G PAM4 silicon-photonics pluggable (a depletion Mach-Zehnder modulator
-  on a junction-loaded electrode, judged as an 800GBASE-DR4 lane), each a profile whose values carry their sources, built by `build_link`
-  and run by `run_system`, the electrical link in both engines and the three optical designs in the time domain, their figures
+  to the literature, judged by TDECQ and end to end), a 200G PAM4 silicon-photonics pluggable (a depletion Mach-Zehnder modulator
+  on a junction-loaded electrode, judged as an 800GBASE-DR4 lane), a micro-ring co-packaged NRZ link at 53.125 GBd (one of four
+  wavelengths, its neighbours built too, its transmitter judged by TDEC), and an exploration at 400 Gb/s per lane (212.5 GBd PAM4 over
+  500 m on a thin-film lithium niobate modulator; no standard exists at that rate, so it is judged for no compliance). Each is a
+  profile whose values carry their sources, built by `build_link` and run by `run_system`, the electrical link in both engines and
+  the five optical designs in the time domain, their figures
   counted with their intervals, and read by the generic analyses (`optical_sensitivity`, `link_jitter_transfer`,
   `link_jitter_tolerance`).
 - **Driven by an AI assistant.** An MCP server, `linkelf-mcp` (the extra `mcp`), lets an assistant such as Claude Code build links,
@@ -69,7 +72,8 @@ Each block's page in the manual says how the block was validated and what it lea
 ## Install and first run
 
 Python 3.11 to 3.13 (developed on 3.13). With [uv](https://docs.astral.sh/uv/), from the repository's root, `uv sync --all-groups`;
-with pip, `pip install packages/linkelf/` in an environment of your own. Then, saved to a file and run with `uv run --no-sync python`
+with pip, `pip install packages/linkelf/` in an environment of your own, or without a clone
+`pip install "linkelf @ git+https://github.com/spiceMonkey/linkelf#subdirectory=packages/linkelf"`. Then, saved to a file and run with `uv run --no-sync python`
 (or that environment's `python`), a short channel with the receiver's noise, in both engines: the statistical engine's bit error ratio
 beside the time domain's count of errors.
 

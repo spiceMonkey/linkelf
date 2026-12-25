@@ -15,7 +15,6 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
-import warnings
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +42,7 @@ from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.equalizer import TapEqualizer
 from linkelf.blocks.stages import Decision, Filter, Source, Stage
-from linkelf.warn import LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning
 
 __all__ = ["Sampler", "AdcQuantizer", "SymbolFFE", "MlseDetector", "DecisionFeedback", "RxPrecodingDecoder", "AnalogFfe"]
 
@@ -766,7 +765,7 @@ class AnalogFfe(TapEqualizer, Block):
             raise ValueError(f"{self.name}: {e}") from None
         if report is not None and np.any(report.clipped):
             at = np.flatnonzero(report.clipped)
-            warnings.warn(f"{self.name}: tap{'s' if at.size > 1 else ''} {', '.join(str(int(i)) for i in at)} asked "
+            _warn_outside(f"{self.name}: tap{'s' if at.size > 1 else ''} {', '.join(str(int(i)) for i in at)} asked "
                           f"{', '.join(f'{report.requested[i]:.6g}' for i in at)}, outside the tap DAC's range: applied "
                           f"{', '.join(f'{report.taps[i]:.6g}' for i in at)}", LinkElfWarning, stacklevel=3,
                           skip_file_prefixes=_SKIP_FRAMES)

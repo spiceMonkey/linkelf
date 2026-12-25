@@ -34,7 +34,7 @@ from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.stages import Source
 from linkelf.blocks.analog import (_SKIP_FRAMES, Ctle, CtleNoiseDoubleCountWarning, Tia, TiaNoiseDoubleCountWarning, TxDriver,
                                   TxFrontEndDoubleCountWarning)
-from linkelf.warn import LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning
 
 __all__ = ["NoiseAdder", "PlacedNoise", "place_noise", "SineInterferer", "BlockNoiseNotTakenWarning"]
 
@@ -473,15 +473,15 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
 
     said = _tia_noise_beside(blocks, by_node)          # a TIA's own noise beside another voltage at its output
     for text in said:
-        warnings.warn(text, TiaNoiseDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+        _warn_outside(text, TiaNoiseDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
     notes += said
     said = _ctle_noise_beside(blocks, by_node)         # a CTLE's own noise beside another voltage at its input or output
     for text in said:
-        warnings.warn(text, CtleNoiseDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+        _warn_outside(text, CtleNoiseDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
     notes += said
     said = _ctle_noise_beside(blocks, by_node, TxDriver, "the driver draws its own")    # a driver's own noise beside another
     for text in said:
-        warnings.warn(text, TxFrontEndDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+        _warn_outside(text, TxFrontEndDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
     notes += said
 
     for name, rms in tx_noise.items():                 # the transmitter's noise is the declared noise

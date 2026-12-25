@@ -881,7 +881,7 @@ class LossBudget:
         r = next((x for x in self.relations if x["equation"] == equation), None)
         if r is None:
             raise KeyError(f"{self.table} has no relation {equation}; it has {[x['equation'] for x in self.relations]}")
-        return float(self.values[r["result"]]), float(sum(self.values[k] * m for k, m in r["terms"]))
+        return float(self.values[r["result"]]), math.fsum(self.values[k] * m for k, m in r["terms"])
 
 
 def insertion_loss_budget(profile) -> LossBudget:

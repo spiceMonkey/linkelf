@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import dataclasses
 import os
-import warnings
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +38,7 @@ from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.stages import Decision, Filter, Source
 from linkelf.blocks.tx_dsp import MemorylessDpd, PamMapper, TxFfe, TxPrecoder
-from linkelf.warn import LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning
 
 __all__ = ["PamTransmitter", "TxDac", "TxDspOutput", "JitterDoubleCountWarning"]
 
@@ -119,7 +118,7 @@ def _warn_two_levels(block) -> None:
     if not lumped:
         return
     names = ", ".join(dict.fromkeys(type(lv).__name__ for lv in lumped))
-    warnings.warn(f"{block.name}: its lumped dual-Dirac jitter (jitter_dd_ui, A_DD {float(block.jitter_dd_ui):g} UI) may already "
+    _warn_outside(f"{block.name}: its lumped dual-Dirac jitter (jitter_dd_ui, A_DD {float(block.jitter_dd_ui):g} UI) may already "
                   f"hold its {names} (jitter_extra), and both are applied, so the same jitter may be counted twice: keep one level, "
                   "jitter_dd_ui 0 with the mechanisms, or the lumped term without them",
                   JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
@@ -141,14 +140,14 @@ def _check_homes(block) -> None:
     f_b = 1 / block.timebase.ui_s
     for text in NS.overlapping_inputs(block.name, rj_ui=block.jitter_rj_ui, dd_ui=block.jitter_dd_ui, extra=block.jitter_extra,
                                       sources=sources, ddj_ui=getattr(block, "ddj_ui", ()), f_baud_hz=f_b):
-        warnings.warn(text, JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
+        _warn_outside(text, JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
     for src in sources:
         spectrum = getattr(src, "spectrum", None)
         if spectrum is None or not NS.past_band(np.asarray(spectrum.f_hz)[-1], f_b / 2):
             continue
         share = NS.share_above(spectrum.f_hz, spectrum.psd, f_b / 2)
         if share > 0:
-            warnings.warn(f"{block.name}: its timing source {src.source_id} runs to {float(np.asarray(spectrum.f_hz)[-1]):.4g} Hz, past "
+            _warn_outside(f"{block.name}: its timing source {src.source_id} runs to {float(np.asarray(spectrum.f_hz)[-1]):.4g} Hz, past "
                           f"half the symbol rate ({f_b / 2:.4g} Hz), and {share:.1%} of its variance lies above it: a clock read once per "
                           "UI aliases it, so every engine folds it into 0 to f_b / 2 and the jitter per UI keeps the whole table's "
                           "variance; give the table to f_b / 2 if it is the clock's jitter there", NS.JitterBandWarning,
@@ -724,7 +723,7 @@ class PamTransmitter(Block):
                              f"max_offset_ui {self.max_offset_ui:g}: raise max_offset_ui")
         rj = float(self.jitter_rj_ui)
         if rj and np.any(np.isclose(f.jitters_ui, rj, rtol=1e-9, atol=0.0)):
-            warnings.warn(f"{self.name}: a tap of its driver's FFE {f.name} has its own random jitter at {rj:g} UI RMS, the transmitter's "
+            _warn_outside(f"{self.name}: a tap of its driver's FFE {f.name} has its own random jitter at {rj:g} UI RMS, the transmitter's "
                           "own (jitter_rj_ui), the clock's that every tap shares: a tap's own jitter is only what its flop and buffer "
                           "add, apart from the clock's, so if this is the total it is counted twice: give the tap its uncorrelated "
                           "part", JitterDoubleCountWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)

@@ -27,6 +27,15 @@ the theme, matplotlib), which builds this manual. A plain ``uv sync`` leaves the
 
    pip install ./packages/linkelf
 
+or, without a clone, straight from the repository:
+
+.. code-block:: console
+
+   pip install "linkelf @ git+https://github.com/spiceMonkey/linkelf#subdirectory=packages/linkelf"
+
+The extras are ``viz`` (matplotlib, for the plots) and ``mcp`` (the server for AI assistants, :doc:`mcp_server`): ``linkelf[mcp]`` in
+place of ``linkelf``.
+
 **On x86** (Windows and Linux), set ``OPENBLAS_NUM_THREADS=1`` in the environment before a sheet's runs. NumPy's convolution hands each
 output bin to the BLAS by itself, and OpenBLAS starts its threads for every one of them once the shorter distribution passes about
 10,000 bins: a convolution of 26,000 bins by 133,000 took 5.3 s on an x86 Windows machine as installed and 0.6 s with one thread. A

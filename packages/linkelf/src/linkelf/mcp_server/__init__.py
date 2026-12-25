@@ -4,7 +4,7 @@ A link engineer with LinkElf installed asks an assistant (Claude Code, Claude De
 to read a standard's values, load a channel, build a link or change one, run it in either engine and read the result; the assistant
 calls this server's tools, and every value in an answer is the package's, every figure simulated. The server runs on the user's own
 machine over stdio (``linkelf-mcp``), reads files only in the folders it is started with, writes only in its workspace, reaches no
-network, runs no code it is given and holds no physics. It is the package's extra: ``pip install "linkelf[mcp]"`` adds the MCP SDK it
+network, runs no code it is given and holds no physics. It is the package's extra: installing ``linkelf[mcp]`` adds the MCP SDK it
 serves the protocol with, and matplotlib for its plots; ``import linkelf`` never imports it.
 
 - :mod:`~linkelf.mcp_server.store`: durable handles, links by their content and channels by their files, kept in a workspace folder;

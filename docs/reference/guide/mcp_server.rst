@@ -34,7 +34,9 @@ as the ``viz`` extra's: ``plot`` is one of its tools, so the extra that installs
 
 .. code-block:: console
 
-   pip install "linkelf[mcp]"
+   pip install "linkelf[mcp] @ git+https://github.com/spiceMonkey/linkelf#subdirectory=packages/linkelf"
+
+or, from a clone of the repository, ``pip install "./packages/linkelf[mcp]"``.
 
 In this repository's workspace, ``uv sync --all-groups`` installs it with the development tools. Without the extra, ``linkelf-mcp``
 says in one line how to install it; ``import linkelf`` never loads the server or the SDK, and the server never loads matplotlib

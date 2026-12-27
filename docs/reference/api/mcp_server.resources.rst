@@ -9,6 +9,7 @@ linkelf.mcp_server.resources
 .. autosummary::
    :toctree: generated
 
+   guide_page
    block_page
    knob_table
    list_resources

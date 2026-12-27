@@ -199,6 +199,36 @@ def _limited(f: dict, checks) -> dict:
     return {**f, "limits": rows} if rows else f
 
 
+def _found_figures(lead: list, second: list, notes: list, v: dict, plan: dict, walk_ber, eng: str) -> None:
+    """The figures of a search at the settings it found, added to ``lead``, ``second`` and ``notes``."""
+    if plan["engine"] == "time_domain":
+        from linkelf.core.analysis.measure import clustered_interval, count_dispersion
+
+        errors = v["errors"]
+        spread = count_dispersion(v)
+        lo, hi = clustered_interval(int(errors.bit_errors), int(errors.n_bits), spread, 0.99)
+        lead += [figure("ber", errors.ber, f"the bit error ratio counted at the settings found, simulated by {eng}"),
+                 figure("bit_errors", int(errors.bit_errors), "bit errors counted there"), figure("n_bits", int(errors.n_bits), "bits counted"),
+                 figure("interval", [lo, hi], "its two-sided 99 % interval")]
+        if not errors.bit_errors:
+            notes.append("no error was counted at the settings found, and candidates with none tie: the first of them is kept. Count more "
+                         "symbols, or search in the statistical engine, to tell them apart")
+        return
+    margins = v.get("margin_db")
+    if plan["kind"] == "reference":
+        cases = [float(m) for m in np.atleast_1d(np.asarray(margins, dtype=float))]
+        lead.append(figure("margin_db", min(cases), f"the slicer margin at the target error ratio at the settings found, the worst package "
+                                                    f"case, simulated by {eng}"))
+        if len(cases) > 1:
+            second.append(figure("margin_by_package_case_db", cases, "the slicer margin of each package case at its own settings, dB"))
+        notes.append("the settings are the best by the sheet's figure of merit for each package case; the margin is no verdict against a "
+                     "clause: judge_pmd reports a clause's requirements")
+        return
+    if walk_ber is not None:
+        lead.append(figure("ber", walk_ber, f"the bit error ratio at the settings found, simulated by {eng} (its walk)"))
+    lead.append(figure("margin_db", _first(margins), f"the slicer margin at the target error ratio there, simulated by {eng}"))
+
+
 def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, standing=None) -> dict:
     """A run's result in the terms its field reads: ``lead`` (the figures read first), ``second`` (those read after),
     ``verdict``, ``target``, ``ctle`` (:func:`ctle_view` of the link at the run's settings) and ``notes``. A design leads with its bit
@@ -321,6 +351,8 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
                     "the reach of its tail at 1e-4, the worst side" if kind == "mrm" else "the COM-style margin (the slicer's, at 1e-4) from the time domain's samples at the slicer: each level's distance to "
                     "its threshold over the reach of its tail at 1e-4, the worst side" if optical else "the slicer margin")
             second.append(figure("margin_db", com, what))
+    elif a == "optimize":
+        _found_figures(lead, second, notes, v, plan, walk_ber, eng)
     elif a in ("ber", "sensitivity"):
         ber = v.get("ber")
         if kind in ("nrz", "nrz_optical", "pluggable"):
@@ -339,6 +371,12 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
             second += [figure(k, v[k], w) for k, w in (("A_s", "the signal's amplitude at the decision, V"),
                                                         ("A_ni", "the noise and interference's amplitude at the decision, V"))
                        if v.get(k) is not None]
+            if kind == "reference":
+                if v.get("margin_db") is not None:
+                    second.append(figure("margin_db", _first(v["margin_db"]), "the slicer margin at the sheet's target error ratio, with the "
+                                         "sheet's transmitter and receiver noise"))
+                notes.append("no search of its receiver was made: the link ran at the settings it holds; optimize searches those its sheet "
+                             "permits, and keeps the link at the ones it finds")
         com = _first(v.get("margin_db")) if kind == "nrz" else None
         if com is not None:                                               # a design's margin, second, under the package's key
             second.append(figure("margin_db", com, "the slicer margin at the target"))
@@ -401,6 +439,34 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
             "notes": notes}
 
 
+def _more_text(summary: dict) -> list[str]:
+    """The lines a sweep, a search or a compliance report adds: its table, its settings, its rows."""
+    def short(v):
+        return "-" if v is None else f"{v:.4g}" if isinstance(v, float) else str(v)
+
+    lines = []
+    if "points" in summary:
+        name = summary["swept"]["name"]
+        shown = [c["name"] for c in summary["swept"]["columns"] if any(not isinstance(pt["figures"].get(c["name"]), (list, dict, type(None)))
+                                                                     for pt in summary["points"] if "figures" in pt)]
+        lines.append(f"{summary['swept']['analysis']} at each {name}: " + ", ".join(shown))
+        lines += [f"- {short(pt['value'])}: " + (f"did not run: {pt['error']}" if "error" in pt else
+                                                 ", ".join(short(pt["figures"].get(k)) for k in shown)) for pt in summary["points"]]
+    if "found" in summary:
+        f = summary["found"]
+        lines.append(f"{f['evaluated']:,} of {f['candidates']:,} candidates gave a figure ({f['method']}{', an estimate' if f['estimate'] else ''}); the link found: "
+                     f"{f['link']}")
+        lines += [f"- {k} = {short(v)}" for k, v in f["settings"].items() if not isinstance(v, (list, dict)) or len(v) <= 8]
+    if "report" in summary:
+        r = summary["report"]
+        lines += [f"- {x['row']}: {x['status']}" + ("" if x["measured"] is None else f", {short(x['measured'])} {x['unit']}".rstrip())
+                  + (f" ({x['limit']})" if isinstance(x["limit"], str) else "") for x in r["rows"]]
+        lines += [f"- {x['test']} refused its input: {x['why']}" for x in r["refused"]]
+        if r["not_run"]:
+            lines.append("not run for want of an input: " + "; ".join(f"{x['test']} ({', '.join(x['lacks'])})" for x in r["not_run"]))
+    return lines
+
+
 def result_text(summary: dict) -> str:
     """A few lines of a result's summary for a client that reads only text: the lead figures, the verdict, the CTLE, the warnings."""
     def show(f):
@@ -415,6 +481,7 @@ def result_text(summary: dict) -> str:
     lines = [f"{summary['job']}: {summary['analysis']} in the {summary['engine'].replace('_', '-')} engine, simulated "
              f"({summary['provenance']['function']})"]
     lines.append("; ".join(show(f) for f in summary["lead"] if f["value"] is not None))
+    lines += _more_text(summary)
     if summary.get("verdict"):
         lines.append(f"verdict: {summary['verdict']}")
     if summary.get("second"):

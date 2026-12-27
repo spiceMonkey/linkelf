@@ -58,6 +58,9 @@ class Builder:
     tdec_profile : str
         The TDEC profile (NRZ) the design's transmitter is judged against, whose limit its receiver sensitivity is read against too;
         empty: none.
+    solves : callable, optional
+        ``solves(profile, part) -> str``: why building ``part`` at the profile solves a circuit at length (minutes), in words; empty
+        where it takes stored sizes. None: a build never does.
     """
 
     name: str
@@ -71,6 +74,7 @@ class Builder:
     count_at_power: Callable | None = None
     tdecq_profile: str = ""
     tdec_profile: str = ""
+    solves: Callable | None = None
 
 
 def builder_of(profile) -> Builder | None:

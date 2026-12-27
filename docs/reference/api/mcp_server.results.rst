@@ -14,6 +14,9 @@ linkelf.mcp_server.results
    warnings_of
    data_arrays
    write
+   sweep_row
+   write_sweep
+   write_report
    read
    data_file
    package_version

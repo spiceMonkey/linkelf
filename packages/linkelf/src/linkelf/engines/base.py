@@ -637,17 +637,23 @@ class GridSearch(Optimizer):
     @staticmethod
     def _evaluate(ev, points, objective, solvers):
         """The points, a run of shared scopes at a time, each run with the best so far as its floor: a candidate whose bound is
-        below it can neither win nor tie, so the winner is the one every point would give."""
+        below it can neither win nor tie, so the winner is the one every point would give. Of each run only what the choice reads is
+        kept, the settings, the stage and the figure: a candidate's observables are a copy of its working record (a pulse, a CTLE's
+        response, a DFE's taps), and those of every point a sheet permits do not fit a machine's memory."""
         axes = tuple(getattr(ev, "axes", ()))[:-1]
-        observed, start = [], 0
+        observed, start, at = [], 0, None
         while start < len(points):
             key = tuple(points[start].get(a) for a in axes)
             stop = start + 1
             while stop < len(points) and tuple(points[stop].get(a) for a in axes) == key:
                 stop += 1
-            at = _first_best(observed, objective)
             floor = -math.inf if at is None or not objective.better(1.0, 0.0) else observed[at].figure
-            observed += ev.evaluate(points[start:stop], objective, solvers, floor=floor)
+            new = [Observation(o.settings, o.stage, o.bounds, o.figure)
+                   for o in ev.evaluate(points[start:stop], objective, solvers, floor=floor)]
+            k = _first_best(new, objective)                      # the best so far, kept as it goes: the first of equal figures stays
+            if k is not None and (at is None or objective.better(new[k].figure, observed[at].figure)):
+                at = len(observed) + k
+            observed += new
             start = stop
         return observed
 

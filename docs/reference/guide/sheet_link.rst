@@ -60,9 +60,20 @@ the PMD's channel row, labelled as the clause labels it, through :func:`~linkelf
 :func:`~linkelf.system.compliance.check_compliance` (:doc:`judge_pmd`).
 
 The distribution at the slicer at the settings found, its bathtub and the eye are read by walking ``result.link`` with the sheet's
-parameters, ``walk(result.link, par=lower(result.link).par)`` (:func:`~linkelf.engines.statistical.walk.walk`), which gives the run's
-figure to the bit (the example holds it) with the pulse, the PDF and the noise terms it was read from; the eye at the target is
+parameters and noise, ``walk_sheet_link(result.link)`` (:func:`~linkelf.system.sheet_run.walk_sheet_link`), which gives the run's figure
+to the bit (the example holds it) with the pulse, the PDF and the noise terms it was read from; the eye at the target is
 :func:`~linkelf.engines.statistical.eye.eye_width` of that walk. Tutorial 1 does both.
+
+The sheet's link at settings of your own
+----------------------------------------
+
+A sheet gives its transmitter noise (``SNR_TX``) and receiver noise (``eta_0``) as definitions its annex applies, not as values of a
+block, so an engine given the configured link alone runs it without them. :func:`~linkelf.system.sheet_run.run_sheet_link` runs a sheet's
+link with them at the settings its blocks hold, in either engine, and searches nothing: in the statistical engine the search's margin at
+the settings the search found, in the time domain a count with the same noise at the slicer (Annex 93A) or where it enters the link (Annex
+178A). A count does not hold the sheet's level mismatch, its quantization noise or its sequence detector, and the result's warnings
+name those the sheet has. A link edited since (a block added or taken out, a transmitter or a receiver block given a noise of its own) is
+run with both noises where they enter it, beside its own, and its warnings say so.
 
 The direct way in
 -----------------
@@ -83,7 +94,7 @@ Further
 -------
 
 - Function pages: :doc:`/api/profiles.catalog`, :doc:`/api/system.reference`, :doc:`/api/system.config`, :doc:`/api/system.run`,
-  :doc:`/api/system.lower`, :doc:`/api/engines.statistical.setup`, :doc:`/api/profiles.com_tables`, the sheet readers
+  :doc:`/api/system.sheet_run`, :doc:`/api/system.lower`, :doc:`/api/engines.statistical.setup`, :doc:`/api/profiles.com_tables`, the sheet readers
   :doc:`/api/io.com_config` and :doc:`/api/io.com_params`, and the Touchstone reader and writer :doc:`/api/io.touchstone`.
 - Examples: :ref:`sphx_glr_auto_examples_guide_plot_guide_sheet_link.py`,
   :ref:`sphx_glr_auto_examples_profiles_plot_standard_and_design_profile.py`.

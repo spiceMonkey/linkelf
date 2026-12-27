@@ -3580,7 +3580,7 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
         m = figs.mlse
         mlse = Rec(margin_dfe_db=float(np.real(figs.COM_orig)), delta_margin_db=float(m.delta_com), DER_DFE=float(m.DER_DFE),
                    DER_MLSE=float(m.DER_MLSE), DER_MLSE_trunc=float(m.DER_MLSE_trunc), g_an=float(m.g_an),
-                   b1=float(np.atleast_1d(fom.MMSE_results.blim)[0]), depth=None if detector is None else int(detector.depth))
+                   b1=float(next(iter(np.atleast_1d(fom.MMSE_results.blim)), 0.0)), depth=None if detector is None else int(detector.depth))
     sides = {}
     if by_sides:
         levels_v, thresholds_v, margins, errors = _by_sides(pdf, main, table, L, dfe, par.signal.der_target, q.ani_bin_centre)

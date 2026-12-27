@@ -10,4 +10,5 @@ linkelf.mcp_server.plots
    :toctree: generated
 
    draw
+   draw_sweep
    have_matplotlib

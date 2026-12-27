@@ -20,8 +20,12 @@ linkelf.mcp_server.library
    make_profile
    profile_id_of
    make_block
+   design_base
+   build_solves
    build_base
    apply_op
+   loop_sets
+   remade
    make_record
    rebuild
    configured

@@ -16,12 +16,17 @@ The tools, in the order an assistant uses them:
   edits, a new link each time) and ``check_link`` (read only: whether each engine would run it, and whether a run of it is a
   compliance claim);
 - **run**: ``run`` (one analysis in one engine as a job, :mod:`~linkelf.mcp_server.analyses`: its estimate and memory class
-  at once, the cost gate, :mod:`~linkelf.mcp_server.jobs`), ``job_status`` and ``cancel_job``;
+  at once, the cost gate, :mod:`~linkelf.mcp_server.jobs`), ``sweep`` (one thing varied over a list of values,
+  :mod:`~linkelf.mcp_server.sweeps`), ``optimize`` (a search of a link's settings, :mod:`~linkelf.mcp_server.searches`), ``judge_pmd`` (a
+  PMD's compliance report, :mod:`~linkelf.mcp_server.judging`), ``job_status``, which waits for a job when asked to, and ``cancel_job``;
 - **show**: ``get_result`` (a finished job's figures in its field's terms, its warnings, its provenance and the Python that
   reruns it, :mod:`~linkelf.mcp_server.results`), ``compare_results`` (several side by side, with what differs in their links) and
   ``plot`` (an image its worker drew, :mod:`~linkelf.mcp_server.plots`).
 
-``run`` is not idempotent (each call queues a new job) and ``cancel_job`` neither, nor free of loss: it stops a job's work. No tool
+A link whose build solves a circuit at length (:func:`~linkelf.mcp_server.library.build_solves`) is built as a job too (:data:`BUILD`):
+``create_link`` and ``edit_link`` then give a job in place of a link, and ``job_status`` gives the link when it is built.
+
+``run``, ``sweep``, ``optimize`` and ``judge_pmd`` are not idempotent (each call queues a new job) and ``cancel_job`` neither, nor free of loss: it stops a job's work. No tool
 runs code it is given, and no number in an answer comes from anywhere but the package.
 """
 
@@ -33,11 +38,17 @@ from typing import Callable
 
 from linkelf.mcp_server import library as L
 from linkelf.mcp_server.checks import engine_checks
+from linkelf.mcp_server.jobs import Analysis
 from linkelf.mcp_server.library import ToolError
 from linkelf.mcp_server.store import StoreError, Workspace, file_sha256
 from linkelf.mcp_server.views import first_line, plain
 
-__all__ = ["ToolSpec", "ToolResult", "TOOLS", "TOOL_NAMES", "tool", "call_tool"]
+__all__ = ["ToolSpec", "ToolResult", "TOOLS", "TOOL_NAMES", "WAIT_MAX_S", "BUILD", "tool", "call_tool"]
+
+#: the longest ``job_status`` waits in one call, s: under the minute after which common MCP clients give a call up
+WAIT_MAX_S = 50
+#: what a build that solves a receive front end took on the machine this version was built on, s (the micro-ring design's 2.5D crossing)
+BUILD_SOLVE_S = 231.0
 
 
 @dataclass(frozen=True)
@@ -148,9 +159,11 @@ def _describe_profile(ws: Workspace, args: dict):
                              names=args.get("parameters"))
     n_rows = 0 if out["table"] is None else len(out["table"]["rows"])
     text = _text_lines(f"{out['id']}: {out['title']} ({out['status']})",
-                       f"{len(out['parameters'])} parameters, {len(out['limits'])} limits" + (f", {n_rows} rows of the clause's COM table"
+                       (f"{len(out['procedures'])} requirements:\n" + "\n".join(f"- {r}" for r in out["procedures"]) if out["family"] == "pmd" else
+                        f"{len(out['parameters'])} parameters, {len(out['limits'])} limits") + (f", {n_rows} rows of the clause's COM table"
                                                                                                if n_rows else ""),
                        *(f"judged by: {j}" for j in out["judged_by"]),
+                       next((n for n in out["notes"] if n.startswith("a long profile")), ""),
                        "needs a config sheet for its values (sheet=)" if out["needs_sheet"] else "",
                        "Sources cite clauses and tables; no standard's text is given.")
     return out, text
@@ -339,9 +352,9 @@ _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter
                                    "its own (describe_profile lists them).")
 
 
-def _create_link(ws: Workspace, args: dict):
+def _create_link(ws: Workspace, args: dict, in_job: bool = False):
     kind = args["from"]
-    given = set(args) - {"from"}
+    given = set(args) - {"from", "accept_cost"}
     allowed = {"reference": {"profile", "sheet", "values_from", "channel", "package_case"},
                "profile": {"profile", "design_values", "options", "channel"},
                "blocks": {"timebase", "blocks", "profile", "design_values"}}[kind]
@@ -363,27 +376,12 @@ def _create_link(ws: Workspace, args: dict):
         if ref["family"] != "design":
             raise ToolError("from='profile' builds the link a design profile describes: give a design/ profile; a standard's link is "
                             "from='reference'")
-        d = L.DESIGNS[ref["name"]]
-        options = dict(args.get("options") or {})
-        valued = ref["values"].get("corner")
-        if d.profile_corner and valued is not None and options.get("corner", valued) != valued:
-            raise ToolError(f"options give the corner {options['corner']!r} and design_values {valued!r}: give one")
-        defaults = d.options()
-        unknown = sorted(set(options) - set(defaults))
-        if unknown:
-            raise ToolError(f"{d.name} takes the options {sorted(defaults)}; not {unknown}")
-        parts = d.parts()
-        part = options.get("part") or next(iter(parts))
-        for k in sorted(set(options) - {"part", "corner"} - parts.get(part, set(options))):      # an unknown part: the builder's refusal
-            others = [q for q, takes in parts.items() if k in takes]
-            raise ToolError(f"{d.name}'s {part} does not take the option {k!r}, which its {' and its '.join(others)} takes: leave it "
-                            f"out, or build that part (options {{'part': {others[0]!r}}})")
-        if "channel" in args and not d.takes_channel:
-            raise ToolError(f"{d.name} builds its own channel: it takes no channel handle")
-        if "channel" in args:
+        if "channel" in args and L.DESIGNS[ref["name"]].takes_channel:
             _channel_known(ws, args["channel"])
-        base = {"kind": "profile", "options": {**defaults, **options}, "channel": args.get("channel")}
-        ref, base = L.at_corner(ref, base)
+        ref, base = L.design_base(ref, args.get("options") or {}, args.get("channel"))
+        why = "" if in_job else L.build_solves(ws, base, ref)
+        if why:
+            return _build_job(ws, "create_link", args, why, made=kind, profile=L.profile_id_of(ref))
     else:
         if "timebase" not in args or not args.get("blocks"):
             raise ToolError("from='blocks' needs timebase ({'baud_gbd', 'samples_per_ui'}) and blocks, in signal order")
@@ -396,6 +394,50 @@ def _create_link(ws: Workspace, args: dict):
         base = {"kind": "blocks", "timebase": args["timebase"], "blocks": args["blocks"]}
     link, said = L.captured(L.build_base, ws, base, ref)
     return _kept(ws, link, ref, base, [], said, made=kind)
+
+
+def _build_job(ws: Workspace, name: str, args: dict, why: str, *, made: str, profile, came_from=None):
+    """Queue the tool call that builds a link as a job (module notes): the answer names the job, and no link yet."""
+    from linkelf.mcp_server.jobs import Estimate, JobError
+
+    q = _queue(ws)
+    key = "build/" + str(profile)
+    rows = q.measured(key)
+    est = (Estimate(sorted(s for _, s in rows)[len(rows) // 2], f"measured on this machine: the median of the last {len(rows)} build(s) of "
+                                                                 "this design that solved its receive front end", key) if rows else
+           Estimate(BUILD_SOLVE_S, "the package's timing of one receive front end's solve when this version was built", key))
+    call = {k: v for k, v in args.items() if k != "accept_cost"}
+    try:
+        rec = q.submit(BUILD, arguments={"tool": name, "call": call}, memory_class="light", estimate=est,
+                       accept_cost=bool(args.get("accept_cost")), plan={"analysis": "build_link", "profile_id": profile},
+                       memory_why="a circuit's solve")
+    except JobError as e:
+        raise ToolError(str(e)) from None
+    empty = {"from": made, "profile": profile, "through": [], "aggressors": [], "feeds": [], "blocks": 0, "edits": [], "claim": "design",
+             "claim_reasons": [], "warnings": []}
+    out = {"link": None, "job": rec["job"], **empty}
+    if came_from is not None:
+        out = {"link": None, "job": rec["job"], "from_link": came_from, "applied": [], **empty}
+    return out, _text_lines(f"no link yet: {why}. {rec['job']} builds it.", _est_line(est),
+                            "job_status (with wait_s) gives the link's handle when it has finished; it stays kept after that.")
+
+
+def _execute_build(ctx) -> None:
+    """A link built in a job's worker: the tool call the server left to it, its answer kept as ``built.json``."""
+    import json
+
+    a = ctx.arguments
+    ctx.phase("building the link: solving its receive front end")
+    out, text = {"create_link": _create_link, "edit_link": _edit_link}[a["tool"]](ctx.workspace, dict(a["call"]), in_job=True)
+    (ctx.folder / "built.json").write_text(json.dumps({"answer": out, "text": text}, allow_nan=False), encoding="ascii", newline="\n")
+
+
+def _built(q, job: str) -> dict | None:
+    """The answer a finished build job kept, or None."""
+    import json
+
+    path = q.folder / job / "built.json"
+    return json.loads(path.read_text(encoding="ascii"))["answer"] if path.is_file() else None
 
 
 def _channel_known(ws: Workspace, handle: str) -> None:
@@ -419,11 +461,12 @@ def _kept(ws: Workspace, link, ref, base, history, said, made, came_from=None, a
     record = L.make_record(ws, link, ref, base)
     h = ws.put("links", record, history=history)
     who, why = L.claim(record, link, _target(ws, ref))
-    out = {"link": h, "from": made, "profile": L.profile_id_of(ref), "through": list(link.through),
+    out = {"link": h, "job": None, "from": made, "profile": L.profile_id_of(ref), "through": list(link.through),
            "aggressors": [a.name for a in link.aggressors], "feeds": list(link.feeds), "blocks": len(link.blocks),
            "edits": list(link.edits), "claim": who, "claim_reasons": why, "warnings": said}
     if came_from is not None:
-        out = {"link": h, "from_link": came_from, "applied": list(applied), **{k: v for k, v in out.items() if k != "link"}}
+        out = {"link": h, "job": None, "from_link": came_from, "applied": list(applied),
+               **{k: v for k, v in out.items() if k not in ("link", "job")}}
     text = _text_lines(f"link {h}" + (f" (from {came_from})" if came_from else "") + f": {len(link.blocks)} blocks, through "
                        + " -> ".join(link.through),
                        f"{who}: {'; '.join(why)}", *(f"warning: {w}" for w in said),
@@ -466,7 +509,7 @@ def _describe_link(ws: Workspace, args: dict):
     return out, text
 
 
-def _edit_link(ws: Workspace, args: dict):
+def _edit_link(ws: Workspace, args: dict, in_job: bool = False):
     entry = _entry(ws, args["link"])
     record = entry["record"]
     history = list(entry.get("history", []))
@@ -499,15 +542,14 @@ def _edit_link(ws: Workspace, args: dict):
             applied.append(f"{kind}: " + (op["channel"] if kind == "swap_channel" else str(op["profile"])))
             if base["kind"] == "blocks":                 # its blocks are its own: only the profile changes
                 continue
-            link, w = L.captured(L.build_base, ws, base, ref)
+            why = "" if in_job else L.build_solves(ws, base, ref)
+            if why:
+                return _build_job(ws, "edit_link", args, why, made=base["kind"], profile=L.profile_id_of(ref), came_from=args["link"])
+            try:
+                link, w = L.remade(ws, base, ref, history)
+            except ToolError as e:
+                raise ToolError(f"edit {i} ({kind}): {e}") from None
             said += w
-            for j, past in enumerate(history):
-                try:
-                    link, w = L.captured(L.apply_op, link, past)
-                except ToolError as e:
-                    raise ToolError(f"edit {i} ({kind}) made the link again, and its earlier edit {j} ({past.get('op')}) does not "
-                                    f"apply to it: {e}") from None
-                said += w
             continue
         try:
             link, w = L.captured(L.apply_op, link, op)
@@ -581,7 +623,6 @@ def _job(q, job: str) -> dict:
 
 def _run(ws: Workspace, args: dict):
     from linkelf.mcp_server import analyses as A
-    from linkelf.mcp_server.jobs import MEMORY_GB, JobError
     from linkelf.mcp_server.store import digest
 
     q = _queue(ws)
@@ -590,51 +631,120 @@ def _run(ws: Workspace, args: dict):
     record = entry["record"]
     link = L.rebuild(ws, record)
     analysis, engine = args["analysis"], args.get("engine", "statistical")
-    settings_job = None
-    if args.get("settings_from"):
-        settings_job = _job(q, args["settings_from"])
-        if settings_job["state"] != "finished" or not (q.folder / settings_job["job"] / "settings.json").exists():
-            raise ToolError(f"settings_from {settings_job['job']}: a finished job whose result kept its settings is needed; it is "
-                            f"{settings_job['state']}" + ("" if settings_job["state"] != "finished" else ", with no settings kept"))
+    settings_job = _settings_job(q, args)
     given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test")}
     p = A.plan(ws, entry, link, analysis, engine, given, settings_job)
     if analysis not in ("tdecq", "tdec"):                    # the engine's own refusals, before a job (check_link's reading)
-        (conf, problems, _), _ = L.captured(L.configured, ws, record, link)
-        if conf is None:
-            raise ToolError(f"the link cannot be configured with its profile: {'; '.join(problems)} (check_link gives every reason)")
-        if engine == "statistical" and conf.reference_options:           # a sheet's link runs at its settings: the walk's refusals
-            from linkelf.engines.statistical.walk import walk_refusal
-
-            why, _ = L.captured(walk_refusal, conf)
-            check = {engine: {"runs": not why, "problems": [why] if why else []}}
-        else:
-            check, _ = L.captured(engine_checks, conf, (engine,))
-        if not check[engine]["runs"]:
-            raise ToolError(f"the {engine.replace('_', '-')} engine refuses this link: {'; '.join(check[engine]['problems'])} "
-                            "(check_link gives every reason)")
+        refusal = A.engine_refusal(ws, record, link, engine)
+        if refusal:
+            raise ToolError(refusal)
     cls, why = A.memory_class(p)
     est = A.estimate(q, p, record)
+    what = f"{analysis} in the {engine.replace('_', '-')} engine on {handle} ({p['function']})"
+    return _start(ws, args, A.ANALYSIS, p, cls, why, est, what, link=handle, link_digest=digest(record), arguments=given,
+                  snippet=lambda: A.snippet(ws, p, record, q.settings.processes))
+
+
+def _settings_job(q, args: dict) -> dict | None:
+    """The record of the finished job ``settings_from`` names, once it kept its settings; None when none is named."""
+    if not args.get("settings_from"):
+        return None
+    job = _job(q, args["settings_from"])
+    if job["state"] != "finished" or not (q.folder / job["job"] / "settings.json").exists():
+        raise ToolError(f"settings_from {job['job']}: a finished job whose result kept its settings is needed; it is "
+                        f"{job['state']}" + ("" if job["state"] != "finished" else ", with no settings kept"))
+    return job
+
+
+def _start(ws: Workspace, args: dict, analysis, p: dict, cls: str, why: str, est, what: str, *, link, link_digest, arguments, snippet,
+           more: dict | None = None, said=()):
+    """Queue a planned job behind the cost gate, or say what it would cost (``estimate_only``): the answer of ``run``, ``sweep``,
+    ``optimize`` and ``judge_pmd``, ``more`` what a tool adds to it and ``said`` its lines."""
+    from linkelf.mcp_server.jobs import MEMORY_GB, JobError
+
+    q = _queue(ws)
     gate = q.settings.cost_gate_minutes
     over = est.seconds is None or est.seconds > gate * 60.0
-    base = {"analysis": analysis, "engine": engine, "function": p["function"], "link": handle, "memory_class": cls, "memory_why": why,
+    base = {"analysis": p["analysis"], "engine": p["engine"], "function": p["function"], "link": link, "memory_class": cls, "memory_why": why,
             "memory_gb": MEMORY_GB[cls], "estimate": est.as_json(),
-            "cost_gate_minutes": gate, "needs_accept_cost": over}
+            "cost_gate_minutes": gate, "needs_accept_cost": over, **(more or {})}
     if args.get("estimate_only"):
         out = {"job": None, "state": "not started", **base, "ahead": 0}
-        return out, _text_lines(f"not started: {analysis} in the {engine.replace('_', '-')} engine on {handle} ({p['function']})",
-                                _est_line(est), f"memory: {cls} ({why})",
+        return out, _text_lines(f"not started: {what}", *said, _est_line(est), f"memory: {cls} ({why})",
                                 "above the server's cost gate: start it with accept_cost=true once the user agrees" if over else "")
     try:
-        rec = q.submit(A.ANALYSIS, arguments=given, memory_class=cls, estimate=est, accept_cost=bool(args.get("accept_cost")),
-                       engine=engine, link=handle, link_digest=digest(record), plan=p, memory_why=why,
-                       extra={"snippet": A.snippet(ws, p, record, q.settings.processes)})
+        rec = q.submit(analysis, arguments=arguments, memory_class=cls, estimate=est, accept_cost=bool(args.get("accept_cost")),
+                       engine=p["engine"], link=link, link_digest=link_digest, plan=p, memory_why=why, extra={"snippet": snippet()})
     except JobError as e:
         raise ToolError(str(e)) from None
     ahead = q.status(rec["job"])["ahead"]
     out = {"job": rec["job"], "state": rec["state"], **base, "ahead": ahead}
-    return out, _text_lines(f"{rec['job']}: {analysis} in the {engine.replace('_', '-')} engine on {handle} ({p['function']}), queued"
-                            + (f" behind {ahead} job(s)" if ahead else ""), _est_line(est), f"memory: {cls} ({why})",
-                            "job_status says where it is; get_result gives its figures when it has finished.")
+    return out, _text_lines(f"{rec['job']}: {what}, queued" + (f" behind {ahead} job(s)" if ahead else ""), *said, _est_line(est),
+                            f"memory: {cls} ({why})",
+                            "job_status with wait_s waits for it; get_result gives its figures when it has finished. It lives as long as this "
+                            "server: ending the session stops it.")
+
+
+def _sweep(ws: Workspace, args: dict):
+    from linkelf.mcp_server import sweeps as S
+    from linkelf.mcp_server.store import digest
+
+    q = _queue(ws)
+    entry = _entry(ws, args["link"])
+    analysis, engine = args["analysis"], args.get("engine", "statistical")
+    settings_job = _settings_job(q, args)
+    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test")}
+    vary, name = args["vary"], args.get("name") or ""
+    points = S.point_links(ws, entry, vary, name, list(args["values"]))
+    ps = S.plans(ws, points, vary, name, analysis, engine, given, settings_job)
+    cls, why = S.memory(ps)
+    est = S.estimate(q, points, ps)
+    swept = name or "channel"
+    p = {"analysis": "sweep", "engine": engine, "kind": ps[0]["kind"], "function": ps[0]["function"], "link": args["link"], "arguments": {},
+         "vary": vary, "swept": swept, "points": ps, "built": [pt["warnings"] for pt in points], "settings_from": ps[0]["settings_from"],
+         "profile_id": L.profile_id_of(entry["record"]["profile"])}
+    links = [{"value": pt["value"], "link": pt["link"], "warnings": pt["warnings"]} for pt in points]
+    said = list(dict.fromkeys(f"warning: {w}" for pt in points for w in pt["warnings"]))
+    return _start(ws, args, S.SWEEP, p, cls, why, est, f"{analysis} in the {engine.replace('_', '-')} engine at {len(points)} values of {swept}",
+                  link=args["link"], link_digest=digest(entry["record"]), arguments={**given, "vary": vary, "name": name,
+                                                                                     "values": list(args["values"])},
+                  snippet=lambda: S.snippet(ws, points, ps, vary, name), more={"points": links}, said=said)
+
+
+def _optimize(ws: Workspace, args: dict):
+    from linkelf.mcp_server import analyses as A
+    from linkelf.mcp_server import searches as O
+    from linkelf.mcp_server.store import digest
+
+    q = _queue(ws)
+    entry = _entry(ws, args["link"])
+    record = entry["record"]
+    link = L.rebuild(ws, record)
+    p = O.plan(ws, entry, link, args)
+    if p["kind"] == "blocks":
+        refusal = A.engine_refusal(ws, record, link, p["engine"])
+        if refusal:
+            raise ToolError(refusal)
+    cls, why = O.memory(p)
+    est = O.estimate(q, p, record)
+    arguments = {k: v for k, v in args.items() if k not in ("link", "accept_cost", "estimate_only")}
+    return _start(ws, args, O.OPTIMIZE, p, cls, why, est, f"a {p['arguments']['method']} search of {p['candidates']:,} candidates in the "
+                  f"{p['engine'].replace('_', '-')} engine on {args['link']}", link=args["link"], link_digest=digest(record), arguments=arguments,
+                  snippet=lambda: O.snippet(ws, p, record, q.settings.processes), more={"candidates": p["candidates"]})
+
+
+def _judge_pmd(ws: Workspace, args: dict):
+    from linkelf.mcp_server import judging as J
+
+    q = _queue(ws)
+    p = J.plan(ws, args)
+    cls, why = J.memory(p)
+    est = J.estimate(q, ws, p)
+    lacking = [f"not run, for want of {', '.join(x['lacks'])}: {x['test']} ({len(x['rows'])} rows)" for x in p["lacking"]]
+    arguments = {k: v for k, v in args.items() if k not in ("accept_cost", "estimate_only")}
+    return _start(ws, args, J.JUDGE, p, cls, why, est, f"{p['pmd']}: {', '.join(dict.fromkeys(x['test'] for x in p['ready']))}", link=p["link"],
+                  link_digest=None, arguments=arguments, snippet=lambda: J.snippet(ws, p, q.settings.processes),
+                  more={"pmd": p["pmd"], "ready": p["ready"], "lacking": p["lacking"]}, said=lacking)
 
 
 def _est_line(est) -> str:
@@ -654,15 +764,26 @@ def _status_view(st: dict) -> dict:
 
 
 def _job_status(ws: Workspace, args: dict):
+    import time
+
     q = _queue(ws)
     _job(q, args["job"])
-    out = _status_view(q.status(args["job"]))
+    until = time.monotonic() + min(float(args.get("wait_s") or 0.0), WAIT_MAX_S)
+    st = q.status(args["job"])
+    while st["state"] in ("queued", "running") and time.monotonic() < until:
+        time.sleep(min(0.25, max(until - time.monotonic(), 0.0)))
+        st = q.status(args["job"])
+    out = _status_view(st)
+    built = _built(q, args["job"]) if out["state"] == "finished" else None
+    if built is not None:
+        out["link"] = built["link"]
     est, el = out["estimate_s"], out["elapsed_s"]
     when = "" if el is None else (f", {el / 60.0:.1f} of {est / 60.0:.1f} min estimated" if est else f", {el / 60.0:.1f} min")
     text = _text_lines(f"{out['job']}: {out['state']}" + (f" ({out['phase']})" if out["state"] == "running" else "") + when,
                        f"{out['ahead']} job(s) ahead of it" if out["state"] == "queued" else "",
                        f"error: {out['error']}" if out["state"] in ("failed", "cancelled") else "",
-                       "get_result gives its figures" if out["state"] == "finished" else "")
+                       (f"the link it built: {out['link']}" if built is not None else "get_result gives its figures")
+                       if out["state"] == "finished" else "")
     return out, text
 
 
@@ -686,6 +807,9 @@ def _finished(q, job: str) -> dict:
                "running": "it is still running: job_status gives its time against its estimate"}.get(
             rec["state"], f"it {rec['state']}: {rec.get('error') or 'no reason kept'}")
         raise ToolError(f"{job} has no result: {why}")
+    built = _built(q, job)
+    if built is not None:
+        raise ToolError(f"{job} built a link and has no figures: the link is {built['link']}")
     try:
         return results.read(q.folder / job)
     except FileNotFoundError:
@@ -744,6 +868,11 @@ def _compare_results(ws: Workspace, args: dict):
     if len(jobs) < 2:
         raise ToolError("compare_results takes two or more different jobs")
     sums = [_finished(q, j) for j in jobs]
+    for s in sums:
+        if s["analysis"] in ("sweep", "judge_pmd"):
+            raise ToolError(f"{s['job']} is " + ("a sweep: its own result sets its points side by side" if s["analysis"] == "sweep" else
+                                                 "a compliance report: its own result gives its rows")
+                            + "; compare_results takes the jobs of run and optimize")
     figs = [_figures_of(s) for s in sums]
     names = list(dict.fromkeys(n for f in figs for n in f))
     rows = [{"name": n, "unit": next(f[n]["unit"] for f in figs if n in f), "what": next(f[n]["what"] for f in figs if n in f),
@@ -753,9 +882,8 @@ def _compare_results(ws: Workspace, args: dict):
     keys = list(dict.fromkeys(k for s in sums for k in s["settings"]))
     settings = [{"setting": k, "values": [s["settings"].get(k) for s in sums]} for k in keys
                 if len({_json_key(s["settings"].get(k)) for s in sums}) > 1]
-    first = sums[0]["provenance"]["link"]
-    links = [{"job": s["job"], "link": s["provenance"]["link"], "against": jobs[0],
-              "changes": _link_changes(ws, first, s["provenance"]["link"])} for s in sums[1:]]
+    at = [s["found"]["link"] if "found" in s else s["provenance"]["link"] for s in sums]         # a search's figures are its found link's
+    links = [{"job": s["job"], "link": h, "against": jobs[0], "changes": _link_changes(ws, at[0], h)} for s, h in zip(sums[1:], at[1:])]
     out = {"jobs": jobs, "analyses": [f"{s['analysis']}/{s['engine']}" for s in sums], "figures": rows, "budget_v_rms": budget,
            "ctle": [s.get("ctle") for s in sums], "verdicts": [s.get("verdict") for s in sums], "run_settings": settings,
            "links": links, "warnings": {s["job"]: s["warnings"] for s in sums}}
@@ -815,7 +943,13 @@ _OP_SCHEMA = {"oneOf": [
 ]}
 
 _CHECK = _obj({"runs": {"type": "boolean"}, "path": {"type": "string"}, "mode": {"type": "string"}, "problems": _STRS}, ["runs", "problems"])
-_KEPT = {"link": _LINK, "from": {"type": "string", "enum": ["reference", "profile", "blocks"]}, "profile": {"type": ["string", "null"]},
+_LINK_OR_NONE = {"type": ["string", "null"], "pattern": "^link-[0-9a-f]{24}$", "description": "The link's handle; null while a job builds "
+                 "it (job names it, and job_status then gives the handle)."}
+_BUILD_JOB = {"type": ["string", "null"], "pattern": "^job-[0-9a-f]{16}$", "description": "The job that builds the link, where building it "
+              "solves a circuit for minutes; null otherwise."}
+_ACCEPT_BUILD = {"type": "boolean", "description": "Start a build that takes minutes even when its estimate is above the server's threshold; "
+                 "only once the user has agreed."}
+_KEPT = {"link": _LINK_OR_NONE, "job": _BUILD_JOB, "from": {"type": "string", "enum": ["reference", "profile", "blocks"]}, "profile": {"type": ["string", "null"]},
          "through": _STRS, "aggressors": _STRS, "feeds": _STRS, "blocks": {"type": "integer"}, "edits": _STRS, "claim": _CLAIM,
          "claim_reasons": _STRS, "warnings": _STRS}
 _KEPT_REQUIRED = list(_KEPT)
@@ -829,11 +963,51 @@ _FIGURE = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "str
                                "The rows of the interface's table that limit it, each with whether it is met (null: no verdict).")},
                ["name", "value", "unit", "what"])
 
+#: what the four tools that start a job take beside their own arguments
+_COST = {"accept_cost": {"type": "boolean", "description": "Start it even when its estimate is above the server's threshold or unknown; only "
+                         "once the user has agreed."},
+         "estimate_only": {"type": "boolean", "description": "Give the estimate and the memory class, start nothing."}}
+#: what they answer
+_STARTED = {"job": {"type": ["string", "null"]}, "state": {"type": "string"}, "analysis": {"type": "string"},
+            "engine": {"type": "string"}, "function": {"type": "string"}, "link": _LINK,
+            "memory_class": {"type": "string", "enum": ["light", "heavy"]}, "memory_why": {"type": "string"},
+            "memory_gb": {"type": "number"}, "estimate": _ESTIMATE, "cost_gate_minutes": {"type": "number"},
+            "needs_accept_cost": {"type": "boolean"}, "ahead": {"type": "integer"}}
+_ROWS = _obj({"test": {"type": "string"}, "rows": _STRS, "lacks": _STRS}, ["test", "rows"])
+_N_SYMBOLS = {"type": "integer", "minimum": 1000}
+_FIBER_NUMBER = {"type": ["number", "null"]}
+_ELEMENT = _obj({"kind": {"type": "string", "enum": ["fiber", "connection", "splice", "reflectance"]}, "length_m": _FIBER_NUMBER,
+                 "attenuation_db_per_km": _FIBER_NUMBER, "zero_dispersion_wavelength_nm": _FIBER_NUMBER,
+                 "zero_dispersion_slope_ps_per_nm2_km": _FIBER_NUMBER, "loss_db": _FIBER_NUMBER, "reflectance_db": _FIBER_NUMBER,
+                 "name": {"type": "string"}}, ["kind"], "A fiber (length_m, its attenuation and dispersion where known), a connection or splice "
+                "(loss_db, reflectance_db) or a reflectance (reflectance_db).")
+_RATE = _obj({"baud_hz": {"type": "number", "exclusiveMinimum": 0}, "offset_ppm": {"type": "number"}}, ["baud_hz"],
+             "A signaling rate: the nominal rate in baud and its offset in ppm.")
+_TERMINATION = _obj({k: {"type": "number"} for k in ("z_p_ohm", "z_n_ohm", "z_s_ohm", "measured_pct")}, [],
+                    "A declared termination: each side's resistance, or the mismatch in percent.")
+_SUBJECT = _obj({"transmitter": _s("The transmitter under test, a link handle: a design's transmitter (options {'part': 'transmitter'}) or a link of "
+                                   "blocks that ends at its test point.", pattern="^link-[0-9a-f]{24}$"),
+                 "channel": _s("The channel or cable assembly under test, a channel handle: its through file.", pattern="^chan-[0-9a-f]{24}$"),
+                 "sheet": _s("The clause's reference link on its config sheet and the channel to judge (create_link from='reference'): the "
+                             "clause's COM row, a search of every setting the sheet permits.", pattern="^link-[0-9a-f]{24}$"),
+                 "transmitter_reflection": _s("A Touchstone file: the transmitter's reflection at its test point (its ERL)."),
+                 "receiver_reflection": _s("A Touchstone file: the receiver's reflection at its test point."),
+                 "fixture": _s("A Touchstone file: the test fixture's S-parameters."),
+                 "transmitter_rate": _RATE, "receiver_rate": _RATE, "transmitter_termination": _TERMINATION, "receiver_termination": _TERMINATION,
+                 "transmitter_reflectance_db": {"type": "number"}, "receiver_reflectance_db": {"type": "number"},
+                 "transmitter_smsr_db": {"type": "number", "description": "The transmitter's declared side-mode suppression ratio."},
+                 "common_mode": _obj({k: {"type": "number"} for k in ("dc_v", "vcm_lf_pp_v", "vcm_fb_pp_v", "rx_dc_v")}, [],
+                                     "Declared common-mode voltages."),
+                 "optical_channel": _obj({"elements": {"type": "array", "items": _ELEMENT, "minItems": 1},
+                                          "wavelength_nm": {"type": "number"}, "dgd_max_ps": {"type": "number"}}, ["elements"],
+                                         "The fiber optic cabling, its elements in order from the transmitter.")},
+                [], "What is under test: give what you have. A test whose input is missing is not run, and is named with what it lacks.")
+
 TOOLS = (
     ToolSpec("list_profiles", "List profiles",
              "List LinkElf's profiles, one line each: the standards it judges (sheet: a standard's channel and reference receiver, from a config "
-             "sheet or the clause's table; and the tests of the optical and electrical PMDs: tdecq, stressed_rx, ...) and its reference designs "
-             "(design). A profile's id is <family>/<name>. Start here; describe_profile gives one's values.",
+             "sheet or the clause's table; pmd: a PMD's requirements, which judge_pmd reports; and the tests of the optical and electrical "
+             "PMDs: tdecq, stressed_rx, ...) and its reference designs (design). A profile's id is <family>/<name>. Start here; describe_profile gives one's values.",
              _obj({"family": _s("Only this family.", enum=sorted(L.FAMILIES))}),
              _obj({"profiles": _arr(_PROFILE_LINE), "families": _arr(_obj({"family": {"type": "string"}, "title": {"type": "string"},
                                                                          "count": {"type": "integer"}}, ["family", "title", "count"]))},
@@ -843,7 +1017,8 @@ TOOLS = (
              "A profile's values with their units, its limits, and where each comes from (a clause and table, a datasheet, the design's "
              "own choice), cited, never quoted. A sheet profile's values come from a config sheet: give sheet= (an .xlsx inside a "
              "folder the server may read) for them; without one, the clause's parameter table where the package holds it. A design "
-             "lists the figures it is judged by. Narrow a long answer with parameters=[names].",
+             "lists the figures it is judged by; a pmd its requirements, each with the test that judges it and what the test reads. A long "
+             "profile is given without its sources: parameters=[names] gives those named whole.",
              _obj({"profile": _PROFILE_ID, "sheet": _s("sheet profiles: the config sheet's path (absolute, inside an allowed folder)."),
                    "values_from": {"type": "string", "enum": ["sheet", "table"], "description": "sheet profiles with a sheet: the "
                                    "sheet's values (default) or the clause's table with the sheet supplying the rest."},
@@ -915,7 +1090,9 @@ TOOLS = (
              "a compliance claim is made on. from='profile': the link a design profile describes, built by build_link (profile design/..., design_values to "
              "change its values by name, options: its corner, part and variants). from='blocks': blocks in signal order on a timebase, each named by its type "
              "with its fields (no code), with a design profile or none. Says whether a run of it would be a compliance claim; "
-             "check_link says whether each engine would run it.",
+             "check_link says whether each engine would run it. A design whose receive front end must be solved first (nrz-200g-mrm-cpo with "
+             "rx_front_stale 'solve', say) is built as a job of several minutes: the answer then holds job and no link, and job_status "
+             "gives the link's handle when it has finished.",
              _obj({"from": {"type": "string", "enum": ["reference", "profile", "blocks"]}, "profile": _PROFILE_ID,
                    "sheet": _s("from='reference': the sheet profile's config sheet (absolute path, inside an allowed folder)."),
                    "values_from": {"type": "string", "enum": ["sheet", "table"], "description": "from='reference': the sheet's values "
@@ -933,7 +1110,8 @@ TOOLS = (
                                                                                                     "exclusiveMinimum": 0},
                                      "samples_per_ui": {"type": "integer", "minimum": 1}}, ["samples_per_ui"],
                                     "from='blocks': the time grid, its rate or unit interval and its samples per UI."),
-                   "blocks": _arr(_BLOCK_SPEC, "from='blocks': the through path's blocks in signal order.")},
+                   "blocks": _arr(_BLOCK_SPEC, "from='blocks': the through path's blocks in signal order."),
+                   "accept_cost": _ACCEPT_BUILD},
                   ["from"]),
              _obj(_KEPT, _KEPT_REQUIRED),
              False, _create_link),
@@ -965,8 +1143,9 @@ TOOLS = (
              "another channel handle, then its earlier edits) and swap_profile (with another profile, or the design with other "
              "values). A bypass, insertion, removal or replacement is an edit of the link's structure: a standard's reference link "
              "edited so makes no compliance claim. A refusal names the edit and the package's reason.",
-             _obj({"link": _LINK, "edits": {"type": "array", "minItems": 1, "items": _OP_SCHEMA}}, ["link", "edits"]),
-             _obj({"link": _LINK, "from_link": _LINK, "applied": _STRS, **{k: v for k, v in _KEPT.items() if k != "link"}},
+             _obj({"link": _LINK, "edits": {"type": "array", "minItems": 1, "items": _OP_SCHEMA},
+                   "accept_cost": _ACCEPT_BUILD}, ["link", "edits"]),
+             _obj({"link": _LINK_OR_NONE, "from_link": _LINK, "applied": _STRS, **{k: v for k, v in _KEPT.items() if k != "link"}},
                   ["link", "from_link", "applied", *[k for k in _KEPT_REQUIRED if k != "link"]]),
              False, _edit_link),
     ToolSpec("check_link", "Check a link",
@@ -999,7 +1178,9 @@ TOOLS = (
              "nrz-200g-mrm-cpo too, f_hz needed). A reference "
              "design searches its receiver first unless settings_from names a finished job whose settings to take (run the other "
              "engine at the same settings that way); a link of blocks, or one a standard's config sheet configured, runs at the "
-             "settings it holds (no search). A link the engine refuses is refused before any job, with the engine's reasons.",
+             "settings it holds (no search: optimize makes one). To run one thing at many values use sweep, not many runs. A link the engine "
+             "refuses is refused before any job, with the engine's reasons. A job lives as long as this server: it stops when the session "
+             "ends, so wait for it (job_status with wait_s) rather than leave it.",
              _obj({"link": _LINK, "analysis": {"type": "string", "enum": ["ber", "sensitivity", "tdecq", "tdec", "jitter_transfer",
                                                                           "jitter_tolerance"]},
                    "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
@@ -1026,11 +1207,77 @@ TOOLS = (
                   ["job", "state", "analysis", "engine", "function", "link", "memory_class", "memory_why", "memory_gb", "estimate",
                    "cost_gate_minutes", "needs_accept_cost", "ahead"]),
              False, _run, idempotent=False),
+    ToolSpec("sweep", "Sweep one thing",
+             "Run one analysis at each of several values of one thing, as one job: an equalizer's setting about its best, a loss sweep over "
+             "channels, a sensitivity against fiber length, a bathtub over the sampling phase of a link with no clock recovery. vary='setting' takes a block's knob, name='<block>.<knob>' (on a reference design "
+             "give settings_from too, a finished job of it: its own search would set the receiver again); 'design_value' a value of the "
+             "design's profile by its name (its receiver is searched again at every value, unless settings_from holds it); 'option' an "
+             "option of the design (corner, length_mm, ...); 'channel' channel handles. Each point's link is kept, with its earlier edits. "
+             "(To run one point of a design's setting sweep again, sweep it: run with settings_from lays the job's settings over the link's.) get_result gives the table, a point's own warnings beside it, and plot kind='sweep' draws it. COST: "
+             "the points run one at a time, so it costs their sum: give the user the estimate first (estimate_only=true); above the server's "
+             "threshold it needs accept_cost=true. At most 64 settings, 20 of the others.",
+             _obj({"link": _LINK, "vary": {"type": "string", "enum": ["setting", "design_value", "option", "channel"]},
+                   "name": _s("What is varied: '<block>.<knob>', a design value's name or an option's; not for a channel."),
+                   "values": {"type": "array", "minItems": 2, "description": "Its values, in the order to show them, in plain JSON."},
+                   "analysis": {"type": "string", "enum": ["ber", "sensitivity", "tdecq", "tdec", "jitter_transfer", "jitter_tolerance"]},
+                   "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
+                   "settings_from": _JOB_ID, "n_symbols": {**_N_SYMBOLS, "description": "As run's, for each point."},
+                   "seed": {"type": "integer", "minimum": 0, "description": "As run's: one seed for every point."},
+                   "rin_test": {"type": "boolean", "description": "As run's."}, "pattern": _s("As run's."),
+                   "f_hz": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1, "description": "As run's."},
+                   **_COST}, ["link", "vary", "values", "analysis"]),
+             _obj({**_STARTED, "points": _arr(_obj({"value": _ANY, "link": _LINK, "warnings": _STRS}, ["value", "link", "warnings"]), "Each value's kept link.")},
+                  [*_STARTED, "points"]),
+             False, _sweep, idempotent=False),
+    ToolSpec("optimize", "Optimize a link's settings",
+             "Search a link's settings for the engine's best figure, as a job, and keep the link at the settings found: the highest slicer "
+             "margin at the target error ratio (statistical) or the fewest errors counted (time_domain). On a link of blocks give knobs, "
+             "{'<block>.<knob>': [values, ...]}: their product is searched, the rest stays as the link holds it. On a link a standard's "
+             "config sheet configured (statistical), leave knobs out to search every setting the sheet permits, or list some values of its "
+             "axes; its equalizer taps are solved at every candidate. method='grid' runs every candidate, 'bayesian' a few (n_init, then "
+             "n_iter), and its best is an estimate. Not for a reference design: run searches its receiver itself. The result's margin is no "
+             "verdict against a clause (judge_pmd reports one). COST: a sheet's full search takes some minutes; give the user "
+             "the estimate first (estimate_only=true).",
+             _obj({"link": _LINK, "knobs": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1},
+                                            "description": "{'<block>.<knob>': [values, ...]}, in plain JSON; a sheet's axes by its own names (a "
+                                            "refusal lists them)."},
+                   "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
+                   "method": {"type": "string", "enum": ["grid", "bayesian"], "description": "Default grid."},
+                   "n_init": {"type": "integer", "minimum": 1, "description": "bayesian: the candidates drawn first (default 8)."},
+                   "n_iter": {"type": "integer", "minimum": 0, "description": "bayesian: those chosen after (default 24)."},
+                   "seed": {"type": "integer", "minimum": 0, "description": "bayesian's draw, and a time-domain count's seed, the same for every "
+                            "candidate."},
+                   "n_symbols": {**_N_SYMBOLS, "description": "time_domain: the symbols counted at each candidate (default 100,000)."},
+                   "pattern": _s("time_domain: the stimulus's pattern (default random)."), **_COST}, ["link"]),
+             _obj({**_STARTED, "candidates": {"type": "integer"}}, [*_STARTED, "candidates"]),
+             False, _optimize, idempotent=False),
+    ToolSpec("judge_pmd", "Judge a PMD",
+             "A PMD's compliance report on what is under test, as a job: each requirement of its clause that a test here judges, with its "
+             "measured value, limit, margin and status, and the verdict by stated rules (pass only when every required row passes; "
+             "incomplete while one is not run). Give what you have as subject: a transmitter (a link handle), a channel (a channel handle), "
+             "the clause's reference link on its config sheet, Touchstone files of a reflection or fixture, declared values. The answer "
+             "names the tests that will run (ready) and those that lack an input (lacking), before anything starts with "
+             "estimate_only=true. describe_profile pmd/<name> gives the rows and what each test reads. Receiver tests under a calibrated "
+             "stress are not run here, so a whole PMD stays incomplete: report the rows that were judged and those that were not. A clause "
+             "whose requirement is COM keeps that row, from sheet, a long search.",
+             _obj({"pmd": _s("The PMD, pmd/<name> from list_profiles family='pmd' (pmd/802.3ck-KR)."),
+                   "pmd_class": _s("Its class, where it has classes (describe_profile gives them)."), "subject": _SUBJECT,
+                   "tests": _arr({"type": "string"}, "Only these, by a test's name (run_tdecq) or a row's (tx.tdecq). Default every one with its "
+                                 "input."),
+                   "options": {"type": "object", "additionalProperties": {"type": "object"}, "description": "More keywords of a test, in plain "
+                               "JSON: {'run_erl_check': {'renormalize': true}}; a refusal lists those it takes."}, **_COST},
+                  ["pmd", "subject"]),
+             _obj({**_STARTED, "link": {"type": ["string", "null"]}, "pmd": {"type": "string"}, "ready": _arr(_ROWS), "lacking": _arr(_ROWS)},
+                  [*_STARTED, "pmd", "ready", "lacking"]),
+             False, _judge_pmd, idempotent=False),
     ToolSpec("job_status", "A job's status",
              "Where a job is: queued (with the jobs ahead of it), running (its phase and its elapsed time against its estimate), "
-             "finished (get_result gives its figures), failed (with the reason, as a server stopped while it ran) or cancelled. The "
+             "finished (get_result gives its figures; a job that built a link gives its handle in link), failed (with the reason, as a server "
+             "stopped while it ran) or cancelled. With wait_s it waits up to that long and answers as soon as the job ends: call it so, "
+             "again and again until the job has ended, rather than poll or end your turn, since a job stops when the session ends. The "
              "engines report no progress inside a run: the phase and the time are what is known.",
-             _obj({"job": _JOB_ID}, ["job"]),
+             _obj({"job": _JOB_ID, "wait_s": {"type": "number", "minimum": 0, "maximum": WAIT_MAX_S, "description": "Wait up to this many seconds "
+                                              "for the job to end (default 0: answer at once)."}}, ["job"]),
              _obj({"job": _JOB_ID, "state": {"type": "string", "enum": ["queued", "running", "finished", "failed", "cancelled"]},
                    "phase": {"type": "string"}, "analysis": {"type": "string"}, "engine": {"type": ["string", "null"]},
                    "link": {"type": ["string", "null"]}, "memory_class": {"type": "string"}, "estimate_s": _NUM_OR_NULL,
@@ -1053,7 +1300,8 @@ TOOLS = (
              "run), the slicer margin second; a time-domain count's errors, bits and 99 % interval; the CTLE by its "
              "peaking with its g_DC beside it. With them every warning of the run, verbatim (give them to the user), the noise budget, "
              "the settings the run took, the provenance (the package's version, the link's handle and digest, the seeds, the engine's "
-             "options) and a short Python snippet that reruns it without the server. Arrays are resources "
+             "options) and a short Python snippet that reruns it without the server. A sweep gives a row per value (points); optimize the "
+             "settings and the link it found (found); judge_pmd the clause's rows (report), the whole report as resources. Arrays are resources "
              "(linkelf://job/<job>/data/<name>), plots come from plot.",
              _obj({"job": _JOB_ID}, ["job"]),
              _obj({"job": _JOB_ID, "analysis": {"type": "string"}, "engine": {"type": "string"}, "state": {"const": "finished"},
@@ -1061,7 +1309,14 @@ TOOLS = (
                    "target": _ANY, "ctle": {"type": ["object", "null"]}, "notes": _STRS, "warnings": _STRS,
                    "budget_v_rms": {"type": "object"}, "settings": {"type": "object"}, "settings_kept": {"type": "boolean"},
                    "provenance": {"type": "object"}, "snippet": {"type": "string"}, "data": _arr({"type": "object"}), "plots": _STRS,
-                   "notes_on_data": _STRS, "digest": {"type": "string"}},
+                   "notes_on_data": _STRS, "digest": {"type": "string"},
+                   "swept": {"type": "object", "description": "A sweep's: what was varied, the analysis, and each figure's unit and meaning."},
+                   "points": _arr({"type": "object"}, "A sweep's: per value its link, figures, verdict and warnings (by their place in warnings), "
+                                  "or why it did not run."),
+                   "found": {"type": "object", "description": "optimize's: the link kept at the settings found, the settings, and how many "
+                             "candidates were evaluated."},
+                   "report": {"type": "object", "description": "judge_pmd's: the verdict, the rows judged, the tests not run and what each "
+                              "lacked."}},
                   ["job", "analysis", "engine", "state", "simulated", "lead", "second", "verdict", "target", "ctle", "notes", "warnings",
                    "budget_v_rms", "settings", "settings_kept", "provenance", "snippet", "data", "plots", "notes_on_data", "digest"]),
              True, _get_result),
@@ -1085,13 +1340,16 @@ TOOLS = (
              "One plot of a finished job, as an image, drawn from the run's own data with LinkElf's plots: eye (the statistical eye's "
              "contour), bathtub (the distribution at the slicer against the target), pulse (each path's equalized pulse), budget (the "
              "noise terms at the slicer), taps (each equalizer's taps), frequency_response (the CTLE's at the run's setting, or the "
-             "clock recovery's jitter transfer). get_result lists the plots a job has.",
+             "clock recovery's jitter transfer), sweep (a sweep's leading figure against its values). get_result lists the plots a job has.",
              _obj({"job": _JOB_ID, "kind": {"type": "string", "enum": ["eye", "bathtub", "pulse", "budget", "taps",
-                                                                       "frequency_response"]}}, ["job", "kind"]),
+                                                                       "frequency_response", "sweep"]}}, ["job", "kind"]),
              _obj({"job": _JOB_ID, "kind": {"type": "string"}, "uri": {"type": "string"}, "kinds": _STRS, "bytes": {"type": "integer"}},
                   ["job", "kind", "uri", "kinds", "bytes"]),
              True, _plot),
 )
+
+#: the analysis of a job that builds a link: ``create_link`` or ``edit_link`` where the build solves a circuit at length
+BUILD = Analysis("build_link", "a link whose build solves a circuit", _execute_build)
 
 #: the tools' names, in the order of :data:`TOOLS`
 TOOL_NAMES = tuple(t.name for t in TOOLS)

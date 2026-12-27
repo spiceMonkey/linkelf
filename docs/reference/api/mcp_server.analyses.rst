@@ -13,5 +13,7 @@ linkelf.mcp_server.analyses
    memory_class
    plan
    estimate
+   engine_refusal
+   snippet_parts
    snippet
    execute

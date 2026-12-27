@@ -38,11 +38,10 @@ from linkelf.core.signal.analog.sparams import S2p
 from linkelf.engines.base import GridSearch
 from linkelf.engines.statistical.engine import StatisticalEngine
 from linkelf.engines.statistical.setup import sheet_setup
-from linkelf.engines.statistical.walk import walk
 from linkelf.profiles.catalog import catalog_profile
 from linkelf.system import ChannelFiles, configure, reference_link, run_system
-from linkelf.system.lower import lower
 from linkelf.system.rx_interference import write_channel_s4p
+from linkelf.system.sheet_run import walk_sheet_link
 
 ROWS = [("f_b", 53.125), ("f_min", 0.05), ("Delta_f", 0.01), ("L", 4), ("M", 32), ("R_0", 50), ("R_d", "[50 50]"),
         ("C_d", "[1.2e-4 1.2e-4]"), ("L_s", "[0.12 0.12]"), ("C_b", "[3e-5 3e-5]"), ("C_p", "[8.7e-5 8.7e-5]"),
@@ -78,10 +77,10 @@ neutral = run_system(conf, StatisticalEngine(), workers=1)
 print(f"no search: {neutral.values['margin_db'][0]:.3f} dB at the neutral settings, which is not the standard's figure")
 
 # %%
-# The link at the settings the run found, walked with the sheet's parameters: the distribution at the slicer the figure is read
+# The link at the settings the run found, walked with the sheet's parameters and noise: the distribution at the slicer the figure is read
 # from, the signal A_s and the noise and interference A_ni at the target, and the same figure to the bit.
 chosen = res.link
-w = walk(chosen, par=lower(chosen, workers=1).par)
+w = walk_sheet_link(chosen)
 assert w.margin_db == res.values["margin_db"][0]
 print(f"walk at the settings found: A_s {w.A_s * 1e3:.2f} mV, A_ni {w.A_ni * 1e3:.2f} mV at DER_0, "
       f"20 log10(A_s / A_ni) = {20 * np.log10(w.A_s / w.A_ni):.3f} dB")

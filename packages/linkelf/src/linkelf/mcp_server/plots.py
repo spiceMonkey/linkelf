@@ -11,7 +11,8 @@ folder; ``plot`` gives the kept image. The kinds (:data:`KINDS`):
 - ``budget``: the noise terms at the slicer (:func:`~linkelf.viz.budget.noise_budget`), where the run gives a budget;
 - ``taps``: each equalizer's taps at the run's settings (:func:`~linkelf.viz.taps.tap_weights`);
 - ``frequency_response``: the CTLE's response at the run's setting, or the clock recovery's jitter transfer
-  (:func:`~linkelf.viz.curves.frequency_response`).
+  (:func:`~linkelf.viz.curves.frequency_response`);
+- ``sweep``: a sweep's leading figure against the values swept, a bit error ratio on a logarithmic axis with its target.
 
 matplotlib is the extra ``viz``; the extra ``mcp`` installs it too, since ``plot`` is one of the server's tools. Where it is not
 installed the worker draws nothing and says so (:data:`VIZ_MISSING`), and ``plot`` refuses with the line that installs it. Nothing here
@@ -25,10 +26,12 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["KINDS", "VIZ_MISSING", "draw", "have_matplotlib"]
+__all__ = ["KINDS", "VIZ_MISSING", "draw", "draw_sweep", "have_matplotlib"]
 
 #: the plots a run may have
-KINDS = ("eye", "bathtub", "pulse", "budget", "taps", "frequency_response")
+KINDS = ("eye", "bathtub", "pulse", "budget", "taps", "frequency_response", "sweep")
+#: the figures a sweep's plot shows, the first a sweep has
+_SWEPT = ("ber", "rx_oma_at_target_dbm", "tdecq_db", "tdec_db", "bandwidth_hz", "worst_margin_db", "margin_db", "A_ni")
 #: what is said when matplotlib is not installed
 VIZ_MISSING = 'the plots need matplotlib, the "viz" extra of linkelf (the "mcp" extra brings it): ' \
               'pip install "linkelf[viz] @ git+https://github.com/spiceMonkey/linkelf#subdirectory=packages/linkelf"'
@@ -185,3 +188,52 @@ def draw(folder: Path, result, plan: dict, *, link=None, profile=None) -> tuple[
             failed.append(f"{kind}: {type(e).__name__}: {e}")
             plt.close("all")
     return drawn, ("plots not drawn: " + "; ".join(failed)) if failed else None
+
+
+def draw_sweep(folder: Path, name: str, points: list, columns: list, target=None) -> tuple[list[str], str | None]:
+    """Draw a sweep's leading figure at each value that ran into ``folder / "plots" / "sweep.png"``; ``(kinds drawn, a note)``. A count
+    with no error has no place on a logarithmic axis: it is left out of the curve and said in the title."""
+    if not have_matplotlib():
+        return [], VIZ_MISSING
+    names = [c["name"] for c in columns]
+    what = next((k for k in _SWEPT if k in names), None)
+    ran = [(pt["value"], pt["figures"].get(what)) for pt in points if "figures" in pt] if what else []
+    ran = [(x, y) for x, y in ran if isinstance(y, (int, float)) and not isinstance(y, bool)]
+    if len(ran) < 2:
+        return [], "no plot: fewer than two points have a figure to draw"
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from linkelf.viz import style
+
+    log = what == "ber"
+    drawn = [(x, y) for x, y in ran if not log or y > 0]
+    numbers = all(isinstance(x, (int, float)) and not isinstance(x, bool) for x, _ in ran)
+    out = folder / "plots"
+    out.mkdir(exist_ok=True)
+    unit = next(c["unit"] for c in columns if c["name"] == what)
+    try:
+        with style():
+            fig, ax = plt.subplots(figsize=(6.5, 4.0))
+            at = [x for x, _ in drawn] if numbers else [i for i, (_, y) in enumerate(ran) if not log or y > 0]
+            ax.plot(at, [y for _, y in drawn], marker="o")
+            if not numbers:
+                ax.set_xticks(range(len(ran)), [str(x)[:16] for x, _ in ran])
+            if log:
+                ax.set_yscale("log")
+                if isinstance(target, float) and target > 0:
+                    ax.axhline(target, linestyle="--", linewidth=1.0, color="0.4")
+                    ax.annotate(f"target {target:g}", (0.01, target), xycoords=("axes fraction", "data"), va="bottom", fontsize=8)
+            ax.set_xlabel(name)
+            ax.set_ylabel(what + (f" ({unit})" if unit else ""))
+            none = len(ran) - len(drawn)
+            ax.set_title(f"{what} against {name}, simulated" + (f" ({none} point(s) with none counted)" if none else ""))
+            fig.tight_layout()
+            fig.savefig(out / "sweep.png", dpi=_DPI)
+            plt.close(fig)
+    except Exception as e:                                            # noqa: BLE001  a plot that fails is said, the table stands
+        plt.close("all")
+        return [], f"plots not drawn: sweep: {type(e).__name__}: {e}"
+    return ["sweep"], None

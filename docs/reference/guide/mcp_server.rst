@@ -3,7 +3,7 @@ Using LinkElf from an AI assistant
 
 LinkElf has a server for the Model Context Protocol (MCP), the protocol AI assistants such as Claude Code and Claude Desktop use to
 call tools. With it an assistant can read a standard's values and a design's, load a channel's Touchstone files, build a link, change
-it, check it, run it in either engine and read the result, by calling LinkElf's own functions: every value in its answers is the
+it, check it, run it in either engine, sweep or search its settings, judge a PMD's requirements and read the result, by calling LinkElf's own functions: every value in its answers is the
 package's, and every figure a run gives is simulated from LinkElf's models. Two examples call the same tools from Python: building and
 checking a link (:ref:`sphx_glr_auto_examples_guide_plot_guide_mcp_tools.py`) and running one
 (:ref:`sphx_glr_auto_examples_guide_plot_guide_mcp_runs.py`).
@@ -104,14 +104,16 @@ of text beside its answer; a refusal says what was wrong and how to put it right
    * - Tool
      - What it does
    * - ``list_profiles``
-     - The profiles, one line each: a standard's sheet and parameter table (``sheet/802.3ck-KR``), the tests of the optical and electrical PMDs
-       (``tdecq/...``, ``stressed_rx/...``, ...) and the reference designs (``design/pam4-100g-pluggable``,
+     - The profiles, one line each: a standard's sheet and parameter table (``sheet/802.3ck-KR``), a PMD's list of requirements
+       (``pmd/802.3ck-KR``), the tests of the optical and electrical PMDs (``tdecq/...``, ``stressed_rx/...``, ...) and the reference designs (``design/pam4-100g-pluggable``,
        ``design/pam4-200g-siph-pluggable``, ``design/nrz-200g-mrm-cpo``). An id is ``<family>/<name>``.
    * - ``describe_profile``
      - A profile's values, units, limits and sources. A sheet profile's values come from its config sheet (``sheet=``); without one,
        its clause's parameter table and pass threshold. A design says what it is judged by: for the optical designs the bit
        error ratio, the receiver sensitivity (OMA at the target), the power margin and TDECQ (TDEC for the NRZ micro-ring
-       design), and the slicer margin second.
+       design), and the slicer margin second. A PMD gives each requirement with the test that judges it and what the test reads. A
+       long profile (the micro-ring design's 288 parameters) is given without its sources; ``parameters`` names those to give whole,
+       and the profile's resource holds all of it.
    * - ``list_block_types``, ``describe_block_type``
      - The blocks a link is built from, each with its knobs, its fields (unit, default, range and meaning, from its page of this
        manual), its views and the signals it takes and gives.
@@ -125,7 +127,9 @@ of text beside its answer; a refusal says what was wrong and how to put it right
        :func:`~linkelf.system.build.build_link` takes), or blocks in signal order (``from="blocks"``). A design's value ending
        ``_sparams`` gives a piece of its electrical chain its Touchstone files, each inside an allowed folder
        (:doc:`sparameter_sections`). The micro-ring design's 3D crossing is ``design_values`` ``{"integration": "3d"}``, which
-       brings its own driver edge, 10 ps, unless ``driver_edge_s`` is given with it.
+       brings its own driver edge, 10 ps, unless ``driver_edge_s`` is given with it. Where its receive front end has to be solved
+       first (``rx_front_stale`` set to ``solve`` at changed rows, say), the link is built as a job of several minutes: the answer
+       holds the job, and ``job_status`` gives the link's handle when it has finished.
    * - ``describe_link``
      - A link's blocks on each path with their settings and stages, its routes, its edits and its profile.
    * - ``edit_link``
@@ -138,8 +142,16 @@ of text beside its answer; a refusal says what was wrong and how to put it right
    * - ``run``
      - One analysis of a link in one engine, as a job: it returns at once with the job's id, its estimate and its memory class
        (below, "Running a link").
+   * - ``sweep``
+     - One analysis at each of a list of values of one thing, as one job (below, "Sweeping one thing").
+   * - ``optimize``
+     - A search of a link's settings for the engine's best figure, which keeps the link it finds (below, "Searching a link's
+       settings").
+   * - ``judge_pmd``
+     - A PMD's compliance report on what is under test (below, "Judging a PMD").
    * - ``job_status``, ``cancel_job``
-     - Where a job is (queued, running with its phase and its time against its estimate, finished, failed or cancelled); stop it.
+     - Where a job is (queued, running with its phase and its time against its estimate, finished, failed or cancelled), waiting up
+       to ``wait_s`` seconds (50 at most) for it to end; stop it.
    * - ``get_result``
      - A finished job's figures in the terms its field reads, its warnings, its noise budget and settings, its provenance and the
        Python that reruns it (below, "Results").
@@ -149,8 +161,33 @@ of text beside its answer; a refusal says what was wrong and how to put it right
      - One of a result's plots, as an image.
 
 The server also gives each profile's table (``linkelf://profile/<family>/<name>``) and each block type's page of this manual
-(``linkelf://block/<type>``) as resources, and a finished job's summary, arrays and plots (``linkelf://job/<job>/result``,
-``.../data/<name>``, ``.../plot/<kind>``).
+(``linkelf://block/<type>``) as resources, the pages of this user guide with their examples' code (``linkelf://guide/<page>``), and a
+finished job's summary, arrays and plots (``linkelf://job/<job>/result``, ``.../data/<name>``, ``.../plot/<kind>``).
+
+The prompts
+-----------
+
+A prompt is a workflow you start by name in a client that shows them (Claude Code lists them as slash commands); it tells the
+assistant which tools to call, what to ask you and how to report (:doc:`/api/mcp_server.prompts`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Prompt
+     - What it does
+   * - ``judge_channel``
+     - A channel's files against a PMD's channel rows: its loss, its ERL and, with the clause's config sheet, the clause's own
+       channel row.
+   * - ``design_receiver``
+     - A link's receiver settings searched, the settings found read in the other engine, and what limits the link.
+   * - ``compare_engines``
+     - Both engines on a linear link at the same settings, and whether the count's interval holds the statistical figure.
+   * - ``optical_margin``
+     - An optical design's receiver sensitivity and power margin with its transmitter's test, at the design point or over a
+       condition.
+   * - ``bathtub``
+     - How far the sampling phase and the slicer's level may move before the bit error ratio passes a target, with the plots.
 
 Running a link
 --------------
@@ -168,8 +205,8 @@ the result is that function's, to the bit:
    * - ``ber``
      - statistical
      - :func:`~linkelf.system.run.run_system` on a design's link, which searches its receiver's settings first as its profile says;
-       on a link of blocks, or one a standard's config sheet configured, the engine's own run at the settings the link holds (its
-       walk), with :func:`~linkelf.system.link_analysis.walk_ber` for a link of two, four or eight levels. A link with a curve that is not linear
+       on a link of blocks the engine's own run at the settings the link holds (its walk), and on one a standard's config sheet
+       configured the same with the sheet's transmitter and receiver noise (:func:`~linkelf.system.sheet_run.run_sheet_link`), with :func:`~linkelf.system.link_analysis.walk_ber` for a link of two, four or eight levels. A link with a curve that is not linear
        (the four optical designs, an optical link of blocks) is refused, naming its curved blocks: it runs in the time domain.
    * - ``ber``
      - time_domain
@@ -206,9 +243,64 @@ one time-domain run's search found into another run. A link an engine would refu
 with the engine's own reasons, as ``check_link`` gives them. ``estimate_only`` gives the estimate and the memory class and starts
 nothing.
 
-A config sheet is an input: the link it configures runs the same analyses as any link, at its settings. No result is a COM figure,
-and no verdict is given against a clause's COM requirement; COM is the benchmark LinkElf's engines are checked against
-(:doc:`/introduction`).
+A config sheet is an input: the link it configures runs the same analyses as any link, at its settings, and the result says that no
+search was made (``optimize`` makes one). No result of ``run``, ``sweep`` or ``optimize`` is a COM figure or a verdict against a
+clause's COM requirement; COM is the benchmark LinkElf's engines are checked against (:doc:`/introduction`). A clause that sets its
+channel's requirement in COM keeps that row in its compliance report, as :doc:`judge_pmd` describes.
+
+Sweeping one thing
+------------------
+
+``sweep`` runs one of ``run``'s analyses at each of several values of one thing, one point at a time, in one job
+(:doc:`/api/mcp_server.sweeps`). ``vary`` says what the values are:
+
+- ``setting``: a block's knob, ``name`` its ``<block>.<knob>``. A reference design's run searches its receiver, and would set the
+  swept setting again, so there ``settings_from`` names a finished job of the design and the value is laid over its settings. The
+  sampler's ``phase_samples`` gives a timing bathtub on a link with no clock recovery; where a loop times the sampler the run samples
+  at its lock, whatever phase the block holds, so that sweep is refused, and the run's own eye width is the opening;
+- ``design_value``: a value of the design's profile, a fiber's length say, the design built again at each; its receiver is searched
+  again at each too, unless ``settings_from`` holds it;
+- ``option``: what the design's builder takes, its corner or the NRZ link's ``length_mm``;
+- ``channel``: channel handles, for a loss sweep of a standard's reference link.
+
+Each value's link is kept, so any point can be described, edited or run alone. (``run`` with ``settings_from`` lays the job's settings
+over the link's, so a single point of a design's setting sweep is run again by a sweep, not by ``run``.) The result is a table
+(also a CSV resource) and a plot (``plot`` with ``kind`` ``sweep``); a point's warnings stand beside it, and a point the package
+refuses keeps its reason while the others run. The estimate is the points' own, added up, so a sweep meets the cost gate as a whole.
+One sweep takes at most 64 settings, or 20 of anything that builds a link again.
+
+Searching a link's settings
+---------------------------
+
+``optimize`` searches settings for the engine's own figure, the slicer margin at the target error ratio in the statistical engine or
+the fewest errors counted in the time domain, with :func:`~linkelf.system.run.run_system` and :class:`~linkelf.engines.base.GridSearch`
+(every candidate) or :class:`~linkelf.engines.base.BayesianSearch` (a few, chosen as it goes: an estimate, and labelled one;
+:doc:`/api/mcp_server.searches`):
+
+- on a link of blocks, the product of the ``knobs`` listed, the other settings as the link holds them;
+- on a link a standard's config sheet configured, every setting its sheet permits, or some values of some of the sheet's own axes. The
+  equalizer taps are solved at each candidate, and the best is by the sheet's figure of merit for each package case. A run of the
+  link it keeps gives the search's margin (within some thousandths of a dB with crosstalk). A whole sheet is
+  hundreds of thousands of candidates and takes some minutes.
+
+It keeps the link at the settings found and gives its handle, so the same link can be run in the time domain, checked or edited. A
+reference design is not searched here: its own run searches its receiver as its profile says, and ``sweep`` varies its values.
+
+Judging a PMD
+-------------
+
+``judge_pmd`` gives a PMD's compliance report (:doc:`judge_pmd`) on what you name as ``subject``: a transmitter's link, a channel handle,
+the clause's reference link on its config sheet, Touchstone files of a reflection or a test fixture, a fiber optic channel's elements,
+and declared values such as signaling rates and reflectances (:doc:`/api/mcp_server.judging`). It runs each test the PMD's list names
+that has its input, and the report is :func:`~linkelf.system.compliance.check_compliance`'s on those tests: each row's measured value,
+limit, margin and status, and the verdict. The whole report is a resource, as JSON and as a page.
+
+- Before anything starts (``estimate_only``) it says which tests will run and what each of the others lacks.
+- A test that refuses its input is left out with its reason, and the rest are reported.
+- The receiver tests under a calibrated stress are not run by the server: their rows stay *not run*, so a whole PMD stays
+  *incomplete*. The package's own functions run them (:doc:`judge_pmd`).
+- A clause whose channel requirement is COM keeps that row, labelled as the clause labels it, where the subject gives that clause's
+  own sheet on its reference link, its structure as made (another clause's sheet, or an edited link, is not taken); it searches every setting the sheet permits, some seven minutes for an 802.3ck KR sheet.
 
 Jobs
 ----
@@ -217,7 +309,8 @@ Each run is a job, in a worker process of its own, so a run never holds the serv
 analysis, link, arguments, memory class, estimate, state, process, start and end), so it outlives the call and a restart of the
 server: a server that starts again keeps the results of the jobs that finished and marks failed, with the reason, the jobs that were
 queued or running when it stopped (a worker still running is stopped first). A server that stops, its client closing it, stops its
-running jobs the same way.
+running jobs the same way: a job lives as long as the session, so an assistant waits for it (``job_status`` with ``wait_s``) before it
+answers.
 
 Each run has a memory class. **Heavy** (9.5 GB taken): a time-domain count of more than 8 million symbols, whose memory grows with
 its length; on the micro-ring link every ``ber``, ``sensitivity`` and ``jitter_transfer`` (its run with its receiver's search held
@@ -225,7 +318,10 @@ its length; on the micro-ring link every ``ber``, ``sensitivity`` and ``jitter_t
 receivers' searches and their sensitivity (on that machine, called directly, the optical NRZ reference link's run held 0.71 GB, the
 100G PAM4 pluggable's 1.13 GB and the 200G silicon-photonics pluggable's 1.47 GB), the electrical NRZ reference link's runs, a walk
 through the pulse or of a sheet's link, TDECQ, the micro-ring transmitter's TDEC at up to 64 samples per UI, its
-profile's grid (2 GB), and the NRZ reference links' jitter sweeps. The queue starts jobs in the order they were asked for, each when its class fits: one heavy job at a time, at most three light ones, and
+profile's grid (2 GB), and the NRZ reference links' jitter sweeps. A sweep is in the class of its points, which run one at a time. A
+search of every setting of an 802.3ck KR sheet held 1.2 GB and is light; a compliance report that runs a transmitter in more than one
+test is heavy (2.6 GB for the 100G PAM4 pluggable's). A ``tdec`` whose grid would hold more than a heavy job, above 304 samples per UI with the
+test's reflector, is refused before it starts. The queue starts jobs in the order they were asked for, each when its class fits: one heavy job at a time, at most three light ones, and
 the running classes within ``--memory-gb``. A light job does not overtake a heavy one that waits for memory. Each job is held to its
 class: one whose processes hold more memory than its class is stopped, and fails with what it held. ``cancel_job`` stops a job's worker
 and every process it started (an engine's pool workers among them).
@@ -250,8 +346,11 @@ Results
 - an optical link: the bit error ratio against the target, the received OMA, and with ``sensitivity`` the receiver sensitivity (OMA
   at the target) and the power margin; TDECQ, or TDEC, is the transmitter's own run; the slicer margin comes second;
 - a transmitter's TDEC: each figure with its row's limit and whether it is met (``limits``), the rows not met named in the verdict;
+- a sweep: a row of these per value, with the plot of the first;
+- a search: the figure at the settings found, the settings, and the kept link's handle (``found``);
+- a PMD's report: its verdict and the rows its tests judged (``report``), with what was not run and why;
 - a link of blocks or a sheet's link at its settings: its bit error ratio where the walk gives one, the signal's and the noise's
-  amplitudes at the decision second;
+  amplitudes at the decision second, and on a sheet's link the slicer margin with them;
 - a time-domain count: its errors, its bits, its ratio and its 99 % interval;
 - the CTLE by its peaking, with its g_DC beside it.
 
@@ -289,5 +388,5 @@ A file changed since a link was made, or one outside the folders the server was 
 again, with what to do. Only a standard's reference link, its structure as made (no bypass, insertion, removal or replacement), is
 a compliance claim; anything else is a design.
 
-What a client sees (each tool's name, description, schemas and annotations, the resource templates and the instructions) is recorded
+What a client sees (each tool's name, description, schemas and annotations, the resource templates, the prompts and the instructions) is recorded
 with the package, and a change to it is deliberate, as a change to the engines' API is.

@@ -327,6 +327,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/system.eye_opening
    api/system.functional_test
    api/system.lower
+   api/system.sheet_run
    api/system.optical_channel
    api/system.optical_tx
    api/system.reference
@@ -372,12 +373,16 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/mcp_server.checks
    api/mcp_server.cli
    api/mcp_server.jobs
+   api/mcp_server.judging
    api/mcp_server.library
    api/mcp_server.plots
+   api/mcp_server.prompts
    api/mcp_server.resources
    api/mcp_server.results
+   api/mcp_server.searches
    api/mcp_server.server
    api/mcp_server.store
+   api/mcp_server.sweeps
    api/mcp_server.tools
    api/mcp_server.views
 

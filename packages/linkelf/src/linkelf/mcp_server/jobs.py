@@ -585,7 +585,7 @@ class JobQueue:
                               "when it is asked again with accept_cost=true; tell the user first")
         if estimate.seconds > gate * 60.0:
             raise CostRefused(f"this run is estimated at {estimate.seconds / 60.0:.1f} min ({estimate.basis}), above the server's "
-                              f"threshold of {gate:g} min: ask the user, then call run again with accept_cost=true to start it")
+                              f"threshold of {gate:g} min: ask the user, then call again with accept_cost=true to start it")
 
     def submit(self, analysis: Analysis, *, arguments: dict, memory_class: str, estimate: Estimate, accept_cost: bool = False,
                engine: str | None = None, link: str | None = None, link_digest: str | None = None, plan: dict | None = None,

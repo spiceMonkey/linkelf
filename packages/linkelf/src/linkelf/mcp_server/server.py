@@ -1,7 +1,7 @@
-"""The tools and resources on the Model Context Protocol, over stdio.
+"""The tools, resources and prompts on the Model Context Protocol, over stdio.
 
-:func:`build_server` puts :data:`~linkelf.mcp_server.tools.TOOLS` and the resources of :mod:`linkelf.mcp_server.resources` on the
-MCP Python SDK's low-level server (``mcp.server.lowlevel.Server``, its constructor-based handlers), which serves the protocol's
+:func:`build_server` puts :data:`~linkelf.mcp_server.tools.TOOLS`, the resources of :mod:`linkelf.mcp_server.resources` and the prompts
+of :mod:`linkelf.mcp_server.prompts` on the MCP Python SDK's low-level server (``mcp.server.lowlevel.Server``, its constructor-based handlers), which serves the protocol's
 revision 2026-07-28 (stateless: no session) and the handshake of the revisions before it. The low-level server is used rather than
 ``MCPServer``, whose decorators derive each tool's schemas from Python type hints: here each tool's schemas are written out
 (:mod:`~linkelf.mcp_server.tools`), so what a client sees does not move with the SDK's schema generator, and the tools need no SDK to
@@ -51,7 +51,7 @@ def _linkelf_version() -> str:
 
 
 def build_server(workspace: Workspace, settings=None):
-    """The MCP server of ``workspace``: the tools, the resources and the instructions on the SDK's low-level server.
+    """The MCP server of ``workspace``: the tools, the resources, the prompts and the instructions on the SDK's low-level server.
 
     Parameters
     ----------
@@ -80,6 +80,7 @@ def build_server(workspace: Workspace, settings=None):
     from linkelf.mcp_server.library import ToolError
     from linkelf.mcp_server.store import StoreError
     from linkelf.mcp_server.resources import INSTRUCTIONS, RESOURCE_TEMPLATES, list_resources, read_resource
+    from linkelf.mcp_server.prompts import PROMPTS, get_prompt
     from linkelf.mcp_server.tools import TOOLS, call_tool
 
     queue_for(workspace, settings)
@@ -135,10 +136,23 @@ def build_server(workspace: Workspace, settings=None):
             T.BlobResourceContents(uri=c["uri"], mime_type=c["mimeType"], blob=c["blob"]) if "blob" in c else
             T.TextResourceContents(uri=c["uri"], mime_type=c["mimeType"], text=c["text"]) for c in contents])
 
+    async def on_list_prompts(ctx, params):
+        return T.ListPromptsResult(prompts=[
+            T.Prompt(name=p.name, title=p.title, description=p.description,
+                     arguments=[T.PromptArgument(name=n, description=d, required=r) for n, d, r in p.arguments]) for p in PROMPTS])
+
+    async def on_get_prompt(ctx, params):
+        try:
+            spec, text = get_prompt(params.name, dict(params.arguments or {}))
+        except ToolError as e:
+            raise MCPError(T.INVALID_PARAMS, str(e)) from None
+        return T.GetPromptResult(description=spec.description, messages=[T.PromptMessage(role="user", content=T.TextContent(text=text))])
+
     server = Server(SERVER_NAME, version=_linkelf_version(), title="LinkElf", instructions=INSTRUCTIONS,
                     description="Simulated high-speed links of IEEE 802.3: profiles, blocks, channels and links, kept as handles",
                     on_list_tools=on_list_tools, on_call_tool=on_call_tool, on_list_resources=on_list_resources,
-                    on_list_resource_templates=on_list_resource_templates, on_read_resource=on_read_resource)
+                    on_list_resource_templates=on_list_resource_templates, on_read_resource=on_read_resource,
+                    on_list_prompts=on_list_prompts, on_get_prompt=on_get_prompt)
     server.middleware[:] = [m for m in server.middleware if type(m).__name__ != "OpenTelemetryMiddleware"]
     return server
 

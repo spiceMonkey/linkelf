@@ -355,6 +355,9 @@ def mlse_gain(par, b, A_s, A_ni, pdf, cdf, psd, *, quirks=None, ns=None, switche
     sequence is so large that -P_an^-1(DER_MLSD) is not positive (a noise far above A_s, as a receiver calibration's passes meet
     with ``mlse_whatever_der``), the logarithm has no value and COM is COM_DFE (``delta_com`` 0; ``delta_com_calc`` keeps the NaN).
 
+    With no tap in ``b`` (a DFE as built, before a search sets it) there is nothing for the sequence to undo and it decides as the slicer
+    does: COM is COM_DFE.
+
     Returns a record with ``COM`` (with the gain), ``COM_DFE`` (without it: COM_DFE of (178A-49)), ``delta_com``,
     ``DER_DFE``, ``DER_MLSE``, ``DER_MLSE_trunc``, ``g_an`` and the scaled ``PDF`` / ``CDF``.
     """
@@ -362,7 +365,13 @@ def mlse_gain(par, b, A_s, A_ni, pdf, cdf, psd, *, quirks=None, ns=None, switche
     a178 = annex178a(par) if switches is None else switches
     snap, ends = q.conv_grid_snap, q.stretch_overwrite_ends
     L = par.signal.n_levels
-    b1 = float(np.atleast_1d(b)[0])
+    taps = np.atleast_1d(b)
+    if not taps.size:
+        com = 20 * np.log10(A_s / A_ni)
+        der_dfe = _cdf_at(A_s, pdf, cdf, q)
+        return Rec(CDF=cdf, PDF=pdf, DER_MLSE_trunc=der_dfe, Q_budget_adj=0, COM_DFE=com, DER_MLSE=np.nan, DER_DFE=der_dfe, COM=com, delta_com=0,
+                   delta_com_calc=0, g_an=0.0)
+    b1 = float(taps[0])
     if a178.mlse_added_gaussian_noise:
         if ns is None:
             raise ValueError("mlse_added_gaussian_noise needs the budget of COM_DFE (ns)")

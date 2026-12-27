@@ -1405,6 +1405,26 @@ def _front_point(p: Profile) -> dict:
     return rx_front_at_values(p)
 
 
+def _solves(p: Profile, part: str = "link") -> str:
+    """Why building ``part`` at the profile solves the receive front end's group (:func:`rx_front_codesign`, minutes), in words; empty
+    where the build takes stored sizes, builds no receive front, has the solve in this process's memory already, or refuses
+    (:func:`_front_point`'s own rules, read and not run)."""
+    if part != "link" or _integration(p) == "recorded" or _choice(p, "tia_build", TIA_BUILDS, "codesigned") != "codesigned":
+        return ""
+    if ("solve", _profile_key(p), True, None, repr([])) in _CODESIGN_CACHE:              # rx_front_codesign's key at its defaults
+        return ""
+    stored = p.value("rx_front_values")
+    values = None if stored is None else stored.get(_integration(p))
+    if values is None:
+        return f"the profile holds no receive front end sizes for the {_integration(p)} integration, so the build solves them"
+    if not _values_fit(p, values):
+        return "the profile's receive front end has other free sizes than the stored ones, so the build solves them"
+    changed = rx_front_stale_rows(p)
+    if changed and _stale_rule(p) == "solve":
+        return f"rx_front_stale is 'solve' and {', '.join(changed)} changed, so the build solves the receive front end's sizes again"
+    return ""
+
+
 #: what a build does where the rows the receive group reads differ from those ``rx_front_values`` were found at
 STALE_RULES = ("refuse", "solve", "keep")
 
@@ -3598,4 +3618,4 @@ BUILDER = Builder("mrm_cpo_nrz", _build, corners=tuple(CORNERS), parts=("link", 
                             "transmitter": {"samples_per_ui": None, "tx_jitter": True, "laser_noise": True, "thermal": False,
                                             "reflections": True, "rin_test": False}},
                   run=_run, run_options=("stimulus", "n_symbols", "settle_ui", "seed"), settings=_found, count_at_power=_count_at_power,
-                  tdec_profile=_OCI_NAME)
+                  tdec_profile=_OCI_NAME, solves=_solves)

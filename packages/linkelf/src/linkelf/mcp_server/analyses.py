@@ -15,16 +15,17 @@ analyses as any link, at its settings, and no result is a COM figure or a verdic
    * - ``ber``
      - statistical
      - :func:`~linkelf.system.run.run_system` on the electrical NRZ reference link (its profile's own receiver search first, unless
-       ``settings_from`` names a run's settings, :class:`~linkelf.engines.base.NoSearch`); on a link of blocks or a link a standard's
-       sheet configured, the engine's own run at the link's settings, :meth:`StatisticalEngine.run
-       <linkelf.engines.statistical.engine.StatisticalEngine.run>` on the configured link (the walk; never a sheet's search), and on a
-       linear link of equally spaced levels :func:`~linkelf.system.link_analysis.walk_ber` of its walk. The statistical engine judges linear
+       ``settings_from`` names a run's settings, :class:`~linkelf.engines.base.NoSearch`); on a link of blocks the
+       engine's own run at the link's settings, :meth:`StatisticalEngine.run
+       <linkelf.engines.statistical.engine.StatisticalEngine.run>` on the configured link (the walk), and on a link a standard's sheet
+       configured :func:`~linkelf.system.sheet_run.run_sheet_link`, the same with the sheet's own noise (never a sheet's search); on a
+       linear link of equally spaced levels :func:`~linkelf.system.link_analysis.walk_ber` of the walk too. The statistical engine judges linear
        links: a link with a curve that is not linear, every optical design's among them, runs in the time domain
    * - ``ber``
      - time_domain
      - :func:`~linkelf.system.run.run_system` with the time-domain engine: errors counted over ``n_symbols``, with their 99 %
        interval (an optical design's receiver search counts its candidates first); with a :class:`~linkelf.core.types.Stimulus` on a
-       link of blocks or a sheet's link
+       link of blocks, or on a sheet's link through :func:`~linkelf.system.sheet_run.run_sheet_link`
    * - ``sensitivity``
      - time_domain
      - :func:`~linkelf.system.link_analysis.optical_sensitivity` on the optical designs' links: the receiver sensitivity (OMA at the
@@ -57,8 +58,8 @@ time-domain runs (each count one at a time, its receiver's search and its sensit
 reference link's run with its search, its loop's S-curve and its count held :data:`NRZ_OPTICAL_PEAK_GB` GB called directly, light),
 TDECQ 0.6 GB (the silicon-photonics pluggable's 0.7 GB), TDEC :data:`MRM_TX_PEAK_GB` GB on its profile's grid,
 and the NRZ reference links' jitter sweeps, which run one count or one walk at a time. The queue
-holds each job to its class (:mod:`~linkelf.mcp_server.jobs`). No analysis runs a search over every point a sheet permits
-(:class:`~linkelf.engines.base.GridSearch` evaluates them all at once, beyond a heavy job on a sheet's link).
+holds each job to its class (:mod:`~linkelf.mcp_server.jobs`). No analysis here searches the settings a sheet permits:
+``optimize`` does (:mod:`~linkelf.mcp_server.searches`).
 
 **Estimates** (:func:`estimate`): first the timings measured on this machine and kept in the workspace, the median of the last runs
 of the same key (the analysis, the engine, the link's kind and model, whether it searches, the symbols or frequencies it runs);
@@ -71,16 +72,17 @@ measured runs too.
 **The snippet** (:func:`snippet`) is the Python that reruns a job without the server: it reads the link's spec from the workspace,
 makes the profile again and calls the same function with the same arguments. The worker runs exactly that text, so a result and its
 snippet cannot part; every value written into it is a number, a name the tool's schema allows, or a path the server resolved.
+:func:`snippet_parts` gives its pieces, which a sweep (:mod:`~linkelf.mcp_server.sweeps`) puts in a function of its points.
 """
 
 from __future__ import annotations
 
 from linkelf.mcp_server import library as L
-from linkelf.mcp_server.jobs import Analysis, Estimate
+from linkelf.mcp_server.jobs import MEMORY_GB, Analysis, Estimate
 from linkelf.mcp_server.library import ToolError
 
-__all__ = ["ANALYSES", "ENGINES", "KINDS", "TD_HEAVY_SYMBOLS", "TIMINGS", "link_kind", "memory_class", "plan", "estimate", "snippet",
-           "execute", "ANALYSIS"]
+__all__ = ["ANALYSES", "ENGINES", "KINDS", "TD_HEAVY_SYMBOLS", "TIMINGS", "link_kind", "memory_class", "plan", "estimate",
+           "engine_refusal", "snippet_parts", "snippet", "execute", "ANALYSIS"]
 
 #: the analyses ``run`` takes, with the engines each runs in
 ANALYSES = {"ber": ("statistical", "time_domain"), "sensitivity": ("time_domain",),
@@ -125,8 +127,10 @@ _TD_DEFAULT_SYMBOLS = 1_000_000
 #: settings given, one walk at the found settings by model (``quiet``: the transmitter's jitter and the laser's noise off), a
 #: time-domain count per million symbols, the sensitivity search's trials, TDECQ, and the walks' jitter sweeps
 TIMINGS = {
-    "nrz": {"search_s": 59.9, "walk_s": {"model": 0.7}, "td_s_per_msym": {"model": 8.2},
-            "jitter_transfer_s": {"statistical": 0.7}, "jitter_tolerance_s_per_f": {"statistical": 23.5}},
+    # a link a standard's sheet configured, at its settings: the 802.3ck KR link of a recorded channel with four crosstalk paths
+    "reference": {"walk_s": {"model": 4.2}, "td_s_per_msym": {"model": 4.5}},
+    "nrz": {"search_s": 272.9, "walk_s": {"model": 3.7}, "td_s_per_msym": {"model": 8.6},
+            "jitter_transfer_s": {"statistical": 1.5}, "jitter_tolerance_s_per_f": {"statistical": 632.0}},
     # the optical designs in the time domain at 32 samples per UI: their receiver's search counted at a stressed
     # point, a count per million symbols at the design point, and the sensitivity's counted trials; the optical NRZ link's search
     # includes its loop's S-curve and the extrapolation to its target (383 s and 75 s), which its every run makes, and its
@@ -144,7 +148,7 @@ TIMINGS = {
     "mrm_tx": {"tdec_s": 37.3, "rin_test_s": 205.1},
 }
 #: where an entry of :data:`TIMINGS` does not come from a run measured when this version was built, what it comes from
-TIMING_NOTES: dict = {}
+TIMING_NOTES: dict = {"reference.walk_s": "a sheet's link with four crosstalk paths; more paths or a finer sheet take longer"}
 #: the jitter sweeps' frequencies by default (:func:`~linkelf.system.link_analysis.link_jitter_tolerance`: seven)
 _JTOL_DEFAULT_F = 7
 #: a worker's own time, seconds: its start, its imports and its result written, measured on a link of three blocks (a workspace's
@@ -291,12 +295,37 @@ def plan(ws, entry: dict, link, analysis: str, engine: str, args: dict, settings
     if analysis == "tdec":
         a["rin_test"] = True if args.get("rin_test") is None else bool(args["rin_test"])
         p["samples_per_ui"] = int(next(b.timebase.samples_per_ui for b in link.blocks.values() if getattr(b, "timebase", None) is not None))
+        held, most = _tdec_gb(p), MEMORY_GB["heavy"]
+        if held > most:
+            grid = int(most * TDEC_SAMPLES_PER_UI / _tdec_gb({**p, "samples_per_ui": TDEC_SAMPLES_PER_UI}))
+            raise ToolError(f"tdec at {p['samples_per_ui']} samples per UI would hold some {held:.3g} GB, more than a heavy job's {most:g} "
+                            f"GB: build the transmitter at {grid} samples per UI or fewer (options {{'samples_per_ui': ...}}); its "
+                            f"profile's grid is {TDEC_SAMPLES_PER_UI}")
         if args.get("seed") is not None:
             a["seed"] = int(args["seed"])
     if analysis in ("jitter_transfer", "jitter_tolerance") and args.get("f_hz") is not None:
         a["f_hz"] = [float(f) for f in args["f_hz"]]
     p["function"] = _function(analysis, kind, engine)
     return p
+
+
+def engine_refusal(ws, record: dict, link, engine: str) -> str:
+    """Why a run of a kept link in ``engine`` would be refused, in the package's words, read before any job; empty: it would run."""
+    from linkelf.mcp_server.checks import engine_checks
+
+    (conf, problems, _), _ = L.captured(L.configured, ws, record, link)
+    if conf is None:
+        return f"the link cannot be configured with its profile: {'; '.join(problems)} (check_link gives every reason)"
+    if engine == "statistical" and conf.reference_options:           # a sheet's link runs at its settings: the walk's refusals
+        from linkelf.engines.statistical.walk import walk_refusal
+
+        why, _ = L.captured(walk_refusal, conf)
+        problems = [why] if why else []
+    else:
+        check, _ = L.captured(engine_checks, conf, (engine,))
+        problems = [] if check[engine]["runs"] else check[engine]["problems"]
+    return (f"the {engine.replace('_', '-')} engine refuses this link: {'; '.join(problems)} (check_link gives every reason)" if problems
+            else "")
 
 
 def _same_design(ws, job: dict, record: dict) -> bool:
@@ -321,7 +350,9 @@ def _walk_gives_ber(link, kind) -> bool:
 
 
 def _function(analysis: str, kind: str, engine: str = "statistical") -> str:
-    if kind in ("blocks", "reference"):
+    if kind == "reference":
+        return "linkelf.system.sheet_run.run_sheet_link"
+    if kind == "blocks":
         return ("linkelf.engines.statistical.engine.StatisticalEngine.run" if engine == "statistical" else
                 "linkelf.system.run_system")
     return {"tdecq": "linkelf.system.run_tdecq", "tdec": "linkelf.system.run_tdec", "jitter_transfer": "linkelf.system.link_jitter_transfer",
@@ -330,6 +361,11 @@ def _function(analysis: str, kind: str, engine: str = "statistical") -> str:
 
 
 # ------------------------------------------------------------------ memory class
+
+def _tdec_gb(p: dict) -> float:
+    """The memory ``tdec`` holds on a planned job's grid, GB: what was measured, in proportion to the grid."""
+    return (MRM_TX_PEAK_GB if p["arguments"]["rin_test"] else MRM_TX_BARE_PEAK_GB) * p["samples_per_ui"] / TDEC_SAMPLES_PER_UI
+
 
 def memory_class(p: dict) -> tuple[str, str]:
     """``(class, why)`` of a planned job (module notes)."""
@@ -342,8 +378,7 @@ def memory_class(p: dict) -> tuple[str, str]:
                          "3 GB: one count at a time")
     if analysis == "tdec":
         grid = p["samples_per_ui"]
-        held = (MRM_TX_PEAK_GB if p["arguments"]["rin_test"] else MRM_TX_BARE_PEAK_GB) * grid / TDEC_SAMPLES_PER_UI
-        why = f"TDEC of a transmitter at {grid} samples per UI holds some {held:.3g} GB"
+        why = f"TDEC of a transmitter at {grid} samples per UI holds some {_tdec_gb(p):.3g} GB"
         return ("heavy", why + f", more than {TDEC_SAMPLES_PER_UI} samples per UI") if grid > TDEC_SAMPLES_PER_UI else ("light", why)
     return "light", {"reference": "one walk of a sheet's link at its settings (the 802.3ck KR link of a recorded channel held 2.5 GB)",
                      "nrz": "the NRZ reference link's runs held under 0.4 GB",
@@ -404,6 +439,8 @@ def _table(p: dict, record: dict) -> tuple[float | None, str]:
         if analysis == "ber" and engine == "statistical":
             take("walk_s", "one walk")
         elif analysis == "ber":
+            if p["kind"] == "reference":
+                take("walk_s", "the walk its sheet's noise is read from")
             take("td_s_per_msym", "the count", a["n_symbols"] / 1e6, " per million symbols")
         elif analysis == "sensitivity":
             take("td_s_per_msym", "the design point's count", _TD_DEFAULT_SYMBOLS / 1e6, " per million symbols")
@@ -477,17 +514,16 @@ def _engine_line(engine: str) -> tuple[str, str]:
     return "from linkelf.engines.timedomain import TimeDomainEngine", "TimeDomainEngine()"
 
 
-def snippet(ws, p: dict, record: dict, workers: int) -> str:
-    """The Python that reruns the planned job without the server (module notes); it leaves its result in ``result``, and on a
-    linear link run at its settings the walk's bit error ratio in ``ber``, after a sensitivity of a design that names a
-    TDEC profile its standing against that profile's limit in ``standing``. ``workers`` is the queue's worker count, which
-    no analysis's call takes today."""
+def snippet_parts(ws, p: dict, record: dict, *, kept: str | None = None, over: str = "") -> tuple[list, list]:
+    """``(imports, body)``: the lines of a planned job's snippet. ``kept`` is the expression that reads the link's record (default: its
+    file's own path), ``over`` one that gives settings laid over those a job's ``settings_from`` gave (a sweep's value)."""
     kind, analysis, engine, a = p["kind"], p["analysis"], p["engine"], p["arguments"]
     fn = p["function"].rpartition(".")[2]
     imports = ["import json", "from pathlib import Path", "", "from linkelf.blocks import Link", "from linkelf.blocks.spec import decode"]
     eng_import, eng = _engine_line(engine)
     imports.append(eng_import)
-    body = [f"kept = json.loads(Path({str(ws.root / 'links' / (p['link'] + '.json'))!r}).read_text(encoding='ascii'))['record']",
+    path = f"Path({str(ws.root / 'links' / (p['link'] + '.json'))!r})" if kept is None else kept
+    body = [f"kept = json.loads({path}.read_text(encoding='ascii'))['record']",
             "link = Link.from_spec(kept['link'])"]
     ref = record["profile"]
     if ref is None:
@@ -502,15 +538,29 @@ def snippet(ws, p: dict, record: dict, workers: int) -> str:
     if p["settings_from"]:
         path = ws.root / "jobs" / p["settings_from"] / "settings.json"
         body.append(f"settings = decode(json.loads(Path({str(path)!r}).read_text(encoding='ascii')))")
+        if over:
+            body.append(f"settings = {{**settings, **{over}}}")
     after = []
-    if fn == "run":                                      # a link of blocks or a sheet's link, at its settings: the engine's own run
+    if fn == "run_sheet_link":                           # a sheet's link at its settings, with the sheet's own noise
+        imports.append("from linkelf.system import configure")
+        imports.append("from linkelf.system.sheet_run import run_sheet_link" + (", walk_sheet_link" if p.get("walk_ber") else ""))
+        body.append("conf = configure(link, profile)")
+        call = f"run_sheet_link(conf, {eng})"
+        if engine == "time_domain":
+            imports.append("from linkelf.core.types import Stimulus")
+            call = (f"run_sheet_link(conf, {eng}, stimulus=Stimulus({a['pattern']!r}), n_symbols={a['n_symbols']!r}, seed={a['seed']!r}, "
+                    f"mode={a['mode']!r})")
+        elif p.get("walk_ber"):
+            imports.append("from linkelf.system.link_analysis import walk_ber")
+            after.append("ber = walk_ber(walk_sheet_link(conf))")
+    elif fn == "run":                                    # a link of blocks, at its settings: the engine's own run
         imports.append("from linkelf.system import configure")
         body.append(f"conf = {'configure(link, profile)' if ref is not None else 'configure(link)'}")
         call = f"{eng}.run(conf)"
         if p.get("walk_ber"):
             imports += ["from linkelf.engines.statistical.walk import walk", "from linkelf.system.link_analysis import walk_ber"]
             after.append("ber = walk_ber(walk(conf))")
-    elif fn == "run_system" and kind in ("blocks", "reference"):
+    elif fn == "run_system" and kind == "blocks":
         imports.append("from linkelf.system import configure, run_system")
         imports.append("from linkelf.core.types import Stimulus")
         conf = "configure(link, profile)" if ref is not None else "configure(link)"
@@ -545,7 +595,16 @@ def snippet(ws, p: dict, record: dict, workers: int) -> str:
         if analysis == "sensitivity" and _tdec_profile(ref):
             imports.append("from linkelf.system import judge_sensitivity")
             after.append(f"standing = judge_sensitivity(result, {_tdec_profile(ref)!r})")
-    return "\n".join([*imports, "", *body, f"result = {call}", *after, ""])
+    return imports, [*body, f"result = {call}", *after]
+
+
+def snippet(ws, p: dict, record: dict, workers: int) -> str:
+    """The Python that reruns the planned job without the server (module notes); it leaves its result in ``result``, and on a
+    linear link run at its settings the walk's bit error ratio in ``ber``, after a sensitivity of a design that names a
+    TDEC profile its standing against that profile's limit in ``standing``. ``workers`` is the queue's worker count, which
+    no analysis's call takes today."""
+    imports, body = snippet_parts(ws, p, record)
+    return "\n".join([*imports, "", *body, ""])
 
 
 # ------------------------------------------------------------------ the worker's side

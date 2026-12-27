@@ -276,6 +276,27 @@ def calibrating(par) -> bool:
     return par.calibration.rx == 1 or truth(par.calibration.psd)
 
 
+def _run_parameters(setup: SheetSetup) -> tuple:
+    """``(par, methods)``: a copy of the setup's parameters with what a run of it settles before any case (its options, its annex's
+    methods, its ADC chain, the switches toward the annex's text), and the methods: what the sheet's own run reads, and what a walk of the
+    sheet's link reads to give the same figures (:mod:`linkelf.system.sheet_run`)."""
+    par = setup.par.copy()
+    par.run.mmse_tap_limits = setup.mmse_tap_limits  # LinkElf's run option (candidate.mmse_rxffe)
+    par.run._quirks = setup._quirks  # the switches toward the COM reference code, all off by default
+    par.run.workers = SR.resolve_workers(setup.workers)  # processes of the equalizer search (search.optimize)
+    par.run.workers_auto = setup.workers is None  # small searches then run serially
+    methods = setup.resolved_methods  # the profile's methods, else the (given or inferred) annex's
+    par.run.annex, par.run.fom_xtalk_model, par.run.dfe_bank_placement = methods.annex, methods.fom_xtalk, methods.dfe_bank_placement
+    if setup.adc_chain is not None:
+        par.run.adc_chain = setup.adc_chain  # absent, the engine runs the clip rule as ever
+    switches = setup.resolved_text_switches  # the annex's, or those given
+    if switches.any():  # switches toward the text of Annex 178A, set only when one is on
+        par.run.text_switches = switches
+        if switches.mlse_one_feedback_tap:
+            one_feedback_tap(par)
+    return par, methods
+
+
 class SetupEvaluator:
     """One setup, prepared once and evaluated pass by pass: what survives between passes is here.
 
@@ -303,20 +324,7 @@ class SetupEvaluator:
         self.passes: dict = {}
         self.pass_no = 0
         self.t0 = time.perf_counter()
-        par = setup.par.copy()
-        par.run.mmse_tap_limits = setup.mmse_tap_limits  # LinkElf's run option (candidate.mmse_rxffe)
-        par.run._quirks = setup._quirks  # the switches toward the COM reference code, all off by default
-        par.run.workers = SR.resolve_workers(setup.workers)  # processes of the equalizer search (search.optimize)
-        par.run.workers_auto = setup.workers is None  # small searches then run serially
-        methods = setup.resolved_methods  # the profile's methods, else the (given or inferred) annex's
-        par.run.annex, par.run.fom_xtalk_model, par.run.dfe_bank_placement = methods.annex, methods.fom_xtalk, methods.dfe_bank_placement
-        if setup.adc_chain is not None:
-            par.run.adc_chain = setup.adc_chain  # absent, the engine runs the clip rule as ever
-        switches = setup.resolved_text_switches  # the annex's, or those given
-        if switches.any():  # switches toward the text of Annex 178A, set only when one is on
-            par.run.text_switches = switches
-            if switches.mlse_one_feedback_tap:
-                one_feedback_tap(par)
+        par, methods = _run_parameters(setup)
         out = Rec(code_revision="4p17p0", config_file=setup.config_file)
         out.update(setup.overrides)
         self.par, self.out = par, out

@@ -1749,6 +1749,21 @@ def compliance_tests(profile, subject: Mapping | None = None, *, cls: str | None
     return tuple(out)
 
 
+def _run_tests(plan, subject: Mapping, engine=None, options: Mapping | None = None, refused: list | None = None) -> list:
+    """The result of each :class:`ComplianceTest` of ``plan`` on ``subject``, in order. A test that refuses its input raises, or, where
+    ``refused`` is a list, is left out and noted there as ``(test, the refusal's text)``."""
+    options = {} if options is None else options
+    results = []
+    for t in plan:
+        try:
+            results.append(_TESTS[t.result][2](t, subject, engine, dict(options.get(t.method, {}))))
+        except Exception as e:                              # noqa: BLE001  said with the test's name where the caller goes on past it
+            if refused is None:
+                raise
+            refused.append((t, f"{type(e).__name__}: {e}"))
+    return results
+
+
 def check_compliance(profile, subject: Mapping, *, tests=None, engine=None, cls: str | None = None, options: Mapping | None = None,
                      commit: str | None = None, date: str | None = None) -> ComplianceReport:
     """Run the tests a PMD's list names on ``subject`` and give its compliance report.
@@ -1817,12 +1832,9 @@ def check_compliance(profile, subject: Mapping, *, tests=None, engine=None, cls:
         if unknown:
             raise ValueError(f"{lst.name}'s list names no test or row {unknown}: its tests are {sorted({t.method for t in plan})}")
         plan = tuple(t for t in plan if t.method in names or any(k in names for k in t.rows))
-    options = {} if options is None else options
-    results = []
     for t in plan:
         if t.missing:
             warnings.warn(ComplianceInputWarning(f"{t.method} for {', '.join(t.rows)} not run: the subject has no "
                                                  f"{', '.join(t.missing)}"), stacklevel=2)
-            continue
-        results.append(_TESTS[t.result][2](t, subject, engine, dict(options.get(t.method, {}))))
+    results = _run_tests([t for t in plan if not t.missing], subject, engine, options)
     return compliance_report(profile, results, cls=cls, commit=commit, date=date)

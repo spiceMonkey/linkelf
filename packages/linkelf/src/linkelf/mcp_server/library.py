@@ -41,8 +41,8 @@ from linkelf.mcp_server.views import plain
 from linkelf.profiles import Profile, ProfileConflict
 
 __all__ = ["OPS", "ToolError", "Family", "FAMILIES", "Design", "DESIGNS", "split_profile_id", "profile_summary", "family_entries",
-           "describe_profile", "profile_ref", "make_profile", "profile_id_of", "make_block", "build_base", "apply_op", "make_record",
-           "rebuild", "configured", "claim", "data_only", "captured", "block_view"]
+           "describe_profile", "profile_ref", "make_profile", "profile_id_of", "make_block", "design_base", "build_solves", "build_base",
+           "apply_op", "loop_sets", "remade", "make_record", "rebuild", "configured", "claim", "data_only", "captured", "block_view"]
 
 #: the operations of ``edit_link``
 OPS = ("set", "bypass", "insert", "remove", "replace", "swap_channel", "swap_profile")
@@ -112,7 +112,15 @@ FAMILIES = {f.name: f for f in (
            "error_ratio_catalog", "error_ratio_profile"),
     Family("jtol", "a clause's receiver jitter tolerance mask and reference clock recovery unit", "linkelf.profiles.jtol",
            "jtol_catalog"),
+    Family("pmd", "a PMD's list of requirements, row by row, with the test that judges each: what judge_pmd reports",
+           "linkelf.profiles.compliance", "compliance_catalog"),
 )}
+
+#: the longest list of parameters ``describe_profile`` gives whole, characters of JSON; past it the sources and the long values are left
+#: to a call that names the parameters, since a client caps a tool's answer
+PARAMETERS_SHOWN = 30_000
+#: the longest value a shortened list keeps, characters of JSON
+_VALUE_SHOWN = 200
 
 
 def split_profile_id(profile_id: str) -> tuple[Family, str]:
@@ -167,6 +175,18 @@ def _parameters(profile: Profile, names=None) -> list[dict]:
             for k, p in profile.parameters.items() if keep is None or k in keep]
 
 
+def _shortened(rows: list[dict]) -> tuple[list[dict], str]:
+    """``(rows, note)``: a long list of parameters with its sources and its long values left out, and what to call for them; the rows as
+    they are, and no note, where they fit :data:`PARAMETERS_SHOWN`."""
+    if len(json.dumps(rows)) <= PARAMETERS_SHOWN:
+        return rows, ""
+    cut = [r["name"] for r in rows if len(json.dumps(r["value"])) > _VALUE_SHOWN]
+    short = [{**r, "value": "(long: ask for it by name)" if r["name"] in cut else r["value"], "source": ""} for r in rows]
+    return short, (f"a long profile ({len(rows)} parameters): their sources are left out here" + (f", and the values of {', '.join(cut)}"
+                                                                                                    if cut else "")
+                   + "; describe_profile with parameters=[names] gives those whole, and the profile's resource gives every one")
+
+
 def _limits(profile: Profile) -> list[dict]:
     return [{"name": k, "low": plain(float(lo)), "high": plain(float(hi))} for k, (lo, hi) in profile.limits.items()]
 
@@ -186,9 +206,30 @@ def _com_table(name: str) -> dict | None:
             "choices": sorted(t.choices), "rows": rows}
 
 
+def _pmd_rows(name: str) -> tuple[list[str], list[str]]:
+    """``(notes, rows)`` of a PMD's list: its classes and interfaces, and each requirement as a line: its key, title, subclause, whether
+    it is required, and the test that judges it with what the test reads."""
+    from linkelf.profiles.compliance import compliance_list
+    from linkelf.system.compliance import compliance_tests
+
+    lst = compliance_list(name)
+    test = {k: t for t in compliance_tests(lst) for k in t.rows}
+    rows = []
+    for r in lst.rows:
+        t = test.get(r.key)
+        how = f"{t.method} reads {', '.join(t.needs) or 'nothing of the subject'}" if t is not None else f"no test ({r.standing})"
+        rows.append(f"{r.key}: {r.title} ({r.subclause}); {r.requirement}; {how}")
+    entry = FAMILIES["pmd"].entries()[name]
+    notes = [f"judge_pmd runs these tests on what it is given and reports every row; PMD {name}, clause {entry.clause}",
+             *([f"interfaces: {', '.join(entry.interfaces)}"] if entry.interfaces else []),
+             *([f"classes (judge_pmd's pmd_class): {', '.join(entry.classes)}"] if entry.classes else []), *entry.notes]
+    return notes, rows
+
+
 def describe_profile(ws: Workspace, profile_id: str, *, sheet: str | None = None, values: str = "sheet",
-                     names=None) -> dict:
-    """What ``describe_profile`` answers: a profile's values, units, limits and sources (clause citations, never the text).
+                     names=None, whole: bool = False) -> dict:
+    """What ``describe_profile`` answers: a profile's values, units, limits and sources (clause citations, never the text). A long list
+    of parameters is shortened (:data:`PARAMETERS_SHOWN`) unless ``names`` picks some or ``whole`` asks for every one.
 
     Raises
     ------
@@ -228,8 +269,16 @@ def describe_profile(ws: Workspace, profile_id: str, *, sheet: str | None = None
                              if keep is None or p.name in keep]
         out["notes"] = [f"{k}: {plain(getattr(entry, k))}" for k in ("table", "path", "test_point", "calibration") if getattr(entry, k, "")]
         return out
+    if family.name == "pmd":
+        if names:
+            raise ToolError(f"{profile_id} holds requirements, not parameters: ask for it without parameters")
+        out["notes"], out["procedures"] = _pmd_rows(name)
+        return out
     p = DESIGNS[name].profile() if family.name == "design" else family.make(name)
     out["parameters"], out["limits"] = _parameters(p, names), _limits(p)
+    said = ""
+    if not names and not whole:
+        out["parameters"], said = _shortened(out["parameters"])
     out["procedures"] = [f"{o.step}: {o.method or o.description} ({o.source})" for o in p.overrides]
     if family.name == "design":
         d = DESIGNS[name]
@@ -237,6 +286,8 @@ def describe_profile(ws: Workspace, profile_id: str, *, sheet: str | None = None
                         f"{sorted(d.options())}" + ("; a channel of Touchstone files is optional" if d.takes_channel else ""),
                         "every figure a run of it gives is simulated from its blocks' models, never measured"]
         out["judged_by"] = list(d.judged_by)
+    if said:
+        out["notes"] = [*out["notes"], said]
     return out
 
 
@@ -636,6 +687,80 @@ def make_block(obj: dict, timebase: TimeBase | None):
         return cls(name=obj["name"], **values)
     except (TypeError, ValueError, KeyError) as e:
         raise ToolError(f"{obj['type']} {obj['name']!r}: {e} (describe_block_type {obj['type']} gives its fields)") from None
+
+
+def design_base(ref: dict, options: dict, channel: str | None = None) -> tuple[dict, dict]:
+    """A design link's ``(profile, base)`` from its profile reference, the ``options`` given (its corner, part and variants) and a
+    channel handle: what ``create_link`` keeps, its corner where the design's run reads it (:func:`at_corner`).
+
+    Raises
+    ------
+    ToolError
+        An option the design, or the part, does not take; two corners; a channel for a design that builds its own.
+    """
+    d = DESIGNS[ref["name"]]
+    options = dict(options)
+    valued = ref["values"].get("corner")
+    if d.profile_corner and valued is not None and options.get("corner", valued) != valued:
+        raise ToolError(f"options give the corner {options['corner']!r} and design_values {valued!r}: give one")
+    defaults = d.options()
+    unknown = sorted(set(options) - set(defaults))
+    if unknown:
+        raise ToolError(f"{d.name} takes the options {sorted(defaults)}; not {unknown}")
+    parts = d.parts()
+    part = options.get("part") or next(iter(parts))
+    for k in sorted(set(options) - {"part", "corner"} - parts.get(part, set(options))):      # an unknown part: the builder's refusal
+        others = [q for q, takes in parts.items() if k in takes]
+        raise ToolError(f"{d.name}'s {part} does not take the option {k!r}, which its {' and its '.join(others)} takes: leave it "
+                        f"out, or build that part (options {{'part': {others[0]!r}}})")
+    if channel is not None and not d.takes_channel:
+        raise ToolError(f"{d.name} builds its own channel: it takes no channel handle")
+    return at_corner(ref, {"kind": "profile", "options": {**defaults, **options}, "channel": channel})
+
+
+def build_solves(ws: Workspace, base: dict, ref: dict | None) -> str:
+    """Why building a record's base solves a circuit at length, in words, for the design that says so of itself; empty: it does not, so a
+    tool builds it in the call."""
+    if base["kind"] != "profile" or ref is None:
+        return ""
+    from linkelf.system._designs import builder_of
+
+    profile = make_profile(ws, ref)
+    design = builder_of(profile)
+    if design is None or design.solves is None:
+        return ""
+    return design.solves(profile, base["options"].get("part") or design.parts[0])
+
+
+def loop_sets(link: Link, key: str) -> str:
+    """Why varying the setting ``key`` (``<block>.<knob>``) would show nothing, in words: a clock recovery of the link times its block, so
+    a run samples where the loop locks, whatever phase the block holds. Empty: the run takes the setting as it is given."""
+    block, _, knob = key.rpartition(".")
+    if knob != "phase_samples":
+        return ""
+    loop = next((r.source for r in link.routes if r.target == block and r.setting == "timing"), None)
+    return "" if loop is None else (
+        f"{key}: the link's clock recovery ({loop}) sets where {block} samples, at its lock, whatever phase the block holds, so varying it shows "
+        "nothing. The link's own run gives the timing opening: the eye's width at the target (eye_width_ui, in the statistical engine) and "
+        "its contour (plot kind='eye')")
+
+
+def remade(ws: Workspace, base: dict, ref: dict | None, history) -> tuple[Link, list[str]]:
+    """``(link, warnings)``: the base built again, with its earlier edits applied to it in order.
+
+    Raises
+    ------
+    ToolError
+        What the builder refuses, or an earlier edit that does not apply to the link made again (it names the edit).
+    """
+    link, said = captured(build_base, ws, base, ref)
+    for j, past in enumerate(history):
+        try:
+            link, w = captured(apply_op, link, past)
+        except ToolError as e:
+            raise ToolError(f"the link was made again, and its earlier edit {j} ({past.get('op')}) does not apply to it: {e}") from None
+        said += w
+    return link, list(dict.fromkeys(said))
 
 
 def build_base(ws: Workspace, base: dict, ref: dict | None) -> Link:

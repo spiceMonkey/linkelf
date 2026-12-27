@@ -97,3 +97,4 @@ Further
   :ref:`sphx_glr_auto_examples_profiles_plot_compliance_electrical.py` (Clause 162, with the equalizer's presets),
   :ref:`sphx_glr_auto_examples_optics_plot_compliance_optical.py` (P802.3dj Clause 180, an optical PMD),
   :ref:`sphx_glr_auto_examples_profiles_plot_erl_loss_limits.py` (ERL and the insertion-loss limits).
+- From an AI assistant: ``judge_pmd`` (:doc:`mcp_server`).

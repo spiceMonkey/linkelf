@@ -5,6 +5,8 @@
 its clause's parameter table where the package holds it. One per block type, ``linkelf://block/<type>``: its knobs, views and
 signals in Markdown, then its page of the manual as the manual has it (reStructuredText). A
 type's page is the one whose knob table is marked for it (``.. block-knobs: <type>``).
+One per page of the manual's user guide, ``linkelf://guide/<page>``: a workflow explained, its example's code written in where the
+manual includes it (:data:`GUIDE_PAGES`, ``pages/guide/``, written and checked by the same tool).
 A finished job's: its whole summary, ``linkelf://job/<job>/result`` (JSON), each of its arrays, ``.../data/<name>`` (CSV, or
 JSON), and each of its plots, ``.../plot/<kind>`` (PNG); they are read through ``resources/read`` and not listed, since jobs come and
 go (``get_result`` names them).
@@ -25,7 +27,7 @@ from importlib import resources as _res
 from linkelf.mcp_server.library import ToolError
 from linkelf.mcp_server.views import first_line
 
-__all__ = ["INSTRUCTIONS", "RESOURCE_TEMPLATES", "block_pages", "block_page", "knob_table", "list_resources", "read_resource"]
+__all__ = ["INSTRUCTIONS", "RESOURCE_TEMPLATES", "GUIDE_PAGES", "guide_page", "block_pages", "block_page", "knob_table", "list_resources", "read_resource"]
 
 INSTRUCTIONS = """\
 LinkElf simulates high-speed serial links of IEEE 802.3 (100 Gb/s and 200 Gb/s per lane, electrical and optical) from block models,
@@ -49,9 +51,17 @@ The tools, in the order of use:
    count of more than 8 million symbols, and on nrz-200g-mrm-cpo every ber, sensitivity and jitter_transfer, and tdec above 64 samples
    per UI. An optical design (a link with a curve) runs in the time domain only. A link a standard's config sheet configured runs at
    the settings it holds, as any link does: the sheet is an input.
-8. job_status, cancel_job: where a job is, its time against its estimate; stop it.
-9. get_result, compare_results, plot: a finished job's figures, warnings, provenance and the Python that reruns it; several jobs side
+8. sweep: one analysis over a list of values of one thing (a setting, a design's value, its corner or length, the channel), as one job.
+   optimize: a search of a link's settings, on a link of blocks or one a config sheet configured; it keeps the link it finds.
+   judge_pmd: a PMD's compliance report on the transmitter, channel and declared values given, row by row; its rows whose input is
+   missing are not run, and it names what each lacks.
+9. job_status, cancel_job: where a job is, its time against its estimate; stop it. job_status with wait_s waits for the job to end: use
+   it until the job has ended, since a job stops when this server does, at the end of the session.
+10. get_result, compare_results, plot: a finished job's figures, warnings, provenance and the Python that reruns it; several jobs side
    by side with what differs in their links; its plots as images. Its arrays are resources (linkelf://job/<job>/data/<name>).
+
+The user guide's pages are resources (linkelf://guide/<page>): read one for how a workflow goes, what its figures mean and what the
+models leave out. The prompts are the same workflows as a user starts them.
 
 Handles (link-..., chan-..., job-...) are kept on the user's disk and survive a restart; pass them back as given. An edit never changes
 a link: it makes a new one. A standard's reference link edited in its structure (a bypass, an insertion, a removal, a replacement) is
@@ -62,7 +72,8 @@ Give a result's warnings to the user as they are: each says what the run left ou
 
 Report results in the terms the field reads: the bit error ratio against the target; for an optical link, the receiver sensitivity
 (OMA at the target), the power margin and TDECQ (TDEC for NRZ) beside it, and the slicer margin second. A result is never a COM figure: COM is
-the benchmark LinkElf is checked against, and a sheet an input.
+the benchmark LinkElf is checked against, and a sheet an input. The one exception is a row of judge_pmd's report whose clause requires
+COM: give that row as the report does, for that clause only.
 
 The server reads files only inside the folders it was started with (--allow), writes only in its workspace, reaches no network and
 runs no code it is given. Profiles cite clauses and tables and give values; no tool or resource gives a standard's text.
@@ -80,10 +91,13 @@ RESOURCE_TEMPLATES = (
     {"name": "block", "title": "A block type's page", "uriTemplate": "linkelf://block/{type}",
      "description": "A block type's knobs, views and signals, then its page of the manual (reStructuredText).",
      "mimeType": "text/markdown"},
+    {"name": "guide", "title": "A page of the user guide", "uriTemplate": "linkelf://guide/{page}",
+     "description": "A workflow explained, with its example's code: the manual's own page (reStructuredText).", "mimeType": "text/x-rst"},
     {"name": "job_result", "title": "A job's result", "uriTemplate": "linkelf://job/{job}/result",
      "description": "A finished job's whole summary, as get_result gives it, in JSON.", "mimeType": "application/json"},
     {"name": "job_data", "title": "A job's array", "uriTemplate": "linkelf://job/{job}/data/{name}",
-     "description": "One array of a finished job (get_result lists them): CSV, every value by its shortest exact decimal, or JSON.",
+     "description": "One array of a finished job (get_result lists them): CSV, every value by its shortest exact decimal, or JSON; a "
+                    "sweep's table; a compliance report whole, as JSON and as a page.",
      "mimeType": "text/csv"},
     {"name": "job_plot", "title": "A job's plot", "uriTemplate": "linkelf://job/{job}/plot/{kind}",
      "description": "One plot of a finished job (get_result lists them), as a PNG image.", "mimeType": "image/png"},
@@ -102,6 +116,32 @@ def block_pages() -> dict:
     folder = _res.files("linkelf.mcp_server").joinpath("pages", "blocks")
     return {p.name[:-4]: p.read_text(encoding="utf-8") for p in sorted(folder.iterdir(), key=lambda p: p.name)
             if p.name.endswith(".rst")}
+
+
+def _guide_titles() -> dict:
+    out = {}
+    for p in sorted(_res.files("linkelf.mcp_server").joinpath("pages", "guide").iterdir(), key=lambda p: p.name):
+        if p.name.endswith(".rst"):
+            lines = p.read_text(encoding="utf-8").splitlines()
+            out[p.name[:-4]] = next((a for a, b in zip(lines, lines[1:]) if a.strip() and b.startswith("===")), p.name[:-4])
+    return out
+
+
+#: the pages of the user guide the package ships: ``{page: its title}``
+GUIDE_PAGES = _guide_titles()
+
+
+def guide_page(page: str) -> str:
+    """The text of a page of the user guide.
+
+    Raises
+    ------
+    ToolError
+        No such page.
+    """
+    if page not in GUIDE_PAGES:
+        raise ToolError(f"no guide page {page!r}; the pages are {sorted(GUIDE_PAGES)}")
+    return _res.files("linkelf.mcp_server").joinpath("pages", "guide", f"{page}.rst").read_text(encoding="utf-8")
 
 
 @lru_cache(maxsize=1)
@@ -164,7 +204,7 @@ def _profile_uri(family: str, name: str) -> str:
 
 
 def list_resources() -> list[dict]:
-    """Every resource: each profile's and each block type's, with its URI, name, title and MIME type."""
+    """Every resource: each profile's, each block type's and each guide page's, with its URI, name, title and MIME type."""
     from linkelf.blocks import block_types
     from linkelf.mcp_server.library import family_entries
 
@@ -172,6 +212,7 @@ def list_resources() -> list[dict]:
            for p in family_entries()]
     out += [{"uri": f"linkelf://block/{n}", "name": f"block/{n}", "title": first_line(c.__doc__), "mimeType": "text/markdown"}
             for n, c in sorted(block_types().items())]
+    out += [{"uri": f"linkelf://guide/{n}", "name": f"guide/{n}", "title": title, "mimeType": "text/x-rst"} for n, title in GUIDE_PAGES.items()]
     return out
 
 
@@ -183,7 +224,7 @@ def _value(v) -> str:
 def _profile_text(ws, family: str, name: str) -> str:
     from linkelf.mcp_server.library import describe_profile
 
-    d = describe_profile(ws, f"{family}/{name}")
+    d = describe_profile(ws, f"{family}/{name}", whole=True)
     lines = [f"# {d['id']}", "", f"{d['title']}", "", f"- status: {d['status']}", f"- document: {d['document'] or 'LinkElf'}"]
     lines += [f"- {n}" for n in d["notes"]]
     lines += [f"- judged by: {j}" for j in d["judged_by"]]
@@ -245,10 +286,13 @@ def read_resource(ws, uri: str) -> list[dict]:
         if page:
             out.append({"uri": uri, "mimeType": "text/x-rst", "text": page})
         return out
+    m = re.fullmatch(r"linkelf://guide/(\w+)", uri)
+    if m:
+        return [{"uri": uri, "mimeType": "text/x-rst", "text": guide_page(m.group(1))}]
     m = re.fullmatch(r"linkelf://job/(job-[0-9a-f]{16})/(result|data/[\w.-]+|plot/\w+)", uri)
     if m:
         return _job_resource(ws, uri, m.group(1), m.group(2))
-    raise ToolError(f"no resource {uri!r}: the server serves linkelf://profile/<family>/<name>, linkelf://block/<type> and a job's "
+    raise ToolError(f"no resource {uri!r}: the server serves linkelf://profile/<family>/<name>, linkelf://block/<type>, linkelf://guide/<page> and a job's "
                     "linkelf://job/<job>/result, .../data/<name> and .../plot/<kind>")
 
 
@@ -276,7 +320,7 @@ def _job_resource(ws, uri: str, job: str, part: str) -> list[dict]:
         except FileNotFoundError:
             kept = [d["name"] for d in results.read(folder)["data"] if d.get("kept")]
             raise ToolError(f"{job} keeps no data {name!r}; it keeps {kept}") from None
-        return [{"uri": uri, "mimeType": mime, "text": path.read_text(encoding="ascii")}]
+        return [{"uri": uri, "mimeType": mime, "text": path.read_text(encoding="utf-8")}]
     path = folder / "plots" / f"{name}.png"
     if not path.is_file():
         raise ToolError(f"{job} has no plot {name!r}; it has {results.read(folder)['plots']}")

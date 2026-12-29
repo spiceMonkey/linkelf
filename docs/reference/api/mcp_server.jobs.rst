@@ -13,11 +13,13 @@ linkelf.mcp_server.jobs
    UnknownJob
    CostRefused
    Estimate
+   MemoryNeed
    Analysis
    JobContext
    QueueSettings
    JobQueue
    machine_memory_gb
+   available_memory_gb
    default_memory_gb
    default_processes
    queue_for

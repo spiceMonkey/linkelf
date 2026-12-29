@@ -11,6 +11,7 @@ linkelf.mcp_server.analyses
 
    link_kind
    memory_class
+   memory_need
    plan
    estimate
    engine_refusal

@@ -1,18 +1,26 @@
-"""The analog decision feedback equalizer at its system level.
+"""The analog decision feedback equalizer, at its system level and with its summer
+built from its circuit.
 
 :class:`AnalogDfe` is a :class:`~linkelf.blocks.receiver.DecisionFeedback` whose feedback is a summer's: its taps are set by a tap DAC,
 launched by latches a delay after the clock edge, and settle at the summing node with its own response, which leaves part of each
 tap on later post-cursors; the summer adds its own noise and has a linear range; its first tap may be loop-unrolled. Each is a
-behavioural parameter (of the analog circuits only the TIA's and the CTLE's are modelled), and at its defaults it is
-the DSP DFE to the bit. The physics is :mod:`linkelf.core.signal.ams.analog_dfe`'s.
+behavioural parameter, and at its defaults it is the DSP DFE to the bit. The physics is :mod:`linkelf.core.signal.ams.analog_dfe`'s.
+
+Its summer may be a circuit (:meth:`AnalogDfe.with_circuit`), any topology of :mod:`linkelf.core.signal.analog.summer_contract`, derived
+from the settling, the taps' range and the node's loading: the feedback settles as stated, and the summer's noise, its
+cursor pair's compression and its power follow from the circuit.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import math
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 
+from linkelf.blocks.analog import _SKIP_FRAMES, _rebuilt_from
 from linkelf.blocks.base import Knob, ProcessResult
 from linkelf.blocks.receiver import DecisionFeedback, Sampler, _named
 from linkelf.blocks.stages import Source
@@ -21,13 +29,32 @@ from linkelf.core.signal.ams.analog_dfe import (FeedbackTiming, feedback_jitter_
                                                 summer_decide)
 from linkelf.core.signal.ams.sampler import slicer_offsets
 from linkelf.core.signal.ams.tap_dac import TAP_DAC_CODINGS, tap_dac, tap_dac_realize
+from linkelf.core.signal.analog.circuit_contract import Figure, UnrealizableResponse
+from linkelf.core.signal.analog.summer_contract import SummerCircuit, SummerFigures, SummerLoading, SummerResponse
 from linkelf.core.signal.dsp.basis import DfeBasis, is_ideal_dfe
 from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase
+from linkelf.warn import LevelDoubleCountWarning, NotFromCircuitWarning, _warn_outside
 
-__all__ = ["AnalogDfe"]
+__all__ = ["AnalogDfe", "StatedSummer"]
 
 #: what an unrolled first tap's edge samplers see of tap 1: its ISI, or nothing (an edge comparator per level)
 _UNROLLED_EDGES = ("physical", "speculative")
+
+
+class StatedSummer(NamedTuple):
+    """The stated figures an :class:`AnalogDfe`'s circuit took over (:meth:`AnalogDfe.with_circuit`): compared in
+    :meth:`AnalogDfe.figures`, and run only where the circuit models none or its switch is off.
+
+    Attributes
+    ----------
+    noise_rms_v : float, default 0
+        The stated ``summer_noise_rms_v``.
+    range_v : float, optional
+        The stated ``summer_range_v``.
+    """
+
+    noise_rms_v: float = 0.0
+    range_v: float | None = None
 
 
 @dataclass
@@ -77,6 +104,18 @@ class AnalogDfe(DecisionFeedback):
     summer_range_v : float, optional
         The summer's linear range: its output (the slicer's input, data and edges) clipped to +-this. Not linear, so a time-domain
         parameter: the walk refuses it.
+    loading : SummerLoading, optional
+        The capacitance the summing node drives (:class:`~linkelf.core.signal.analog.summer_contract.SummerLoading`), required to attach
+        a circuit.
+    circuit : SummerCircuit, optional
+        The circuit its summer is built from, any topology of the contract; :meth:`with_circuit` derives it.
+    circuit_noise : bool, default True
+        With a circuit, whether its own noise is drawn. Off, the stated noise answers (none where none was stated).
+    circuit_compression : bool, default True
+        With a circuit whose cursor pair has a tail current, whether the pair's large-signal law runs: on the sample, before the feedback
+        is subtracted. Not linear, so the walk refuses it. Off, the stated range answers (none where none was stated).
+    stated : StatedSummer, optional
+        The stated figures its circuit took over.
 
     Notes
     -----
@@ -101,6 +140,12 @@ class AnalogDfe(DecisionFeedback):
     previous decision chooses, tap 1 off exactly. At the ``"ideal"`` level the block is the DSP DFE, whose clock recovery reads the
     sampler's edges, as before.
 
+    **Its summer's circuit**. :meth:`with_circuit` derives a topology from this block's own settling (``summer_tau_ui`` or
+    ``summer_window_ui``), its taps' full scale (``tap_full_scale``, or the taps themselves with no tap DAC) times the slicer's outer
+    level, and ``loading``. The settling, and so the shares and the solve's basis, are unchanged. When one of those settings or the loading
+    moves, the block derives the circuit again with the same devices, and the noise follows the taps applied. The feedback's
+    delay stays the stated ``feedback_delay_ui``: the latch and the tap DAC are not part of the summer's circuit.
+
     **Where it sits.** At the system level it reads the sampler's clock and edges, so it follows the sampler directly on the through
     path, and anywhere else is refused. Its taps come from a fixed solve or are set by hand: a Live adaptation's route
     (``taps_input``) and floating banks are refused at the system level (the coefficients from the DSP solve).
@@ -113,7 +158,18 @@ class AnalogDfe(DecisionFeedback):
         ``unrolled``, a summer with both a time constant and a window, a window over 1 UI, a pole count
         other than 1 or 2, a summer that leaves its feedback past 256 UI; a tap DAC's bits without its full scale or the reverse,
         an unknown coding, per-tap values not one per tap; a noise below 0, a range not above 0; at the system level,
-        ``taps_input`` or floating banks; with ``unrolled``, offsets whose rows are not a multiple of the levels.
+        ``taps_input`` or floating banks; with ``unrolled``, offsets whose rows are not a multiple of the levels; a circuit that is not
+        one of the contract, or given by its own values whose settling, gain, tap range or load is not this block's, or a level step (``levels_step_ui``) with one;
+        a loading not above 0, or stated figures with no circuit.
+    UnrealizableResponse
+        A setting for which no circuit of its topology exists.
+
+    Warns
+    -----
+    LevelDoubleCountWarning
+        A ``summer_noise_rms_v`` or ``summer_range_v`` given beside a circuit that models it: both run.
+    NotFromCircuitWarning
+        A stated noise or range that runs because the circuit models none.
 
     Examples
     --------
@@ -140,11 +196,17 @@ class AnalogDfe(DecisionFeedback):
     tap_coding: str = field(default="sign-magnitude", kw_only=True)
     summer_noise_rms_v: float = field(default=0.0, kw_only=True)
     summer_range_v: float | None = field(default=None, kw_only=True)
+    loading: SummerLoading | None = field(default=None, kw_only=True)
+    circuit: SummerCircuit | None = field(default=None, kw_only=True)
+    circuit_noise: bool = field(default=True, kw_only=True)
+    circuit_compression: bool = field(default=True, kw_only=True)
+    stated: StatedSummer | None = field(default=None, kw_only=True)
     KNOBS = DecisionFeedback.KNOBS + (Knob("feedback_delay_ui", "value", "UI"), Knob("summer_tau_ui", "value", "UI"),
                                       Knob("summer_window_ui", "value", "UI"), Knob("mux_delay_ui", "value", "UI"), Knob("unrolled", "flag"),
                                       Knob("unrolled_edges", "choice"),
                                       Knob("tap_bits", "value"), Knob("tap_full_scale", "value"), Knob("summer_noise_rms_v", "value", "V"),
-                                      Knob("summer_range_v", "value", "V"))
+                                      Knob("summer_range_v", "value", "V"), Knob("circuit_noise", "flag"),
+                                      Knob("circuit_compression", "flag"))
     observables = frozenset({"symbols", "input", "fed", "edges"})
     timing: FeedbackTiming = field(init=False, repr=False)
     shares: np.ndarray = field(init=False, repr=False)
@@ -181,22 +243,209 @@ class AnalogDfe(DecisionFeedback):
             raise ValueError(f"{self.name}: summer_noise_rms_v must be 0 or more, not {self.summer_noise_rms_v!r}")
         if self.summer_range_v is not None and not (np.isfinite(self.summer_range_v) and self.summer_range_v > 0.0):
             raise ValueError(f"{self.name}: summer_range_v is the summer's linear range, above 0, not {self.summer_range_v!r}")
+        self._cursor_law = None
+        self._level_notes = ()
+        self._take_circuit()
+        before = _rebuilt_from(self)                    # a copy at another setting does not warn again
+        for text, twice in self._level_notes:
+            if isinstance(before, AnalogDfe) and (text, twice) in before._level_notes:
+                continue
+            if twice:
+                _warn_outside(text, LevelDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+            else:
+                _warn_outside(text, NotFromCircuitWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
         if self.summer:
             if self.taps_input:
                 raise ValueError(f"{self.name}: an analog DFE at its system level takes its taps from a fixed solve on its basis or by hand"
                                  "; a Live adaptation's route (taps_input) is not built for it")
             if len(self.floating_banks):
                 raise ValueError(f"{self.name}: an analog DFE at its system level has no floating banks")
-            if self.summer_range_v is not None or self.comparators:
+            if self.range_in_run_v is not None or self.compresses or self.comparators:
                 self.views = frozenset({"process"})
+
+    # ---------------------------------------------------------------- its summer's circuit
+
+    def _asked_response(self) -> SummerResponse:
+        """What this block asks of its summer, in volts and seconds: its settling, and each tap's full scale at the node (0 for a
+        loop-unrolled tap, which puts no current there)."""
+        n = int(np.size(self.taps))
+        full = np.abs(np.asarray(self.taps, dtype=float)).ravel() if self.tap_full_scale is None else np.broadcast_to(
+            np.asarray(self.tap_full_scale, dtype=float), (n,)).copy()
+        if self.unrolled and n:
+            full = np.r_[0.0, full[1:]]
+        ui, level = self.timebase.ui_s, float(np.max(np.abs(self.levels_v)))
+        return SummerResponse(float(self.summer_tau_ui) * ui, int(self.summer_poles), float(self.summer_window_ui) * ui,
+                              tuple(float(v) * level for v in full))
+
+    def _taps_v(self) -> np.ndarray:
+        """Each applied tap's feedback at the node, V; 0 for a loop-unrolled first tap."""
+        b = np.abs(np.asarray(self.realized_taps(), dtype=float)).ravel() * float(np.max(np.abs(self.levels_v)))
+        return np.r_[0.0, b[1:]] if self.unrolled and b.size else b
+
+    def _take_circuit(self):
+        """Its circuit at this block's settings: as it is where it gives them, derived again where one moved."""
+        if self.loading is not None:
+            c = getattr(self.loading, "c_l_f", None)
+            if c is None or not (np.isfinite(c) and c > 0):
+                raise ValueError(f"{self.name}: loading is a SummerLoading of a capacitance above 0, not {self.loading!r}")
+        if self.circuit is None:
+            if self.stated is not None:
+                raise ValueError(f"{self.name}: stated figures are a circuit's comparison; this block has no circuit")
+            return
+        if not isinstance(self.circuit, SummerCircuit):
+            raise ValueError(f"{self.name}: circuit is a SummerCircuit, a topology of the contract (a ResistiveSummer, an IntegratingSummer or "
+                             f"another), not {type(self.circuit).__name__}")
+        if not np.size(self.taps):                      # off (bypassed, or a slicer alone): no summer runs
+            return
+        if self.levels_step_ui is not None:
+            raise ValueError(f"{self.name}: a step in the slicer's levels (levels_step_ui) moves every tap's current during the run, and a "
+                             "summer's circuit is sized and its noise read at one set of levels: run the step at the system level")
+        ask, has, on = self._asked_response(), self.circuit.response, self.circuit.loading
+        moved = self.loading is not None and on is not None and not math.isclose(self.loading.c_l_f, on.c_l_f, rel_tol=1e-9)
+        if moved or not _same_response(ask, has):
+            self.circuit = _circuit_for(self.name, self.circuit.with_response, ask, self.loading)
+        if self.circuit_compression:
+            self._cursor_law = self.circuit.cursor_law()
+        models_noise, models_law = self.circuit.has_noise, self.circuit.cursor_law() is not None
+        st = self.stated or StatedSummer()
+        kind = type(self.circuit).__name__
+        notes = []
+        for on, models, own, stated, name in ((self.circuit_noise, models_noise, self.summer_noise_rms_v > 0, st.noise_rms_v > 0, "summer_noise_rms_v"),
+                                              (self.circuit_compression, models_law, self.summer_range_v is not None, st.range_v is not None,
+                                               "summer_range_v")):
+            if on and models and own:
+                notes.append((f"{self.name}: {name} is given beside a circuit ({kind}) that models it: both run, so it may be counted twice; "
+                              "drop one, or switch the circuit's off", True))
+            if on and not models and stated:
+                notes.append((f"{self.name}: {name} is the stated one, not from the circuit: its topology ({kind}) models none here",
+                              False))
+        self._level_notes = tuple(notes)
+
+    def with_circuit(self, topology, **device) -> "AnalogDfe":
+        """The same DFE with its summer a circuit of ``topology``, derived from this block's settling and taps' range on its ``loading``.
+
+        The stated noise and range move to ``stated``: the circuit's run in their place, and :meth:`figures` shows both.
+
+        Parameters
+        ----------
+        topology : type
+            A class meeting :class:`~linkelf.core.signal.analog.summer_contract.SummerCircuit`:
+            :class:`~linkelf.core.signal.analog.summer_circuit.ResistiveSummer` with ``summer_tau_ui``,
+            :class:`~linkelf.core.signal.analog.summer_circuit.IntegratingSummer` with ``summer_window_ui``, or another.
+        **device
+            What the topology needs beside: the biases (``v_star_v``, ``tap_v_star_v``, ``tail_v_star_v``), the devices' figures
+            (``omega_t_rad_per_s``, ``rho_dd``, ``rho_gd``, ``gamma``; ``topology.device_from_table`` reads them from a device table),
+            ``temperature_k``, ``law`` and ``supply_v``.
+
+        Returns
+        -------
+        AnalogDfe
+
+        Raises
+        ------
+        ValueError
+            A block with a circuit already, with no taps or no ``loading``, or a topology that is not a class of the contract.
+        UnrealizableResponse
+            No circuit of the topology gives the settling and the taps' range on the loading (the topology's reason).
+
+        Examples
+        --------
+        >>> from linkelf.core.signal.analog.summer_circuit import ResistiveSummer
+        >>> from linkelf.core.types import TimeBase
+        >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=8)
+        >>> d = AnalogDfe("dfe", np.array([-0.2, 0.2]), tb, taps=(0.3,), feedback_delay_ui=0.5, summer_tau_ui=1 / 6, tap_bits=6,
+        ...               tap_full_scale=0.5, summer_noise_rms_v=0.5e-3, loading=SummerLoading(20e-15))
+        >>> c = d.with_circuit(ResistiveSummer, v_star_v=0.35, omega_t_rad_per_s=2 * np.pi * 300e9, rho_dd=0.5)
+        >>> c.equalizer_level, round(c.circuit.r_d_ohm, 1), round(c.noise_in_run_v * 1e3, 3), c.stated.noise_rms_v
+        ('circuit', 137.0, 0.823, 0.0005)
+        """
+        if self.circuit is not None:
+            raise ValueError(f"{self.name}: it has a circuit already; with_circuit attaches one to a DFE of its system level")
+        if not np.size(self.taps):
+            raise ValueError(f"{self.name}: a DFE with no taps has no summer to build")
+        if self.loading is None:
+            raise ValueError(f"{self.name}: a circuit is derived from the settling and the node's loading, which sets its impedance level, and "
+                             "so its noise and power: give loading=SummerLoading(c_l_f=...)")
+        if not (isinstance(topology, type) and issubclass(topology, SummerCircuit)):
+            raise ValueError(f"{self.name}: a topology is a class of the contract (SummerCircuit), not {topology!r}")
+        circuit = _circuit_for(self.name, topology.from_response, self._asked_response(), self.loading, **device)
+        return dataclasses.replace(self, circuit=circuit, stated=StatedSummer(float(self.summer_noise_rms_v), self.summer_range_v),
+                                   summer_noise_rms_v=0.0, summer_range_v=None)
+
+    def figures(self, *, supply_v: float | None = None) -> SummerFigures:
+        """Its summer's figures, each given or derived, beside the stated ones the circuit took over: the circuit's values, its noise at
+        the slicer with the taps applied (``noise_rms_v``), the input at which its cursor pair compresses 1 dB (``input_1db_v``, where it
+        has a law) and its power at ``supply_v``.
+
+        Raises
+        ------
+        ValueError
+            A DFE with no circuit, or with no taps.
+        """
+        if self.circuit is None:
+            raise ValueError(f"{self.name}: figures() reads a circuit's figures; attach one first (with_circuit)")
+        if not np.size(self.taps):
+            raise ValueError(f"{self.name}: with no taps (bypassed) no summer runs, so it has no figures")
+        c, taps = self.circuit, self._taps_v()
+        given = set(c.given())
+        out = [Figure(n, v, u, "given" if n in given else "derived") for n, v, u in c.values()]
+        if c.has_noise:
+            out.append(Figure("noise_rms_v", float(c.noise_rms_v(taps)), "V", "derived"))
+        law = c.cursor_law()
+        if law is not None:
+            out.append(Figure("input_1db_v", _one_db_input(law), "V", "derived"))
+        if supply_v is not None:
+            try:
+                out.append(Figure("power_w", float(c.power_w(supply_v, taps)), "W", "derived"))
+            except ValueError:                                                      # a topology that models none, or no bias given
+                pass
+        st = self.stated or StatedSummer()
+        stated = [Figure("noise_rms_v", st.noise_rms_v, "V", "stated")] if st.noise_rms_v else []
+        if st.range_v is not None:
+            stated.append(Figure("summer_range_v", float(st.range_v), "V", "stated"))
+        return SummerFigures(out, stated)
+
+    @property
+    def compresses(self) -> bool:
+        """Whether its circuit's cursor pair's law runs (a pair with a tail current, ``circuit_compression`` on)."""
+        return self._cursor_law is not None
+
+    @property
+    def noise_in_run_v(self) -> float:
+        """The summer's noise a run draws, V RMS at the slicer: ``summer_noise_rms_v`` with its circuit's (at the taps applied), or with
+        the stated one where the circuit models none or ``circuit_noise`` is off; 0 with no taps (bypassed: no summer runs)."""
+        if not np.size(self.taps):
+            return 0.0
+        own = float(self.summer_noise_rms_v)
+        if self.circuit is None:
+            return own
+        if self.circuit_noise and self.circuit.has_noise:
+            return math.hypot(own, float(self.circuit.noise_rms_v(self._taps_v())))
+        return math.hypot(own, float((self.stated or StatedSummer()).noise_rms_v))
+
+    @property
+    def range_in_run_v(self) -> float | None:
+        """The linear range a run clips the summer's output to, V: ``summer_range_v``, and the stated one where the circuit's law does
+        not run; None with neither, or with no taps (bypassed: no summer runs)."""
+        if not np.size(self.taps):
+            return None
+        got = [self.summer_range_v]
+        if self.circuit is not None and self.stated is not None and not self.compresses:
+            got.append(self.stated.range_v)
+        got = [float(v) for v in got if v is not None]
+        return min(got) if got else None
 
     # ---------------------------------------------------------------- what it is
 
     @property
     def summer(self) -> bool:
-        """Whether any parameter of its system level is set: its feedback's timing, a tap DAC, the summer's noise or range."""
+        """Whether any parameter of its system level is set: its feedback's timing, a tap DAC, the summer's noise or range; or it has a
+        circuit. With no taps (bypassed) none acts, so it is the plain slicer; a loop-unrolled one with comparator offsets still picks its
+        set by the previous decision."""
+        if not np.size(self.taps) and not (self.unrolled and self.comparators):
+            return False
         return (not self.timing.ideal or self.dac is not None or self.summer_noise_rms_v > 0.0
-                or self.summer_range_v is not None)
+                or self.summer_range_v is not None or self.circuit is not None)
 
     @property
     def _edge_sees_tap1(self) -> bool:
@@ -205,9 +454,12 @@ class AnalogDfe(DecisionFeedback):
 
     @property
     def equalizer_level(self) -> str:
-        """``"off"`` with no taps, ``"system"`` with any parameter of its system level, ``"ideal"`` otherwise."""
+        """``"off"`` with no taps, ``"circuit"`` with its summer's circuit, ``"system"`` with any parameter of its system level,
+        ``"ideal"`` otherwise."""
         if not np.size(self.taps):
             return "off"
+        if self.circuit is not None:
+            return "circuit"
         return "system" if self.summer else "ideal"
 
     @property
@@ -263,11 +515,12 @@ class AnalogDfe(DecisionFeedback):
         return feedback_jitter_var(self.timing, self.realized_taps(), self.levels_v, sigma_ui, n_rows=self.shares.shape[0])
 
     def summer_noise_source(self) -> NoiseSource | None:
-        """The summer's noise as a source at the slicer, white to f_b / 2 of variance ``summer_noise_rms_v ** 2``; None with none."""
-        if not self.summer_noise_rms_v:
+        """The summer's noise as a source at the slicer, white to f_b / 2 of variance ``noise_in_run_v ** 2``; None with none."""
+        sigma = self.noise_in_run_v
+        if not sigma:
             return None
         f_b = 1.0 / self.timebase.ui_s
-        return NoiseSource.voltage(f"{self.name}.summer", f_hz=[0.0, f_b / 2], psd_v2_per_hz=[2 * self.summer_noise_rms_v ** 2 / f_b] * 2)
+        return NoiseSource.voltage(f"{self.name}.summer", f_hz=[0.0, f_b / 2], psd_v2_per_hz=[2 * sigma ** 2 / f_b] * 2)
 
     def stages(self) -> tuple:
         src = self.summer_noise_source()
@@ -327,7 +580,7 @@ class AnalogDfe(DecisionFeedback):
         if self.comparators:
             st.update(self._comparators_state(rng))
         rows = int(self.shares.shape[0])
-        sigma = float(self.summer_noise_rms_v)
+        sigma = self.noise_in_run_v
         st.update(history=np.zeros(rows), noise=white_noise_new(sigma, rng) if sigma else None,
                   edge_noise=white_noise_new(sigma, rng) if sigma else None, tau=np.zeros(0), tau_start=0, edges=np.zeros(0),
                   edges_start=None, fed_v=np.zeros(0), fed_start=None)
@@ -391,15 +644,15 @@ class AnalogDfe(DecisionFeedback):
         return None, feedback_taps_per_ui(self.timing, b, tau, n, history=rows, n_rows=rows, at_ui=at_ui)
 
     def _edges(self, st, b, rows, decided_end):
-        """The edge samples the summer gives for every UI whose previous decision is made: the sampler's less the feedback read at
-        the edge instant, with the summer's noise and range."""
+        """The edge samples the summer gives for every UI whose previous decision is made: the sampler's, through its cursor pair, less
+        the feedback read at the edge instant, with the summer's noise and range."""
         if st["edges_start"] is None or not st["edges"].size:
             return None
         u0 = int(st["edges_start"])
         n_e = min(st["edges"].size, int(decided_end) + 1 - u0)
         if n_e <= 0:
             return None
-        raw = st["edges"][:n_e]
+        raw = st["edges"][:n_e] if self._cursor_law is None else self._cursor_law(st["edges"][:n_e])
         if rows:
             fed = st["fed_v"]
             w = np.zeros(rows + n_e)
@@ -414,8 +667,8 @@ class AnalogDfe(DecisionFeedback):
         if st["edge_noise"] is not None:
             st["edge_noise"], v = noise_read(st["edge_noise"], n_e)
             values = values + v
-        if self.summer_range_v is not None:
-            values = np.clip(values, -self.summer_range_v, self.summer_range_v)
+        if self.range_in_run_v is not None:
+            values = np.clip(values, -self.range_in_run_v, self.range_in_run_v)
         st["edges"], st["edges_start"] = st["edges"][n_e:], u0 + n_e
         return u0, values
 
@@ -430,6 +683,8 @@ class AnalogDfe(DecisionFeedback):
         start, n = int(chunk.start), int(chunk.n)
         self._take(st, settings)
         x = np.asarray(chunk.values, dtype=float)
+        if self._cursor_law is not None:                                # the pair sees the whole sample, before the feedback
+            x = self._cursor_law(x)
         if st["noise"] is not None and n:
             st["noise"], v = noise_read(st["noise"], n)
             x = x + v
@@ -446,7 +701,7 @@ class AnalogDfe(DecisionFeedback):
         th = 0.5 * (lv[1:] + lv[:-1]) if self.thresholds_v is None else np.asarray(self.thresholds_v, dtype=float)
         r = summer_decide(x, start, st["history"], lv, th, taps=taps, taps_ui=taps_ui, fed=fed, offsets_v=st["sets"],
                           branches=self.unrolled, previous=st["prev"], coins=coins, min_overdrive_v=self.min_overdrive_v,
-                          range_v=self.summer_range_v)
+                          range_v=self.range_in_run_v)
         st["history"] = r.history_v
         sent = r.fed[r.fed >= 0]
         if sent.size:
@@ -471,6 +726,30 @@ class AnalogDfe(DecisionFeedback):
             st["tau"], st["tau_start"] = st["tau"][cut:], st["tau_start"] + cut
         out = Chunk(r.slicer_in, start, chunk.timebase, "samples", chunk.unit)
         return ProcessResult(out=out, state=st, consumed=n, observables=observables)
+
+
+def _circuit_for(name, make, *args, **kwargs):
+    """``make(*args, **kwargs)``, a refusal naming the block and keeping its class."""
+    try:
+        return make(*args, **kwargs)
+    except UnrealizableResponse as e:
+        raise UnrealizableResponse(f"{name}: {e}") from None
+
+
+def _same_response(a: SummerResponse, b: SummerResponse) -> bool:
+    """Whether two responses are one, to rounding."""
+    if int(a.poles) != int(b.poles) or len(a.tap_full_scale_v) != len(b.tap_full_scale_v):
+        return False
+    x, y = (np.r_[r.tau_s, r.window_s, r.gain, r.tap_full_scale_v] for r in (a, b))
+    return bool(np.allclose(x, y, rtol=1e-9, atol=0.0))
+
+
+def _one_db_input(law) -> float:
+    """The input at which a memoryless law's gain falls 1 dB below its small-signal gain, V."""
+    from scipy.optimize import brentq
+
+    g0 = float(law(1e-6)) / 1e-6
+    return float(brentq(lambda x: float(law(x)) / x - g0 * 10 ** (-1 / 20), 1e-4, 1e3))
 
 
 def _summer_place_refusal(link) -> str | None:

@@ -72,6 +72,8 @@ the driver's impedance, the reflections and the termination, and the block runs 
 a measured response of driver and modulator characterized together, the drive straight in. The bias is added at the curve, as from a bias
 tee at the device, so the network and the electrode carry the drive alone. With none of them the drive reaches the curve as it is.
 
+*Reference:* the chirp of an external modulator, F. Koyama and K. Iga, J. Lightwave Technol. 6(1), 1988. The absorption curve is a measured one, given by the caller or the design's profile.
+
 Knobs
 -----
 
@@ -259,7 +261,7 @@ Not modelled
 
 The laser's own chirp from the modulator's load, light reflected into the cavity, a junction capacitance that follows the bias
 within a swing (no published data). Its laser's RIN and phase noise are drawn independently: where dispersion, a ring
-or a reflection turns the phase noise into intensity noise, the cross term of a real laser's correlated noise is missing. Directly modulated lasers and VCSELs, the other single EO blocks, come later.
+or a reflection turns the phase noise into intensity noise, the cross term of a real laser's correlated noise is missing. The other single electrical-to-optical block, a directly modulated laser, is :doc:`Vcsel <vcsel>`.
 
 Example
 -------

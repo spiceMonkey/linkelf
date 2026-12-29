@@ -15,7 +15,7 @@ may be one UI or a fraction of one ("Energy-Efficient Equalization Circuits", UC
 2016, p. 4 and its note 2). This module is the continuous-time line.
 
 **The system level** (behavioural values a data sheet or a design's specification gives, each defaulting to the ideal line;
-no circuit is modelled for this block, only for the TIA and the CTLE):
+its circuits, which give each tap's path from their own elements, are :mod:`~linkelf.core.signal.analog.rx_ffe_circuit`'s):
 
 - each cell's **delay** D_k = s + e_k in UI, its group delay toward DC, with e_k its delay error: what a cell measures, its pole's
   own delay included. A per-tap delay error is the first imperfection of an analog delay line (Thakkar pp. 54-55, where an LC line's
@@ -61,7 +61,7 @@ from linkelf.core.operators.filters import allpole_zpk, sos_chunk, zpk_response
 from linkelf.core.operators.sampled_filters import discretize_zpk
 
 __all__ = ["DelayLine", "delay_line", "lagrange_delay", "tap_paths", "ffe_fir", "analog_ffe_response", "decision_delay_ui",
-           "noise_paths", "FIR_TOLERANCE", "NOISE_PATH_SPAN_UI"]
+           "noise_paths", "pole_sos", "summed_paths", "FIR_TOLERANCE", "NOISE_PATH_SPAN_UI"]
 
 #: a path's FIR is cut past the last sample above this fraction of its peak: below rounding, so the FIR is the discrete system
 FIR_TOLERANCE = 1e-15
@@ -262,8 +262,14 @@ def lagrange_delay(delay_samples: float) -> tuple[int, np.ndarray]:
     return c - 2, np.array([w[3], w[2], w[1], w[0]])
 
 
-def _pole_sos(f_hz: float, fs_hz: float) -> np.ndarray:
-    """One real pole of unit gain toward DC, by the bilinear transform at ``fs_hz``."""
+def pole_sos(f_hz: float, fs_hz: float) -> np.ndarray:
+    """One real pole of unit gain toward DC, by the bilinear transform at ``fs_hz``, as second-order sections.
+
+    Examples
+    --------
+    >>> pole_sos(1e9, 32e9).shape
+    (1, 6)
+    """
     return discretize_zpk(allpole_zpk((1.0, 1.0), f_hz), fs_hz, "bilinear")
 
 
@@ -317,10 +323,37 @@ def tap_paths(line: DelayLine) -> list[np.ndarray]:
         h = np.zeros(n)
         h[first: first + k.size] = k
         for f in poles:
-            h = sos_chunk(_pole_sos(f, fs), h).y
+            h = sos_chunk(pole_sos(f, fs), h).y
         h = gain[i] * h if gain[i] != 1.0 else h
         out.append(_cut(h) if poles else h)
     return out
+
+
+def summed_paths(line_firs, line: DelayLine) -> list[np.ndarray]:
+    """Each tap's path through a line given by its own FIRs (a circuit's) and ``line``'s summer's pole.
+
+    Parameters
+    ----------
+    line_firs : sequence of numpy.ndarray
+        Each tap's FIR from the line's input to the summer, on ``line``'s grid.
+    line : DelayLine
+        Its summer's bandwidth and its grid; its cells are not read.
+
+    Returns
+    -------
+    list of numpy.ndarray
+
+    Examples
+    --------
+    >>> line = delay_line(2, 4, 1e-10, summer_bandwidth_hz=5e9)
+    >>> [round(float(p.sum()), 9) for p in summed_paths([np.ones(1), np.array([0.0, 0.5, 0.5])], line)]
+    [1.0, 1.0]
+    """
+    f = float(line.summer_bandwidth_hz)
+    if not math.isfinite(f):
+        return [np.asarray(h, dtype=float) for h in line_firs]
+    fs = line.samples_per_ui / line.ui_s
+    return [_cut(sos_chunk(pole_sos(f, fs), np.r_[h, np.zeros(_decay_samples(f, fs))]).y) for h in line_firs]
 
 
 def ffe_fir(paths, taps) -> np.ndarray:

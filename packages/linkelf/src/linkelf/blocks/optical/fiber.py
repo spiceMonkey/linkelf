@@ -1,4 +1,5 @@
-"""Fiber: single-mode fiber (loss, chromatic dispersion and polarization mode dispersion) and polarization-maintaining fiber.
+"""Fiber: single-mode fiber (loss, chromatic dispersion and polarization mode dispersion), polarization-maintaining fiber,
+graded-index multimode fiber (loss, chromatic and modal dispersion), and an imaging fiber's core for a light-emitting diode's light.
 """
 
 from __future__ import annotations
@@ -12,16 +13,18 @@ from scipy.signal.windows import kaiser
 
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.stages import Filter, TransferCurve
-from linkelf.core.signal.optical.fiber import (fiber_fir, fiber_spread_s, smf_dispersion_ps_per_nm_km,
+from linkelf.core.signal.optical.fiber import (dispersion_intensity_response, fiber_fir, fiber_spread_s, smf_dispersion_ps_per_nm_km,
                                                smf_dispersion_slope_ps_per_nm2_km)
 from linkelf.core.signal.optical.field import SPEED_OF_LIGHT_M_S
+from linkelf.core.signal.optical.imaging_fiber import StepCore
+from linkelf.core.signal.optical.multimode import GradedIndexFiber, delays_fir
 from linkelf.core.signal.optical.pmd import draw_pmd_vectors, linear_pmd_vector, mean_dgd_s, pmd_fir, pmd_jones
 from linkelf.core.signal.optical.polarization import pm_crosstalk_fraction, pm_fiber_jones, rotation_jones
 from linkelf.core.types import Chunk, SettingUpdate, TimeBase
 from linkelf.blocks.optical.common import (_OpticalPower, _PowerReport, _apply_2x2, _check_grid, _field_chunk,
                                            _phase_setting)
 
-__all__ = ["SingleModeFiber", "PmFiber"]
+__all__ = ["SingleModeFiber", "PmFiber", "MultimodeFiber", "ImagingFiber"]
 
 
 @dataclass
@@ -445,3 +448,283 @@ class PmFiber(_OpticalPower, Block):
         couple = rotation_jones(np.arcsin(np.sqrt(f))).astype(complex) * 10.0 ** (-self.attenuation_db_per_km * self.length_m / 1e3 / 20.0)
         y = _apply_2x2(couple, np.stack([slow * np.exp(-1j * state["delta"]), fast]))
         return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=n, observables=_PowerReport(y))
+
+
+def _sum_of_taps(taps: np.ndarray, full: np.ndarray, n: int) -> np.ndarray:
+    """The last ``n`` outputs of an FIR over ``full``, real, tap by tap: every sample's sum is made in the same order whatever the chunk,
+    so the chunks do not show in the last bit (a transform's or a vector loop's would)."""
+    first = full.shape[-1] - n
+    out = np.zeros((*full.shape[:-1], n))
+    for k in range(taps.size):
+        out += taps[k] * full[..., first - k:first - k + n]
+    return out
+
+
+@dataclass
+class MultimodeFiber(_OpticalPower, Block):
+    """A length of graded-index multimode fiber: loss, chromatic dispersion on the field, then its mode groups, each with its own delay,
+    whose powers add at the detector.
+
+    What the profile, the glass and the launch give is :class:`~linkelf.core.signal.optical.multimode.GradedIndexFiber`'s, at the
+    carrier's wavelength: the groups' delays and powers, and D and S. In a run:
+
+    1. the field passes the chromatic dispersion, an FIR of ``n_taps`` complex taps as :class:`SingleModeFiber`'s, the laser's chirp with it:
+       every mode carries the same field;
+    2. its power, in each polarization component, is shared among the groups and each share delayed by its group's delay, an FIR of taps that
+       are 0 or more (:func:`~linkelf.core.signal.optical.multimode.delays_fir`), and the shares add: the modes are orthogonal over the
+       detector's face, so their beats cancel there;
+    3. the output is a field whose power is that sum: its square root, with **no phase**. No single field leaves a multimode fiber.
+
+    So what follows may use the power alone: a :class:`~linkelf.blocks.optical.Photodetector`, straight or through an
+    :class:`~linkelf.blocks.optical.OpticalAttenuator` or a :class:`~linkelf.blocks.optical.Coupler` of plain loss. A block that acts on the
+    field (another fiber, a ring, a modulator, a reflection) would find no chirp and a spectrum the light does not have, and would add in
+    phase what adds in power: a :class:`~linkelf.blocks.link.Link` with one after this block is refused. Put a second span's length in this one.
+
+    **A light-emitting diode's light** (:class:`~linkelf.blocks.optical.MicroLed`) is a power with no phase from the start, and wide: say its width, ``light_width_m``. Then steps 1 and 2 are one, on the power: every colour with its own delay in each of its groups
+    (:meth:`~linkelf.core.signal.optical.multimode.GradedIndexFiber.wide_fir`). Such light fills every mode unless a launch says otherwise (``launch_spot_m=None``).
+
+    Parameters
+    ----------
+    name : str
+    timebase : TimeBase
+    length_m : float, default 0
+        0 is a through, the field untouched.
+    fiber : GradedIndexFiber, optional
+        The profile, its error and the launch. Default: the fiber whose exponent is best at 1060 nm, its scatter fitted to 4,000 MHz km there,
+        so the average over fibers with that scatter.
+    attenuation_db_per_km : float, default 0
+        Loss in dB/km (power).
+    wavelength_nm : float, optional
+        The carrier's wavelength, for :meth:`intensity_response`; a run then refuses another. None: the first chunk's.
+    n_taps : int, optional
+        Taps of the chromatic dispersion's FIR. Default: a power of 2, at least 4 times the response's length and 256.
+    light_width_m : float, default 0
+        The full width at half its height, in wavelength, of a light-emitting diode's spectrum. 0: a laser's line, a field.
+
+    Notes
+    -----
+    Not modelled: modal noise (a connector or a detector that takes some modes and not others), mode partition (a laser's modes at different
+    wavelengths, their powers moving), modes changing into one another, the higher groups' extra loss, crosstalk between a multicore
+    fiber's cores. A launch is the fiber's ``launch_spot_m`` or ``powers``, the same for every polarization component and at every moment.
+
+    Examples
+    --------
+    >>> tb = TimeBase(ui_s=1 / 32e9, samples_per_ui=32)
+    >>> mmf = MultimodeFiber("mmf", tb, length_m=50.0, attenuation_db_per_km=1.0, wavelength_nm=1060.0)
+    >>> round(mmf.dispersion_at(1060e-9)[0], 1), round(mmf.fiber.modal_bandwidth_hz_m(1060e-9) / 1e9)
+    (-32.8, 4000)
+    >>> round(float(20 * np.log10(abs(mmf.intensity_response(16e9)))), 2)            # the detected signal at the Nyquist frequency, dB
+    -0.24
+    """
+
+    name: str
+    timebase: TimeBase
+    length_m: float = 0.0
+    fiber: GradedIndexFiber | None = None
+    attenuation_db_per_km: float = 0.0
+    wavelength_nm: float | None = None
+    n_taps: int | None = None
+    light_width_m: float = 0.0
+    KNOBS = (Knob("length_m", "value", "m"), Knob("attenuation_db_per_km", "value", "dB/km"))
+    views = frozenset({"process"})
+    input_kinds = frozenset({"field"})
+    output_kind = "field"
+    input_domain = "field"
+    output_domain = "field"
+
+    def __post_init__(self):
+        if not (0 <= self.length_m < np.inf and 0 <= self.attenuation_db_per_km < np.inf):
+            raise ValueError(f"{self.name}: length_m and attenuation_db_per_km are 0 or more")
+        if not 0 <= self.light_width_m < 100e-9:
+            raise ValueError(f"{self.name}: light_width_m is a spectrum's width in m, 0 or more and below 100 nm, not {self.light_width_m!r}")
+        if self.fiber is None:
+            self.fiber = GradedIndexFiber.for_wavelength(1060e-9).with_bandwidth(4000e9, 1060e-9)
+        if not isinstance(self.fiber, GradedIndexFiber):
+            raise ValueError(f"{self.name}: fiber is a GradedIndexFiber, not {type(self.fiber).__name__}")
+        if self.n_taps is not None and int(self.n_taps) < 1:
+            raise ValueError(f"{self.name}: n_taps is 1 or more, not {self.n_taps!r}")
+
+    @property
+    def sums_powers(self) -> bool:
+        """Whether its output is a sum of powers with no phase: with any length."""
+        return self.length_m > 0 and not self.bypass
+
+    def dispersion_at(self, wavelength_m: float) -> tuple[float, float]:
+        """D and S at a wavelength, ps/(nm km) and ps/(nm^2 km), from the profile and the glass."""
+        return self.fiber.chromatic_dispersion(wavelength_m)
+
+    def _beta_args(self, wavelength_m: float) -> dict:
+        d, s = self.dispersion_at(wavelength_m)
+        return {"dispersion_ps_per_nm_km": d, "slope_ps_per_nm2_km": s}
+
+    def fir_at(self, wavelength_m: float):
+        """The loss and the chromatic dispersion's FIR on the field (:func:`~linkelf.core.signal.optical.fiber.fiber_fir`)."""
+        fs, kw = 1 / self.timebase.dt_s, self._beta_args(wavelength_m)
+        n = self.n_taps
+        if n is None:
+            n = max(256, 1 << max(0, int(np.ceil(np.log2(max(4 * fiber_spread_s(fs, self.length_m, wavelength_m, **kw) * fs, 1.0))))))
+        return fiber_fir(fs, n, self.length_m, wavelength_m, attenuation_db_per_km=self.attenuation_db_per_km, **kw)
+
+    def group_fir_at(self, wavelength_m: float) -> tuple:
+        """The FIR on the power, the mode groups' and a wide spectrum's colours' with them: ``(taps, delay_samples)``, taps of 0 or more that sum to 1."""
+        if self.light_width_m > 0:
+            return self.fiber.wide_fir(self.length_m, wavelength_m, self.light_width_m, self.timebase.dt_s)
+        g = self.fiber.groups(wavelength_m)
+        t = (g.delay_s_per_m - g.power @ g.delay_s_per_m) * self.length_m
+        return delays_fir(t, g.power, self.timebase.dt_s, scatter_s=self.fiber.delay_scatter_s_per_m * self.length_m)
+
+    def delay_samples_at(self, wavelength_m: float) -> int:
+        """The delay its FIRs add at a carrier wavelength, samples."""
+        if self.length_m == 0:
+            return 0
+        return self.group_fir_at(wavelength_m)[1] + (0 if self.light_width_m > 0 else self.fir_at(wavelength_m).delay_samples)
+
+    def intensity_response(self, f_hz, *, chirp_alpha: float = 0.0) -> np.ndarray:
+        """The detected response to a small modulation of the light's power, 1 at DC, its delay taken out: the chromatic dispersion's with a
+        transmitter's chirp factor (:func:`~linkelf.core.signal.optical.fiber.dispersion_intensity_response`) times the groups'
+        (:meth:`~linkelf.core.signal.optical.multimode.GradedIndexFiber.modal_response`). It takes ``wavelength_nm``."""
+        if self.wavelength_nm is None:
+            raise ValueError(f"{self.name} takes its wavelength from the carrier: give wavelength_nm for its response")
+        lam = self.wavelength_nm * 1e-9
+        if self.light_width_m > 0:
+            if chirp_alpha:
+                raise ValueError(f"{self.name}: a light-emitting diode's light has no chirp")
+            return self.fiber.wide_response(f_hz, self.length_m, lam, self.light_width_m)
+        return (dispersion_intensity_response(f_hz, self.length_m, lam, chirp_alpha=chirp_alpha, **self._beta_args(lam))
+                * self.fiber.modal_response(f_hz, self.length_m, lam))
+
+    def stages(self) -> tuple:
+        return (Filter("dispersion"), TransferCurve("powers", self.forward, curve=np.abs, takes="field, sqrt(W)", gives="field without phase, sqrt(W)"),
+                Filter("mode groups"))
+
+    def init_state(self, timebase: TimeBase, rng: np.random.Generator):
+        _check_grid(self.name, self.timebase, timebase)
+        return None
+
+    def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        x = _field_chunk(self.name, chunk).values
+        if self.length_m == 0:
+            return ProcessResult(out=chunk, state=state, consumed=chunk.n, observables=_PowerReport(x))
+        if state is None:
+            lam = SPEED_OF_LIGHT_M_S / chunk.carrier_hz
+            if self.wavelength_nm is not None and not np.isclose(lam, self.wavelength_nm * 1e-9, rtol=1e-9, atol=0):
+                raise ValueError(f"{self.name} is built for {self.wavelength_nm:g} nm, and the carrier is at {lam * 1e9:g} nm")
+            groups = self.group_fir_at(lam)[0]
+            taps = np.array([10 ** (-self.attenuation_db_per_km * self.length_m / 1e3 / 20)], dtype=complex) if self.light_width_m > 0 else self.fir_at(lam).taps
+            shape = np.shape(x)[:-1]
+            state = {"carrier_hz": chunk.carrier_hz, "taps": taps, "group_taps": groups,
+                     "history": np.zeros((*shape, taps.size - 1), dtype=complex), "power_history": np.zeros((*shape, groups.size - 1))}
+        elif chunk.carrier_hz != state["carrier_hz"]:
+            raise ValueError(f"{self.name}: the carrier moved during the run, from {state['carrier_hz']:g} to {chunk.carrier_hz:g} Hz")
+        n, h, g = chunk.n, state["taps"], state["group_taps"]
+        full = np.concatenate([state["history"], x], axis=-1)
+        re = _sum_of_taps(h.real, full.real, n) - _sum_of_taps(h.imag, full.imag, n)
+        im = _sum_of_taps(h.real, full.imag, n) + _sum_of_taps(h.imag, full.real, n)
+        power = np.concatenate([state["power_history"], re * re + im * im], axis=-1)
+        y = np.sqrt(_sum_of_taps(g, power, n)).astype(complex)
+        state = {**state, "history": full[..., full.shape[-1] - (h.size - 1):], "power_history": power[..., power.shape[-1] - (g.size - 1):]}
+        return ProcessResult(out=dataclasses.replace(chunk, values=y), state=state, consumed=n, observables=_PowerReport(y))
+
+
+@dataclass
+class ImagingFiber(_OpticalPower, Block):
+    """A length of imaging fiber's core for a light-emitting diode's light: loss, and the spread its glass and its angles give a pulse of power.
+
+    The light it takes has no phase: tens of nanometres wide, spontaneous, in very many modes (:class:`~linkelf.blocks.optical.MicroLed`). So it acts on the power alone, by
+    :class:`~linkelf.core.signal.optical.imaging_fiber.StepCore`'s taps of 0 or more, every colour with its own delay by the glass's whole curve and every angle with its own, and hands on the root of
+    the power with no phase, as it came: a block that acts on the field is refused after it, and a second
+    span's length goes into this one, since each colour is as late in the second as in the first, which two blocks in a row would take as chance.
+
+    A laser's field is no light for it: a narrow line in a few modes beats, and disperses as a field (:class:`SingleModeFiber`, :class:`MultimodeFiber`). A link that feeds it one is refused.
+
+    Parameters
+    ----------
+    name : str
+    timebase : TimeBase
+    length_m : float, default 0
+        0 is a through.
+    width_m : float, default 20e-9
+        The light's spectrum's full width at half its height, in wavelength; its middle is the carrier's.
+    core : StepCore, optional
+        The core and how the light fills it. Default: a 4 um silica core with no spread of angles.
+    attenuation_db_per_m : float, default 0.2
+        Loss, of the power.
+
+    Raises
+    ------
+    ValueError
+        A value out of its range.
+
+    Notes
+    -----
+    Not modelled: light that crosses between cores (crosstalk), the loss's own colour, the coupling at either end, which an :class:`OpticalAttenuator` holds.
+
+    Examples
+    --------
+    >>> tb = TimeBase(ui_s=1 / 4e9, samples_per_ui=32)
+    >>> f = ImagingFiber("fiber", tb, length_m=10.0)
+    >>> round(f.loss_db, 1), round(float(20 * np.log10(abs(f.intensity_response(2e9, 430e-9)))), 1)       # dB; the detected signal at 4 Gb/s's Nyquist frequency
+    (2.0, -4.0)
+    """
+
+    name: str
+    timebase: TimeBase
+    length_m: float = 0.0
+    width_m: float = 20e-9
+    core: StepCore | None = None
+    attenuation_db_per_m: float = 0.2
+    KNOBS = (Knob("length_m", "value", "m"), Knob("attenuation_db_per_m", "value", "dB/m"))
+    views = frozenset({"process"})
+    input_kinds = frozenset({"field"})
+    output_kind = "field"
+    input_domain = "field"
+    output_domain = "field"
+
+    def __post_init__(self):
+        if not (0 <= self.length_m < np.inf and 0 <= self.attenuation_db_per_m < np.inf):
+            raise ValueError(f"{self.name}: length_m and attenuation_db_per_m are 0 or more")
+        if not 0 <= self.width_m < 100e-9:
+            raise ValueError(f"{self.name}: width_m is a spectrum's width in m, 0 or more and below 100 nm, not {self.width_m!r}")
+        if self.core is None:
+            self.core = StepCore()
+        if not isinstance(self.core, StepCore):
+            raise ValueError(f"{self.name}: core is a StepCore, not {type(self.core).__name__}")
+
+    @property
+    def sums_powers(self) -> bool:
+        """Whether its output is a sum of powers with no phase: with any length."""
+        return self.length_m > 0 and not self.bypass
+
+    @property
+    def loss_db(self) -> float:
+        return float(self.attenuation_db_per_m * self.length_m)
+
+    def fir_at(self, wavelength_m: float) -> tuple:
+        """Its taps on the power at a wavelength, ``(taps, delay_samples)``, the loss in them."""
+        taps, at = self.core.fir(self.length_m, wavelength_m, self.width_m, self.timebase.dt_s)
+        return taps * 10 ** (-self.loss_db / 10), at
+
+    def intensity_response(self, f_hz, wavelength_m: float) -> np.ndarray:
+        """The detected response over its value at DC, its delay taken out."""
+        return self.core.response(f_hz, self.length_m, wavelength_m, self.width_m)
+
+    def stages(self) -> tuple:
+        return (TransferCurve("powers", self.forward, curve=np.abs, takes="field, sqrt(W)", gives="field without phase, sqrt(W)"), Filter("colours and angles"))
+
+    def init_state(self, timebase: TimeBase, rng: np.random.Generator):
+        _check_grid(self.name, self.timebase, timebase)
+        return None
+
+    def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        x = _field_chunk(self.name, chunk).values
+        if self.length_m == 0:
+            return ProcessResult(out=chunk, state=state, consumed=chunk.n, observables=_PowerReport(x))
+        if state is None:
+            taps = self.fir_at(SPEED_OF_LIGHT_M_S / chunk.carrier_hz)[0]
+            state = {"carrier_hz": chunk.carrier_hz, "taps": taps, "history": np.zeros((*np.shape(x)[:-1], taps.size - 1))}
+        elif chunk.carrier_hz != state["carrier_hz"]:
+            raise ValueError(f"{self.name}: the carrier moved during the run, from {state['carrier_hz']:g} to {chunk.carrier_hz:g} Hz")
+        g = state["taps"]
+        power = np.concatenate([state["history"], x.real * x.real + x.imag * x.imag], axis=-1)
+        y = np.sqrt(_sum_of_taps(g, power, chunk.n)).astype(complex)
+        return ProcessResult(out=dataclasses.replace(chunk, values=y), state={**state, "history": power[..., power.shape[-1] - (g.size - 1):]}, consumed=chunk.n, observables=_PowerReport(y))

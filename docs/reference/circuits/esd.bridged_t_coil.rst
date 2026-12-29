@@ -8,6 +8,8 @@ Bridged T-coil
 
 Two coupled coils L1 and L2 from the pad (A) to the core's terminal (B), the clamp at their centre tap (X), a bridging capacitance C_B from A to B. With C_L = C_ESD + C_core at X and R at B, the input impedance at A is R at every frequency when L1 = L2 = (C_L R^2 / 4)(1 + 1 / (4 zeta^2)), k = (4 zeta^2 - 1) / (4 zeta^2 + 1) and C_B = C_L / (16 zeta^2). Its bandwidth is 4 zeta x(zeta) times the clamp's own: 2.72 at zeta = sqrt(3) / 2 (k = 1/2, a uniform group delay).
 
+**When to choose it.** The usual choice where the clamp is most of the capacitance: 2.7 times its bandwidth at the clamp, and a match at every frequency with ideal coils and nothing at the pad or the core. Capacitance there takes from both; it needs a coupled coil.
+
 Schematic
 ---------
 

@@ -54,6 +54,8 @@ the line's coherence delay, the delay over which that change reaches 1 rad²
 beyond its points, ends inside the band or starts above :math:`f_{min}` and that held part gives more than a tenth
 (:class:`~linkelf.core.noise.optical.laser.FrequencyNoiseTableRangeWarning`).
 
+*Reference:* the linewidth, C. H. Henry, IEEE J. Quantum Electron. 18(2), 1982; intensity noise, G. P. Agrawal, *Fiber-Optic Communication Systems*, 4th ed., chapter 3.
+
 Knobs
 -----
 
@@ -177,7 +179,7 @@ Not modelled
 ------------
 
 A relaxation-oscillation peak beyond what a RIN table or profile states, wavelength drift and chirp of the laser itself, light
-reflected back into the cavity (optical feedback, which comes with the directly modulated laser). The RIN and the phase noise are
+reflected back into the cavity (optical feedback, which no laser block models, the directly modulated :doc:`Vcsel <vcsel>` included). The RIN and the phase noise are
 drawn independently: where dispersion, a ring or a reflection turns the phase noise into intensity noise, the cross
 term of a real laser's correlated noise is missing.
 

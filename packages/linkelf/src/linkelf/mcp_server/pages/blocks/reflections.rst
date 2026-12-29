@@ -36,6 +36,8 @@ carrier phase takes the exact :math:`\tau`. The block keeps the last samples in 
 microseconds of field at the engine's rate, carried across chunks, so a run gives the same result whatever its chunks, to the
 last bit. There was no light before the run: its first :math:`\tau` has no copy.
 
+*Reference:* phase noise turned into intensity noise, J. L. Gimlett and N. K. Cheung, J. Lightwave Technol. 7(6), 1989.
+
 Knobs
 -----
 
@@ -174,7 +176,7 @@ Validation
 Not modelled
 ------------
 
-Light reflected back into the laser (optical feedback, which raises its RIN; with the directly modulated laser), reflections of
+Light reflected back into the laser (optical feedback, which raises its RIN; no laser block models it), reflections of
 other lanes, a delay that is not a whole number of samples, copies of copies.
 
 Example

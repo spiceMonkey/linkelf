@@ -133,6 +133,7 @@ LUMPED = CircuitEntry(
     family="esd",
     status="built",
     implementation=LumpedEsd,
+    choose="The protection alone, with nothing to hide its capacitance: the reference the others are measured against.",
     summary="The clamp and the pad as one capacitance at the pad's node, no coil: nothing to design. The reference the other "
             "topologies' bandwidth extensions are read against, the pad's own pole with R.",
     schematic=draw_lumped,
@@ -173,6 +174,8 @@ SERIES_PEAKING = CircuitEntry(
     family="esd",
     status="built",
     implementation=SeriesPeakingEsd,
+    choose="One coil a side, between the pad and the core: about 1.4 times the bare clamp's bandwidth from a current source; from a "
+           "matched source it helps where the core holds capacitance too. The match is not restored.",
     summary="The clamp and the pad at the pad's node, a coil in series to the core's terminal: with a current into the pad and R at "
             "the far end, a second-order response of damping zeta, its L = R^2 C_A / (4 zeta^2). Its bandwidth is 2 zeta x(zeta) "
             "times the clamp's own: 1.36 at zeta = sqrt(3) / 2, 1.41 at 1 / sqrt(2).",
@@ -237,6 +240,8 @@ BRIDGED_T_COIL = CircuitEntry(
     family="esd",
     status="built",
     implementation=BridgedTCoilEsd,
+    choose="The usual choice where the clamp is most of the capacitance: 2.7 times its bandwidth at the clamp, and a match at every frequency with "
+           "ideal coils and nothing at the pad or the core. Capacitance there takes from both; it needs a coupled coil.",
     summary="Two coupled coils L1 and L2 from the pad (A) to the core's terminal (B), the clamp at their centre tap (X), a bridging "
             "capacitance C_B from A to B. With C_L = C_ESD + C_core at X and R at B, the input impedance at A is R at every frequency "
             "when L1 = L2 = (C_L R^2 / 4)(1 + 1 / (4 zeta^2)), k = (4 zeta^2 - 1) / (4 zeta^2 + 1) and C_B = C_L / (16 zeta^2). Its "
@@ -320,6 +325,8 @@ DISTRIBUTED = CircuitEntry(
     family="esd",
     status="built",
     implementation=DistributedEsd,
+    choose="The clamp split along a line: a match over a stated band without a coupled coil; for several "
+           "inductors.",
     summary="The clamp split into N equal parts along a line of N series coils, each section a coil L_n then c_n = C_ESD / N to "
             "ground, the pad at the start; L_n = R^2 c_n, so each section's image impedance is R at low frequency. Its delay is "
             "R C_ESD and its Bragg frequency N / (pi R C_ESD).",

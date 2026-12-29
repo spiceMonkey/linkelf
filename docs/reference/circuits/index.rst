@@ -154,6 +154,10 @@ Photodiode
      - built
      - :func:`~linkelf.core.signal.optical.photodetector.transit_for_total_bandwidth`
      - A PIN diode as a current source, its photocurrent R P shaped by the carriers' transit, in parallel with its junction capacitance C_PD and shunt resistance R_sh, with its series resistance R_PD to its terminals.
+   * - :doc:`photodiode.surface_pin`
+     - built
+     - :class:`~linkelf.core.signal.optical.pin_photodiode.SurfacePin`
+     - A PIN diode lit through its face: its absorber's thickness and its diameter give the photocurrent's source, its transit response and its capacitance.
 
 Modulator port
 --------------
@@ -211,13 +215,85 @@ Driver
      - :class:`~linkelf.core.signal.analog.driver_circuit.StackedCmosDriver`
      - A cascode stack: in each half a thin-oxide switch at its rail, driven by its pre-driver over the core supply, and a thin-oxide cascode between it and the output whose gate sits at a fixed bias, so the output swings past one device's rating with every device's \|V_GS\|, \|V_GD\|, \|V_DS\| and \|V_GB\| within it: a ring modulator's driver past the core supply, up to 2 v_max - v_th.
    * - :doc:`driver.sst_segmented`
-     - reference
-     - none (a reference entry)
+     - built
+     - :class:`~linkelf.core.signal.analog.driver_ffe_circuit.SegmentedVoltageDriver`
      - A voltage-mode driver: in each half N_seg segments in parallel, each an inverter from a regulated supply V_drv and a series resistor R_s, together matching the line R_t.
+   * - :doc:`driver.shunt_branch`
+     - built
+     - :class:`~linkelf.core.signal.analog.driver_ffe_circuit.ShuntBranchDriver`
+     - A voltage-mode driver for an FFE: the segments whose taps cancel leave both rails and shunt the two outputs instead, so the output resistance still matches the line and the current falls with the output, where the conventional segmented driver's rises.
    * - :doc:`driver.current_mode`
-     - reference
-     - none (a reference entry)
+     - built
+     - :class:`~linkelf.core.signal.analog.driver_ffe_circuit.CurrentModeFfeDriver`
      - A differential pair steering its tail current I_T between two back-termination resistors R_D into the line: swing and impedance set apart (the current and the resistors), at four times a matched voltage-mode driver's static power.
+   * - :doc:`driver.laser_current_steering`
+     - built
+     - :class:`~linkelf.core.signal.analog.laser_driver_circuit.CurrentSteeringLaserDriver`
+     - A pair steers a tail between the laser and a dummy leg; a second source brings the rest of the laser's bias.
+   * - :doc:`driver.laser_push_pull`
+     - built
+     - :class:`~linkelf.core.signal.analog.laser_driver_circuit.PushPullLaserDriver`
+     - A CMOS stage drives the laser's cathode between ground and its own rail; a slow loop holds the laser's far supply where the mean current is its bias.
+
+Equalizer summer
+----------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 22 46
+
+   * - Entry
+     - Status
+     - Implemented by
+     - What it is
+   * - :doc:`summer.resistive`
+     - built
+     - :class:`~linkelf.core.signal.analog.summer_circuit.ResistiveSummer`
+     - A DFE's summing node: a cursor pair and one hard-steered pair per tap share a resistive load a side.
+   * - :doc:`summer.integrating`
+     - built
+     - :class:`~linkelf.core.signal.analog.summer_circuit.IntegratingSummer`
+     - The same pairs with no load resistor: the node is reset to the supply, then their currents integrate on its capacitance over a window.
+
+Phase interpolator
+------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 22 46
+
+   * - Entry
+     - Status
+     - Implemented by
+     - What it is
+   * - :doc:`interpolator.current_summing`
+     - built
+     - :class:`~linkelf.core.signal.analog.interpolator_circuit.CurrentSummingInterpolator`
+     - Four differential pairs on the clocks at 0, 90, 180 and 270 degrees share one load; their tails are the weights that set the output's phase.
+   * - :doc:`interpolator.cmos_inverter`
+     - built
+     - :class:`~linkelf.core.signal.analog.interpolator_circuit.CmosInterpolator`
+     - Inverter segments of two neighbouring clock phases drive one node: the share on the later phase moves the crossing between them.
+
+Receive FFE
+-----------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 22 46
+
+   * - Entry
+     - Status
+     - Implemented by
+     - What it is
+   * - :doc:`rx_ffe.lc_line`
+     - built
+     - :class:`~linkelf.core.signal.analog.rx_ffe_circuit.LcLineFfe`
+     - A tapped line of constant-k sections, series coils and shunt capacitances ended in the line's impedance, with a differential pair per tap on one resistive load: the pairs' gates are part of the line's capacitance, and their tails set the weights.
+   * - :doc:`rx_ffe.buffer_line`
+     - built
+     - :class:`~linkelf.core.signal.analog.rx_ffe_circuit.BufferLineFfe`
+     - A tapped line of resistively loaded differential pairs, m equal ones a cell, whose poles are the delay, with a differential pair per tap on one resistive load.
 
 Device figures
 --------------
@@ -422,10 +498,20 @@ Shared symbols
    esd.bridged_t_coil
    esd.distributed
    photodiode.pin_equivalent_circuit
+   photodiode.surface_pin
    modulator.lumped_junction
    latch.cml_latch
    latch.strongarm
    driver.cmos_inverter
    driver.stacked_cmos
    driver.sst_segmented
+   driver.shunt_branch
    driver.current_mode
+   driver.laser_current_steering
+   driver.laser_push_pull
+   summer.resistive
+   summer.integrating
+   interpolator.current_summing
+   interpolator.cmos_inverter
+   rx_ffe.lc_line
+   rx_ffe.buffer_line

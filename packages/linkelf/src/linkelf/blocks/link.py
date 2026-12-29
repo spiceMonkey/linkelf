@@ -397,6 +397,47 @@ def _front_end_double_counts(link: "Link") -> list[tuple]:
     return out
 
 
+def _after_summed_powers(blocks: list, feeds: str | None = None) -> list[str]:
+    """Why light that is a power with no phase, a multimode or an imaging fiber's sum of its shares or a light-emitting diode's, cannot go into a block that
+    acts on the field: one line for each such block of a path, and for a side chain that ``feeds`` a block's input with it. A block whose output is such light says so in
+    ``sums_powers``. An imaging fiber, and a multimode one told the light's width, take a light-emitting diode's light, and no other."""
+    from linkelf.blocks.optical.fiber import ImagingFiber, MultimodeFiber
+    from linkelf.blocks.optical.micro_led import MicroLed
+    from linkelf.blocks.optical.passive import Coupler, OpticalAttenuator
+
+    def what(el) -> tuple:
+        """Who hands on such light, what it is, and it for short."""
+        if isinstance(el, MultimodeFiber):
+            return f"the multimode fiber {el.name!r}", "the sum of its colours' and mode groups' powers" if el.light_width_m > 0 else "the sum of its mode groups' powers", "its output is a sum of powers"
+        if isinstance(el, ImagingFiber):
+            return f"the imaging fiber {el.name!r}", "the sum of its colours' and angles' powers", "its output is a sum of powers"
+        return f"the light-emitting diode {el.name!r}", "a power", "its light is a power"
+
+    out, summed, lit = [], None, False
+    for el in blocks:
+        takes_field, gives_field = el.input_domain == "field", el.output_domain == "field"
+        spread = isinstance(el, (MultimodeFiber, ImagingFiber))
+        wide = isinstance(el, ImagingFiber) or isinstance(el, MultimodeFiber) and el.light_width_m > 0               # for a diode's light
+        plain = (el.bypass or isinstance(el, OpticalAttenuator) or isinstance(el, Coupler) and el.jones is None and el.polarization_loss_db == 0
+                 or spread and not el.sums_powers or wide and isinstance(summed, MicroLed))
+        if summed is not None and takes_field and gives_field and not plain:
+            who, gives, _ = what(summed)
+            out.append(f"{el.name!r} acts on the light's field, and {who} before it hands on {gives}, which has no phase: only a photodetector, an attenuator or a coupler of plain loss can follow it"
+                       + (" (give the first the whole length)" if spread and type(el) is type(summed) else ""))
+        elif wide and lit and summed is None and el.sums_powers:
+            out.append(f"{what(el)[0]} spreads the power of a light-emitting diode's light, tens of nanometres wide in very many modes, and the light before it is a field: "
+                       + ("a laser's light has light_width_m 0" if isinstance(el, MultimodeFiber) else "give a laser's light a SingleModeFiber or a MultimodeFiber"))
+        lit = gives_field and (lit or not takes_field)
+        if getattr(el, "sums_powers", False):
+            summed = el
+        elif not gives_field:
+            summed = None                                                # detected: a current from here on
+    if summed is not None and feeds is not None:
+        who, _, short = what(summed)
+        out.append(f"{who} feeds {feeds!r}, which acts on the light's field: {short} and has no phase")
+    return out
+
+
 def _tx_front_end_double_counts(link: "Link") -> list[tuple]:
     """``(block's name, text)`` for each place a transmitter's front end is given twice (the pairings are
     :class:`~linkelf.blocks.analog.TxFrontEndDoubleCountWarning`'s): a transmitter's noise per symbol beside the noise of the driver
@@ -419,6 +460,13 @@ def _tx_front_end_double_counts(link: "Link") -> list[tuple]:
     out = []
     for path in (link.through, *(a.blocks for a in link.aggressors)):
         blocks = [link.blocks.get(n) for n in tuple(path)]
+        for tx in (b for b in blocks if isinstance(b, PamTransmitter) and not b.bypass):
+            if tx.tx_noise_rms_v > 0 and tx._driver_noise > 0:
+                given = "noise_rms_v" if tx.noise_rms_v is not None else "snr_tx_db"
+                out.append((tx.name, f"{tx.name}: its noise per symbol ({given}, {tx.tx_noise_rms_v * 1e3:.4g} mV RMS) and the noise of its "
+                                     f"driver's FFE's circuit ({tx.tx_ffe.name}, {np.sqrt(tx._driver_noise) * 1e9:.4g} nV/rtHz) are both drawn and added: if "
+                                     "the first is the transmitter's total, it holds the driver's already, so that is counted twice: keep "
+                                     "one (circuit_noise=False, under train E's rule)"))
         for tx, drv in zip(blocks, blocks[1:]):
             if not (isinstance(tx, PamTransmitter) and isinstance(drv, TxDriver)) or tx.bypass or drv.bypass:
                 continue
@@ -429,18 +477,42 @@ def _tx_front_end_double_counts(link: "Link") -> list[tuple]:
                                       f"{drv.name}, the driver right after it ({', '.join(forms)}), are its output stage's noise at two "
                                       "levels, and both are drawn and added, so the same noise may be counted twice: keep one ("
                                       "under the rule)"))
+            if tx._driver_noise > 0 and forms:
+                out.append((drv.name, f"{tx.name}: the noise of its driver's FFE's circuit ({tx.tx_ffe.name}) and the noise of {drv.name}, the "
+                                      f"driver right after it ({', '.join(forms)}), are one output stage's given twice, and both are drawn and "
+                                      "added: keep one (under train E's rule)"))
             if edged(tx) and drv.sparams is None:
                 out.append((drv.name, f"{tx.name}: its own edge (PamTransmitter.edge, {tx.edge.kind}) and the response of {drv.name}, "
                                       f"the driver right after it ({drv.response}, {drv.bandwidth_hz / 1e9:.4g} GHz), both act on its "
                                       "waveform: if the driver is the transmitter's own output stage (a DSP's driver), its response "
                                       "already holds that stage's edge, so the edge is counted twice: keep one"))
-            pole = getattr(tx.tx_ffe, "pole_hz", None) if getattr(tx.tx_ffe, "node_sos", None) is not None else None
+            pole = getattr(tx.tx_ffe, "pole_in_run_hz", None)
             if pole is not None and drv.sparams is None:
-                out.append((drv.name, f"{tx.name}: the output node's pole of its driver's FFE {tx.tx_ffe.name} (DriverFfe.pole_hz, "
+                out.append((drv.name, f"{tx.name}: the output node's pole of its driver's FFE {tx.tx_ffe.name} (DriverFfe's pole, "
                                       f"{pole / 1e9:.4g} GHz) and the response of {drv.name}, the driver right after it ({drv.response}, "
                                       f"{drv.bandwidth_hz / 1e9:.4g} GHz), both act on its waveform: if the driver is that output stage, "
                                       "its response already holds the node's pole, so the pole is counted twice: keep one ("
                                       "under train E's rule)"))
+        for tx, nxt in zip(blocks, blocks[1:] + [None]):
+            f = getattr(tx, "tx_ffe", None) if isinstance(tx, PamTransmitter) and not tx.bypass else None
+            load = getattr(f, "circuit", None) and not f.bypass and (f.loading if f.loading is not None else f.circuit.loading)
+            if not load:
+                continue
+            for port in {id(x): x for x in ports(nxt)}.values():
+                r = float(np.max(np.asarray(port.r_ohm, dtype=float)))
+                if not math.isclose(r, load.r_t_ohm, rel_tol=1e-9):
+                    out.append((port.name, f"{tx.name}: its driver's FFE {f.name} is built matched to {load.r_t_ohm:g} ohm a side (its loading), "
+                                           f"and port {port.name}, its source in the link, is {r:g} ohm: its swing, pole, noise and power are "
+                                           "taken at another line: give them one resistance"))
+                if port.c_f and load.c_pad_f:
+                    out.append((port.name, f"{tx.name}: its driver's FFE {f.name}'s output pole holds a pad of {load.c_pad_f * 1e15:.4g} fF (its "
+                                           f"loading), and port {port.name} carries {port.c_f * 1e15:.4g} fF beside it, so the pad is counted "
+                                           "twice: keep one (under train E's rule)"))
+            shunt = _first_shunt(nxt)
+            if shunt is not None and load.c_pad_f:
+                out.append((shunt[0], f"{tx.name}: its driver's FFE {f.name}'s output pole holds a pad of {load.c_pad_f * 1e15:.4g} fF (its "
+                                      f"loading), and {shunt[0]}, the first shunt element after it, carries {shunt[1] * 1e15:.4g} fF beside "
+                                      "it, so the pad is counted twice: keep one (under train E's rule)"))
         seen = set()
         for tx in (b for b in blocks if edged(b)):
             for port in (x for b in blocks for x in ports(b)):
@@ -1270,6 +1342,9 @@ class Link:
                 problems.append(f"side chain {key!r} starts with {units[0][0]!r}, which takes {units[0][1]}: a side chain starts "
                                 "with a source, such as a laser")
             joined(units, el.side_inputs[inp], f"{target!r} on its input {inp!r}")
+        fed = dict.fromkeys((self.through, *(a.blocks for a in self.aggressors)), None) | {names: key for key, names in self.feeds.items()}
+        for names, key in fed.items():
+            problems += _after_summed_powers([self.blocks[n] for n in names if n in self.blocks], key)
         return problems
 
     def _unfed(self) -> list[str]:

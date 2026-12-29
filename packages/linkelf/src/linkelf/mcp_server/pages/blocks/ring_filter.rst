@@ -58,6 +58,8 @@ nearest order alone 28.8 dB at 1200 GHz. In time the block runs the nearest orde
 order) and adds the other orders' still response at the carrier: a still field gets the exact ring to 1e-12, and a modulated one
 within 0.011 dB of it within 13 GHz of a resonance, under 0.11 dB 26.6 GHz away at a neighbour 1,200 GHz off.
 
+*Reference:* B. E. Little et al., J. Lightwave Technol. 15(6), 1997.
+
 Knobs
 -----
 

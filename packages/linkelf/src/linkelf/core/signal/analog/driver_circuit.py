@@ -60,7 +60,7 @@ from linkelf.core.signal.analog.driver_contract import (LN4, DeviceClass, DriveL
                                                         DriverResponse, edge_20_80, step_shape)
 
 __all__ = ["QuotedLoad", "CmosInverterDriver", "StackedCmosDriver", "ThickOxideInverterDriver", "PushPullRingDriver",
-           "DRIVER_TOPOLOGIES", "SIZINGS"]
+           "DRIVER_TOPOLOGIES", "SIZINGS", "predriver_tau_s", "predriver_stage_count", "predriver_chain_f"]
 
 LN2 = math.log(2.0)
 #: the two sizings (module notes): the closed form's width, and the width whose exact edge is the response's
@@ -109,6 +109,25 @@ class QuotedLoad:
     def __post_init__(self):
         if not self.r_ohm > 0:
             raise ValueError(f"a quoted load's resistance is above 0, not {self.r_ohm!r}")
+
+
+# ------------------------------------------------------------------ a tapered pre-driver, for any driver whose gates one drives
+
+def predriver_tau_s(device: DeviceClass, v_stage: float, fanout: float) -> float:
+    """A pre-driver chain's last stage, s, its supply ``v_stage``: r_sw_w k (2 c_d + 2 f c_g) per width, whatever its width (its load ``fanout`` times its input)."""
+    k = device.overdrive_ratio(v_stage)
+    return float(device.r_sw_w) * k * (2.0 * float(device.c_d_per_w) + 2.0 * float(fanout) * float(device.c_g_per_w))
+
+
+def predriver_stage_count(gate_c_f: float, c0_f: float, fanout: float) -> int:
+    """Stages of a chain tapered by ``fanout`` from an input of ``c0_f`` up to a load of ``gate_c_f``: at least one."""
+    return max(1, math.ceil(math.log(max(gate_c_f / c0_f, 1.0)) / math.log(fanout)))
+
+
+def predriver_chain_f(gate_c_f: float, device: DeviceClass, fanout: float, stages: int) -> float:
+    """The capacitance a chain switches, F: its load, and each stage's gates and drains before it."""
+    ratio = float(device.c_d_per_w) / (float(device.c_g_per_w) * fanout)
+    return gate_c_f * sum(fanout ** (-j) for j in range(stages)) * (1.0 + ratio)
 
 
 # ------------------------------------------------------------------ the switching drivers of a ring modulator
@@ -175,8 +194,7 @@ class _Stack(DriverCircuit):
     @staticmethod
     def _tau_pre(device: DeviceClass, v_stage: float, fanout: float) -> float:
         """The pre-driver's last stage, s (:attr:`tau_pre_s`)."""
-        k = device.overdrive_ratio(v_stage)
-        return float(device.r_sw_w) * k * (2.0 * float(device.c_d_per_w) + 2.0 * float(fanout) * float(device.c_g_per_w))
+        return predriver_tau_s(device, v_stage, fanout)
 
     @classmethod
     def _terms(cls, response: DriverResponse, load: DriveLoad, device: DeviceClass, n: int, v_stage: float, fanout: float, *,
@@ -394,7 +412,7 @@ class _Stack(DriverCircuit):
     @property
     def predriver_stages(self) -> int:
         """Stages of each chain, tapered by ``fanout`` from ``c0_f``: at least one."""
-        return max(1, math.ceil(math.log(max(self.gate_c_f / self.c0_f, 1.0)) / math.log(self.fanout)))
+        return predriver_stage_count(self.gate_c_f, self.c0_f, self.fanout)
 
     def elmore_s(self) -> float:
         """The Elmore delay at the junction, s (module notes): the response's time constant by construction, closed-form sizing."""
@@ -559,8 +577,7 @@ class _Stack(DriverCircuit):
         load = 0.25 * self.load.total_c_f * v_sw ** 2
         own = 0.25 * (2.0 * float(d.c_d_per_w) * self.width_m) * v_sw ** 2
         inner = sum(0.25 * x["c_f"] * x["dv_v"] * x["rail_v"] for x in self.inner_nodes())
-        ratio = float(d.c_d_per_w) / (float(d.c_g_per_w) * self.fanout)
-        chain = self.gate_c_f * sum(self.fanout ** (-j) for j in range(self.predriver_stages)) * (1.0 + ratio)
+        chain = predriver_chain_f(self.gate_c_f, d, self.fanout, self.predriver_stages)
         pre = 0.25 * self.chains * chain * v ** 2 if self.v_bias_v is None else 0.25 * chain * (v * v + v * v_sw)
         beta = 1.0 / (self.r_on_ohm * (v - float(d.v_th)))
         ramp = 2.2 * self.tau_pre_s / 0.8

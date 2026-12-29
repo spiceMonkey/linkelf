@@ -626,6 +626,7 @@ class PamTransmitter(Block):
             self.levels = self.mapper.levels
         self.tx_ffe = self.ffe if self.ffe is not None else TxFfe(f"{self.name}.ffe", self.timebase, taps=self.ffe_taps,
                                                                     floating_banks=self.floating_banks, n_fixed=self.n_fixed)
+        self._match_driver_swing()
         self._check_dsp()
         self._check_driver_ffe()
         if self.ddj_ui and self._ffe_on_waveform:
@@ -643,14 +644,17 @@ class PamTransmitter(Block):
         f_b = 1 / self.timebase.ui_s
         f = np.linspace(0, f_b * self.timebase.samples_per_ui / 2, 257)
         held = 2 / f_b * np.sinc(f / f_b) ** 2 * np.abs(self._edge_response(f)) ** 2     # a white per-UI value of unit variance
+        node = 1.0 if self._node_sos is None else np.abs(sos_response(self._node_sos, f, f_b * self.timebase.samples_per_ui)) ** 2
+        held = held * node                                          # through a driver's output node, as the run's noise goes
         srcs = []
         if self.has_tx_noise:
             srcs.append(NoiseSource.voltage(f"{self.name}.tx_noise", f_hz=f, psd_v2_per_hz=self.tx_noise_rms_v**2 * held))
         if self.dac_on and self.dac.quantization_v2:
             srcs.append(NoiseSource.voltage(f"{self.dac.name}.quantization", f_hz=f,
                                             psd_v2_per_hz=self.dac.quantization_v2 * held))
+        if self._driver_noise:
+            srcs.append(self.driver_noise_source())
         if self._tap_jitter_v2:                                  # a driver's FFE's own tap jitter, as a voltage
-            node = np.abs(sos_response(self._node_sos, f, f_b * self.timebase.samples_per_ui)) ** 2 if self._node_sos is not None else 1.0
             pulses = 1.0 if self.jitter_mode == "edge" else 4 * np.sin(np.pi * f / f_b) ** 2     # whole pulses: e(t) - e(t - T)
             srcs.append(NoiseSource.voltage(f"{self.tx_ffe.name}.tap_jitter", f_hz=f,
                                             psd_v2_per_hz=2 / f_b * self._tap_jitter_v2 * np.abs(self._edge_response(f)) ** 2 * node
@@ -703,11 +707,39 @@ class PamTransmitter(Block):
             if self.precoder.n_levels != int(self.n_levels):
                 raise ValueError(f"{self.name}: its precoder is mod {self.precoder.n_levels}, the transmitter has {self.n_levels} levels")
 
+    def _match_driver_swing(self) -> None:
+        """A driver's FFE built from its circuit drives this transmitter's outer level: its circuit derived at that swing."""
+        f = self.tx_ffe
+        peak = float(np.max(np.abs(self.mapper.levels_v)))
+        if getattr(f, "circuit", None) is None or not peak or np.isclose(f.swing_v, peak, rtol=1e-9, atol=0.0):
+            return
+        self.ffe = self.tx_ffe = dataclasses.replace(f, swing_v=peak)
+
+    @property
+    def _driver_noise(self) -> float:
+        """Its driver's FFE's circuit's own noise ahead of the output's pole, V^2/Hz one-sided; 0 with none, or off."""
+        return 0.0 if self.disabled else float(getattr(self.tx_ffe, "noise_in_run_v2_per_hz", 0.0))
+
+    def driver_noise_source(self) -> NoiseSource | None:
+        """Its driver's FFE's circuit's own noise at the output: white, through the output node's pole as the run discretizes
+        it, 0 to fs / 2; None with none. It is an analog noise, not one value per symbol, so the walk carries it as a later block's."""
+        s = self._driver_noise
+        if not s:
+            return None
+        fs = self.timebase.samples_per_ui / self.timebase.ui_s
+        f = np.linspace(0.0, fs / 2, 2049)
+        node = 1.0 if self._node_sos is None else np.abs(sos_response(self._node_sos, f, fs)) ** 2
+        return NoiseSource.voltage(f"{self.tx_ffe.name}.driver_noise", f_hz=f, psd_v2_per_hz=s * node * np.ones(f.size))
+
     def _check_driver_ffe(self) -> None:
         """A driver's FFE whose taps keep their own timing (:class:`~linkelf.blocks.analog.DriverFfe`): no per-UI sum
         for a DAC or a memoryless DPD to act on, the taps retimed at the output (``jitter_point="output"``), each skew inside the hold's
         reach; and a tap's own jitter that equals the clock's, which may be the clock's total given again."""
         f = self.tx_ffe
+        if getattr(f, "circuit", None) is not None and (self.dac_on or self.dpd_on):
+            raise ValueError(f"{self.name}: its {'DAC' if self.dac_on else 'memoryless DPD'} sets the output's levels, and the driver's FFE "
+                             f"{f.name} is built from its circuit, whose segments or tails set them: a driver's segments are its converter "
+                             "(DriverFfe segments=)")
         if not self._per_tap:
             return
         if self.dac_on or self.dpd_on:
@@ -788,6 +820,8 @@ class PamTransmitter(Block):
             ffe = TxFfe(f"{self.name}.ffe", self.timebase, taps=tuple(self.ffe_taps))
             return dataclasses.replace(self, amplitude_v=float(self.amplitude_v) * swing, dac=None, ffe=ffe, ffe_taps=(1.0,),
                                        floating_banks=(), n_fixed=None)
+        if getattr(self.tx_ffe, "circuit", None) is not None:           # its driver as built, not one derived at the small swing
+            return dataclasses.replace(self, amplitude_v=float(self.amplitude_v) * swing, dac=None, ffe=self.tx_ffe.without_circuit())
         return dataclasses.replace(self, amplitude_v=float(self.amplitude_v) * swing, dac=None)
 
     def transmit_dsp(self, symbols) -> TxDspOutput:
@@ -810,7 +844,8 @@ class PamTransmitter(Block):
         """The same transmitter with no Tx noise and no random jitter. Its driver's data-dependent jitter (``ddj_ui``) is a function
         of the data, so it stays. Its hold keeps its delay (:attr:`delay_samples`), so its waveform is where the
         jittered one's is."""
-        taps_loud = self.ffe is not None and bool(np.any(getattr(self.ffe, "jitters_ui", 0.0)))     # a driver's FFE
+        taps_loud = self.ffe is not None and (bool(np.any(getattr(self.ffe, "jitters_ui", 0.0)))     # a driver's FFE
+                                              or bool(getattr(self.ffe, "noise_in_run_v2_per_hz", 0.0)))     # its circuit's noise
         if not (self.has_tx_noise or self.jitter_rj_ui or self.jitter_dd_ui or self.jitter_extra or self.jitter_sources or taps_loud):
             return self
         quiet = {"ffe": self.ffe.quiet()} if taps_loud else {}
@@ -880,7 +915,7 @@ class PamTransmitter(Block):
         sos = self._node_sos
         if sos is not None:
             fs = self.timebase.samples_per_ui / self.timebase.ui_s
-            h = sos_chunk(sos, np.r_[h, np.zeros(pole_tail_samples(self.tx_ffe.pole_hz, fs))]).y
+            h = sos_chunk(sos, np.r_[h, np.zeros(pole_tail_samples(self.tx_ffe.pole_in_run_hz, fs))]).y
         return np.zeros_like(h) if self.disabled else h
 
     def _fir_response(self) -> np.ndarray:
@@ -944,6 +979,8 @@ class PamTransmitter(Block):
             state["tap_jitter"] = tuple(white_noise_new(float(s), rng) if s else None for s in self.tx_ffe.jitters_ui)
         if self._node_sos is not None:
             state["node"] = None
+        if self._driver_noise:                                  # its driver's circuit's noise, per sample, drawn after everything else
+            state["driver_noise"] = white_noise_new(float(np.sqrt(self._driver_noise / (2 * timebase.dt_s))), rng)
         return state
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
@@ -1013,6 +1050,9 @@ class PamTransmitter(Block):
             wave, st["edge"] = lfilter(self.edge.taps, [1.0], held, zi=st["edge"])
         else:
             wave = self.edge.taps[0] * held
+        if st.get("driver_noise") is not None:          # its circuit's own noise, into the node
+            st["driver_noise"], v = noise_read(st["driver_noise"], wave.size)
+            wave = wave + v
         if self._node_sos is not None:                  # a driver's output node
             wave, st["node"] = sos_chunk(self._node_sos, wave, st["node"])
         out = Chunk(values=wave, start=chunk.start * m, timebase=self.timebase, kind="waveform", unit="V")

@@ -29,6 +29,11 @@ times the decisions before it, the slicer input a DFE with the target's taps wou
 stand for the decisions there too. The decisions' delay, which a bang-bang detector pairs its edges by, is taken from the wiring as
 a run takes it: the Rx FFEs' cursors before the observed block and a sequence detector's depth.
 
+An analog DFE at its system level or its circuit reads the sampler's clock and gives the edges on its summer, less its feedback at the
+edge instant, and those are the edges the loop reads in a run: the curve is measured on them too. A direct
+first tap whose feedback comes half a UI after its decision or later leaves the decision before last on the edge, so the crossings part in
+two groups; with a large tap the curve is flat between them, and its slope at the lock then says little of the loop.
+
 New for the time-domain loops; Annex 93A defines no CDR loop.
 """
 
@@ -45,6 +50,7 @@ from linkelf.core.analysis.measure import symbol_delay
 from linkelf.core.signal.dsp.detection import dfe_chunk
 from linkelf.core.types import Chunk, SettingUpdate
 from linkelf.engines.adapters import GainControl
+from linkelf.blocks.analog_dfe import AnalogDfe
 from linkelf.blocks.linear import SampleDelay
 from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.receiver import DecisionFeedback, MlseDetector
@@ -231,16 +237,17 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
     tx = run.values["symbols"].astype(np.int64)
     levels = pam_levels(cdr.n_levels)
     between = through[at + 1: through.index(observe)]
+    summer = isinstance(dec, AnalogDfe) and dec.reads_sampler                  # its loop reads the edges on its summer
 
     def sample(offset):
-        """The input of the decision block at a held offset, and the edge samples; the same streams at each."""
+        """The input of the decision block at a held offset, the edge samples and the sampler's timing; the same streams at each."""
         held = dataclasses.replace(sampler, timing_input=False, phase_samples=sampler.phase_samples + offset * m)
         r = held.process(wave, held.init_state(tb, np.random.default_rng((seed, 0))))
         x = r.out
         for k, name in enumerate(between):
             el = link.blocks[name]
             x = el.process(x, el.init_state(tb, np.random.default_rng((seed, k + 1)))).out
-        return x, r.observables.get("edges")
+        return x, r.observables.get("edges"), r.observables.get("timing")
 
     delay = 0
     if decisions == "known":
@@ -254,9 +261,22 @@ def measure_s_curve(conf, stimulus, n_symbols=40000, *, offsets_ui=None, decisio
 
     mean = np.empty(offsets.size)
     for i, offset in enumerate(offsets):
-        x, edges = sample(offset)
+        x, edges, timing = sample(offset)
         rng = np.random.default_rng((seed, len(between) + 1))
-        if decisions == "known" and delay < 0:                      # sample j belongs to symbol j - delay
+        if summer:
+            given = tuple(SettingUpdate(name, e[1], e[0]) for name, e in (("timing", timing), ("edges", edges)) if e is not None and np.size(e[1]))
+            if decisions == "known":                                # its summer fed the symbol each UI holds, from the first that has one
+                lead = max(-delay, 0)
+                blk = dataclasses.replace(dec, feedback="known", known_delay_ui=max(delay, 0))
+                x = dataclasses.replace(x, values=x.values[: tx.size - lead])
+                given += (SettingUpdate("known", tx[lead:], 0),)
+            else:
+                blk = dec
+                given += (SettingUpdate("known", tx, 0),) if dec.feedback == "known" else ()
+            r = blk.process(x, blk.init_state(tb, rng), given)
+            edges, cut = r.observables.get("edges"), max(delay, 0) if decisions == "known" else 0
+            y, symbols = r.out.values[cut:], (r.observables["fed"] if decisions == "known" else r.observables["symbols"])[cut:]
+        elif decisions == "known" and delay < 0:                    # sample j belongs to symbol j - delay
             known = tx[-delay: -delay + x.n]
             y, symbols = dfe_chunk(plain.init_state(tb, rng), x.values[: known.size], known_symbols=known).slicer_in, known
         elif decisions == "known":

@@ -281,7 +281,7 @@ from linkelf.profiles.mrm_cpo_nrz import CORNERS, els_rin_profile, mrm_cpo_nrz_p
 from linkelf.system.config import ConfiguredLink, at_settings
 from linkelf.system._designs import Builder
 from linkelf.system._designs import _counted as C
-from linkelf.system._designs import _devices
+from linkelf.system._designs import _devices, _equalizers
 from linkelf.system._designs import pam4_pluggable as _P
 from linkelf.system._designs._ctle import at_circuit_level
 from linkelf.system._designs.nrz_optical_reference import _count as _shared_count
@@ -296,8 +296,8 @@ __all__: list[str] = []
 
 #: the package's crossings (module notes): the interposer's, the hybrid bond's, and the records' own
 INTEGRATIONS = ("2p5d", "3d", "recorded")
-#: what each mixed-signal equalizer may be (no circuit level for them)
-EQUALIZER_MODELS = ("off", "ideal", "system")
+#: what each mixed-signal equalizer may be; the Tx FFE has no ``"circuit"`` here (:func:`equalizer_models`)
+EQUALIZER_MODELS = ("off", "ideal", "system", "circuit")
 #: the TIA behind the crossing
 TIA_BUILDS = ("codesigned", "rebuilt", "summed", "designed")
 #: the photodiode's devices under a co-designed front end
@@ -516,20 +516,22 @@ def _integration(p: Profile) -> str:
 
 
 def equalizer_models(p: Profile) -> dict:
-    """The three mixed-signal equalizers' models, ``{"tx_ffe", "rx_ffe", "rx_dfe"}`` each ``"off"``, ``"ideal"`` or ``"system"``,
-    checked: ``"circuit"`` is refused, and the DFE's model and its tap count agree (none is the slicer
-    alone, ``"off"``, unless the model is ``"system"``, which needs a tap; ``"off"`` with taps is refused)."""
+    """The three mixed-signal equalizers' models, ``{"tx_ffe", "rx_ffe", "rx_dfe"}`` each ``"off"``, ``"ideal"``, ``"system"`` or
+    ``"circuit"``, checked: the Tx FFE's ``"circuit"`` is refused (its drivers' circuits end in a 50 ohm line, and
+    this design's drives a ring's junction), and the DFE's model and its tap count agree (none is the slicer alone, ``"off"``, unless
+    the model is ``"system"`` or ``"circuit"``, which need a tap; ``"off"`` with taps is refused)."""
     out = {}
     for key in ("tx_ffe", "rx_ffe", "rx_dfe"):
         v = p.value(f"{key}_model") if f"{key}_model" in p.parameters else ("ideal" if key == "rx_dfe" else "off")
-        if v == "circuit":
-            raise ProfileConflict(f"{p.name}: {key}_model 'circuit': no circuit is modelled for the mixed-signal equalizers ("
-                                  "their system level only; the TIA and the CTLE carry the circuits)")
+        if v == "circuit" and key == "tx_ffe":
+            raise ProfileConflict(f"{p.name}: tx_ffe_model 'circuit': the FFE drivers' circuits drive a terminated 50 ohm line, and this "
+                                  "design's driver a ring's junction, a capacitance: no circuit of a Tx FFE is modelled for it"
+                                  "; 'system' is its behavioural level")
         if v not in EQUALIZER_MODELS:
             raise ProfileConflict(f"{p.name}: {key}_model is one of {EQUALIZER_MODELS}, not {v!r}")
         out[key] = str(v)
     n = int(_num(p, "dfe_taps"))
-    if (out["rx_dfe"] == "off" and n) or (out["rx_dfe"] == "system" and not n):
+    if (out["rx_dfe"] == "off" and n) or (out["rx_dfe"] in ("system", "circuit") and not n):
         raise ProfileConflict(f"{p.name}: rx_dfe_model {out['rx_dfe']!r} with dfe_taps {n}: an analog DFE needs a tap, and a DFE "
                               "that is off has none")
     if not n:
@@ -1592,7 +1594,8 @@ def _driver_ffe(p: Profile, tb: TimeBase, name: str) -> DriverFfe | None:
 
 def _rx_ffe(p: Profile, tb: TimeBase) -> AnalogFfe | None:
     """The analog Rx FFE before the sampler: None when off; its taps at the cursor alone until
-    the solve sets them; at ``"system"`` the profile's cells, tap DAC and summer."""
+    the solve sets them; at ``"system"`` the profile's cells, tap DAC and summer, and at ``"circuit"`` the circuit that gives them
+    (:func:`~linkelf.system._designs._equalizers.rx_ffe_at_circuit_level`)."""
     model = equalizer_models(p)["rx_ffe"]
     if model == "off":
         return None
@@ -1600,28 +1603,31 @@ def _rx_ffe(p: Profile, tb: TimeBase) -> AnalogFfe | None:
     taps = tuple(1.0 if i == cursor else 0.0 for i in range(n))
     if model == "ideal":
         return AnalogFfe("rx_ffe", tb, taps=taps, cursor=cursor)
-    return AnalogFfe("rx_ffe", tb, taps=taps, cursor=cursor, cell_bandwidth_hz=_num(p, "rx_ffe_cell_bandwidth_hz"),
-                     cell_loss_db=_num(p, "rx_ffe_cell_loss_db"), cell_delay_error_ui=_num(p, "rx_ffe_cell_delay_error_ui"),
-                     tap_dac=tap_dac(int(_num(p, "rx_ffe_tap_bits")), _num(p, "rx_ffe_tap_full_scale")),
-                     summer_bandwidth_hz=_num(p, "rx_ffe_summer_bandwidth_hz"),
-                     summer_noise_v_per_rthz=_num(p, "rx_ffe_summer_noise_v_per_rthz"))
+    ffe = AnalogFfe("rx_ffe", tb, taps=taps, cursor=cursor, cell_bandwidth_hz=_num(p, "rx_ffe_cell_bandwidth_hz"),
+                    cell_loss_db=_num(p, "rx_ffe_cell_loss_db"), cell_delay_error_ui=_num(p, "rx_ffe_cell_delay_error_ui"),
+                    tap_dac=_equalizers.rx_ffe_dac(p),
+                    summer_bandwidth_hz=_num(p, "rx_ffe_summer_bandwidth_hz"),
+                    summer_noise_v_per_rthz=_num(p, "rx_ffe_summer_noise_v_per_rthz"))
+    return _equalizers.rx_ffe_at_circuit_level(ffe, p) if model == "circuit" else ffe
 
 
 def _dfe(p: Profile, tb: TimeBase, levels_v, train: int):
     """The slicer with its comparators and the DFE's taps (``dfe_taps``): the DSP DFE when off or ideal, the analog
-    DFE's summer at ``"system"``."""
+    DFE's summer at ``"system"``, its circuit at ``"circuit"``
+    (:func:`~linkelf.system._designs._equalizers.dfe_at_circuit_level`)."""
     model = equalizer_models(p)["rx_dfe"]
     n_taps = int(_num(p, "dfe_taps"))
     common = dict(taps=(0.0,) * n_taps, thresholds_v=(0.0,), train_ui=train, slicer_interleave=int(_num(p, "slicer_interleave")),
                   slicer_offset_rms_v=_num(p, "slicer_offset_rms_v"), slicer_trim_lsb_v=_num(p, "slicer_trim_lsb_v"),
                   min_overdrive_v=_num(p, "min_overdrive_v"))
-    if model != "system":
+    if model not in ("system", "circuit"):
         return DecisionFeedback("dfe", levels_v, tb, **common)
     unrolled = bool(p.value("rx_dfe_unrolled"))
-    return AnalogDfe("dfe", levels_v, tb, **common, feedback_delay_ui=_num(p, "rx_dfe_feedback_delay_ui"),
-                     summer_tau_ui=_num(p, "rx_dfe_summer_tau_ui"), unrolled=unrolled,
-                     tap_bits=int(_num(p, "rx_dfe_tap_bits")), tap_full_scale=_num(p, "rx_dfe_tap_full_scale"),
-                     summer_noise_rms_v=_num(p, "rx_dfe_summer_noise_rms_v"))
+    dfe = AnalogDfe("dfe", levels_v, tb, **common, feedback_delay_ui=_num(p, "rx_dfe_feedback_delay_ui"),
+                    summer_tau_ui=_num(p, "rx_dfe_summer_tau_ui"), unrolled=unrolled,
+                    tap_bits=int(_num(p, "rx_dfe_tap_bits")), tap_full_scale=_num(p, "rx_dfe_tap_full_scale"),
+                    summer_noise_rms_v=_num(p, "rx_dfe_summer_noise_rms_v"))
+    return _equalizers.dfe_at_circuit_level(dfe, p) if model == "circuit" else dfe
 
 
 def _ring(p: Profile, tb: TimeBase, name: str, wavelength_nm: float, *, thermal: bool = True, input_scale: float = 1.0,
@@ -2532,6 +2538,21 @@ def neighbour_copy(pd: Photodetector, name: str, *, shot_noise: bool = True) -> 
                          transit_time_s=tau, transit_form=form)
 
 
+def _direct_tap_said(p: Profile) -> str | None:
+    """What the build says of a direct first DFE tap beside the receive FFE on the 2.5D interposer, or None: counted with the
+    live clock at 0.65 UI of feedback delay, the clock and the tap move each other later and larger until the clock slips, where at half a
+    UI, on the 3D bond, with no receive FFE or with the tap loop-unrolled they settle."""
+    models = equalizer_models(p)
+    if models["rx_ffe"] == "off" or models["rx_dfe"] not in ("system", "circuit") or _integration(p) != "2p5d":
+        return None
+    delay = _num(p, "rx_dfe_feedback_delay_ui")
+    if bool(p.value("rx_dfe_unrolled")) or delay <= 0.5:
+        return None
+    return (f"{p.name}: a direct first DFE tap with the receive FFE on, its feedback {delay:g} UI after the decision: on the 2.5D interposer the "
+            "clock and the tap did not settle together in the live loop at 0.65 UI (the clock slips). Set rx_dfe_unrolled to True, a "
+            "loop-unrolled first tap, which settles for about the same power")
+
+
 def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal", dispersion: str | None = None, neighbours: bool = True,
                      tx_jitter: bool = True, laser_noise: bool = True, thermal: bool = False, samples_per_ui: int | None = None,
                      neighbour_shot_noise: bool = True, bus_rings: bool = True, reflections: bool = True) -> Link:
@@ -2569,8 +2590,17 @@ def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal",
     -------
     Link
         The victim's lane on the through path, ``cdr`` routed to the sampler, the neighbours as aggressor paths ``a1`` to ``a3``.
+
+    Warns
+    -----
+    LinkElfWarning
+        On the 2.5D interposer with the receive FFE on, a direct first DFE tap whose feedback arrives past half a UI: the clock and the
+        tap do not settle together (:func:`_direct_tap_said`).
     """
     p = _profile(profile, corner)
+    said = _direct_tap_said(p)
+    if said:
+        warnings.warn(said, LinkElfWarning, stacklevel=2)
     tb = _timebase(p, samples_per_ui)
     m = tb.samples_per_ui
     own, others = _wavelengths(p)
@@ -2580,7 +2610,7 @@ def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal",
                             reflections=reflections)
     ctle = _ctle(p, tb)
     train = _train_ui(p, f_b)
-    rj = _num(p, "rx_clock_rj_ui")
+    interpolator, rj = _equalizers.clock_with(p, _equalizers.interpolator_circuit(p))
     ppm = _num(p, "rx_clock_offset_ppm")
     budget = mrm_cpo_nrz_power_budget(p, reflections=reflections)
     sampler = Sampler("sampler", tb, phase_samples=float(m // 2 + 2 * m), timing_input=True, edge_samples=True, max_offset_ui=0.75,
@@ -2617,8 +2647,7 @@ def mrm_cpo_nrz_link(profile: Profile | None = None, *, corner: str = "nominal",
     mode = str(p.value("cdr_mode")) if "cdr_mode" in p.parameters else "live"
     locked = {"mode": mode, "lock_from": "measure"} if mode != "live" else {}    # the S-curve read again, its tangent
     link.blocks[CDR] = DigitalCdr(CDR, tb, kp=kp, ki=ki, detector="bb", update_ui=update, latency_ui=latency, n_levels=2,
-                                  pi_steps_per_ui=_num(p, "cdr_pi_steps_per_ui"), observe="dfe",
-                                  train_ui=train, **locked)
+                                  observe="dfe", train_ui=train, **interpolator, **locked)
     link.add_route(CDR, "sampler", "timing", latency)
     return _lane_powers_applied(p, link)              # the neighbours' received power over the victim's (none by default)
 
@@ -2795,9 +2824,9 @@ def _at_power(conf: ConfiguredLink, settings: Mapping, x_db: float) -> tuple[Con
 
 
 def _mixed(p: Profile) -> bool:
-    """Whether a mixed-signal equalizer is in the link: the Tx FFE or the Rx FFE on, or the DFE at its system level."""
+    """Whether a mixed-signal equalizer is in the link: the Tx FFE or the Rx FFE on, or the DFE at its system or circuit level."""
     m = equalizer_models(p)
-    return m["tx_ffe"] != "off" or m["rx_ffe"] != "off" or m["rx_dfe"] == "system"
+    return m["tx_ffe"] != "off" or m["rx_ffe"] != "off" or m["rx_dfe"] in ("system", "circuit")
 
 
 def _solved(conf: ConfiguredLink, p: Profile, ctle_index: int, offset_ui: float = 0.0) -> dict:

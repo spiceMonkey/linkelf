@@ -26,11 +26,11 @@ import inspect
 
 from linkelf.mcp_server import library as L
 from linkelf.mcp_server.analyses import WORKER_S, _PROFILE, link_kind
-from linkelf.mcp_server.jobs import Analysis, Estimate
+from linkelf.mcp_server.jobs import Analysis, Estimate, MemoryNeed
 from linkelf.mcp_server.library import ToolError
 from linkelf.mcp_server.store import StoreError, digest
 
-__all__ = ["SUBJECT", "NOT_TAKEN", "TEST_S", "pmd_name", "plan", "memory", "estimate", "gather", "snippet", "execute", "JUDGE"]
+__all__ = ["SUBJECT", "NOT_TAKEN", "TEST_S", "pmd_name", "plan", "memory", "need", "estimate", "gather", "snippet", "execute", "JUDGE"]
 
 _LINKS = ("transmitter", "sheet")
 _FILES = ("transmitter_reflection", "receiver_reflection", "fixture")
@@ -248,6 +248,29 @@ def memory(p: dict) -> tuple[str, str]:
     return "light", "one run of a transmitter, or checks of files and declared values"
 
 
+def _key(p: dict) -> str:
+    """What a report's timings and memory are kept under."""
+    tests = sorted(x["test"] for x in p["ready"])
+    return f"judge_pmd/{p['pmd']}/" + "+".join(tests) + "/" + digest([p["subject"].get("transmitter"), p["options"]])[:12]
+
+
+def need(queue, p: dict) -> MemoryNeed:
+    """What the report is expected to hold: earlier reports of the same tests on this machine; else what its transmitter's tests held
+    together, or its sheet's search; none for checks of files and declared values, or for one test of a transmitter."""
+    from linkelf.mcp_server.searches import SHEET_PEAK_GB
+
+    advice = "ask for fewer of its tests at once (tests)"
+    rows = queue.measured_memory(_key(p))
+    if rows:
+        return MemoryNeed(rows[0], f"measured on this machine: the most the last {rows[1]} report(s) of this PMD with these tests held", advice)
+    tests = [x["test"] for x in p["ready"]]
+    if sum(t in _RUN_THE_TRANSMITTER for t in tests) > 1:
+        return MemoryNeed(TX_TESTS_GB, "the package's measure of the transmitter's tests together, on the 100G pluggable's transmitter", advice)
+    if "run_system" in tests:
+        return MemoryNeed(SHEET_PEAK_GB, "the package's measure of one sheet's search (802.3ck KR, four crosstalk paths)", advice)
+    return MemoryNeed(None, "the package has no measure of these tests' memory; none measured on this machine yet", advice)
+
+
 def estimate(queue, ws, p: dict) -> Estimate:
     """The report's estimate: earlier reports of the same PMD and tests on this machine; else its tests' timings added, none where one of
     them has no timing."""
@@ -256,7 +279,7 @@ def estimate(queue, ws, p: dict) -> Estimate:
     tests = [x["test"] for x in p["ready"]]
     given = {t: {k: v for k, v in kw.items() if k != _DECLARED.get(t, ("", "", ()))[1]} for t, kw in p["options"].items()}
     longer = sorted(t for t, kw in given.items() if kw and t in _RUN_THE_TRANSMITTER)        # a capture's length may be among them
-    key = f"judge_pmd/{p['pmd']}/" + "+".join(sorted(tests)) + "/" + digest([p["subject"].get("transmitter"), p["options"]])[:12]
+    key = _key(p)
     rows = queue.measured(key)
     if rows:
         seconds = sorted(s for _, s in rows)[len(rows) // 2]

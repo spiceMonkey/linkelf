@@ -15,8 +15,8 @@ trade-offs of linearity, resolution, tuning range and power (Thakkar, "Design of
 Equalizers", UC Berkeley EECS-2014-189, 2014, pp. 53 to 55); its delays may be one UI or a fraction of one ("Energy-Efficient
 Equalization Circuits", UC Berkeley technical report EECS-2016-178, 2016, p. 4 and its note 2). This block is the continuous-time
 line, at its system level: behavioural values a data sheet or a design's specification gives, each defaulting to the ideal line
-(of the analog circuits only the TIA's and the CTLE's are modelled, so this block has no circuit level and never runs
-at ``"circuit"``).
+; or, with a circuit attached, at the ``"circuit"`` level
+(below, "Its circuit").
 
 It speaks the equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`, role ``"ffe"``): the same
 adapter and solve as the DSP FFE after the sampler (:doc:`SymbolFFE <symbol_ffe>`) drive it, and it says what its hardware does with
@@ -68,6 +68,30 @@ which saturated (:meth:`~linkelf.blocks.receiver.AnalogFfe.tap_report`).
 <linkelf.blocks.stages.TransferCurve.saturation>`, :meth:`TransferCurve.compression
 <linkelf.blocks.stages.TransferCurve.compression>`), on its output after the summer and its noise, as an amplifier's output
 compression is.
+
+**Its circuit**. :meth:`AnalogFfe.with_circuit <linkelf.blocks.receiver.AnalogFfe.with_circuit>` derives one of two
+topologies (:mod:`~linkelf.core.signal.analog.rx_ffe_circuit`) from the cells' delays, the taps' range (the tap DAC's, or the taps
+themselves), the summer's pole and the capacitance it drives (``loading``). Both weight their taps by a differential pair each on one load,
+
+.. math::
+
+   R_D = \frac{\tau_s - (\rho_{dd}/\omega_T) \sum_i B_i}{C_L}, \qquad g_i = \frac{|c_i|}{R_D}, \qquad
+   \overline{v_n^2} = \frac{2 k T}{C_S}\left(1 + \gamma \sum_i |c_i|\right),
+
+:math:`B_i` tap i's largest weight and :math:`C_S` the summer's whole capacitance. What differs is the line:
+
+- coils (:class:`~linkelf.core.signal.analog.rx_ffe_circuit.LcLineFfe`, :doc:`/circuits/rx_ffe.lc_line`): n constant-k sections a cell, :math:`L =
+  Z_0 D/n` and :math:`C = D/(Z_0 n)`, which stop at :math:`n/(\pi D)`; the pairs' gates are part of C. The input is the wave the stage before
+  the line sends into its match :math:`Z_0`;
+- buffers (:class:`~linkelf.core.signal.analog.rx_ffe_circuit.BufferLineFfe`, :doc:`/circuits/rx_ffe.buffer_line`): m equal stages a cell of
+  :math:`\tau_b = D/m` each, so a bandwidth of :math:`\sqrt{2^{1/m} - 1}\, m/(2\pi D)`, refused where a stage cannot drive its like in
+  :math:`\tau_b`.
+
+A stated ``cell_bandwidth_hz`` is the least a cell of the circuit may have: the sections or stages are the fewest that reach it. The block then runs
+the circuit's own paths in place of the cells' poles and losses, in both engines and in the basis. Each tap's pair compresses the whole signal by its
+own law before the sum, and a line of buffers at every stage, in place of a stated ``transfer_curve``: with ``circuit_compression`` on (the default) the time domain alone runs the link.
+At 53.125 GBd, on the example table, a UI's delay of 40 GHz takes four sections a cell of lossless coils and has no line of buffers at all: 16 stages
+reach 28 GHz and a seventeenth cannot drive the next. :ref:`sphx_glr_auto_examples_filters_plot_rx_ffe_circuits.py` draws it.
 
 **Its basis**, for a solve (:meth:`~linkelf.blocks.receiver.AnalogFfe.tap_basis`): row i is the solve's pulse through
 tap i's path, read UI-spaced at the sampler's phase and interpolation; the decided symbol is the one the cursor tap's path puts
@@ -156,6 +180,32 @@ Knobs
      - ``()``
      - ``()``
      - Kept for the contract; a bank is refused (the line is one delay line).
+   * - ``loading``
+     - —
+     - ``None``
+     - an :class:`~linkelf.core.signal.analog.rx_ffe_contract.RxFfeLoading`
+     - What each side of the summer drives, F; required to attach a circuit.
+   * - ``circuit``
+     - —
+     - ``None``
+     - an :class:`~linkelf.core.signal.analog.rx_ffe_contract.RxFfeCircuit`
+     - The circuit it is built from; :meth:`~linkelf.blocks.receiver.AnalogFfe.with_circuit` derives it. ``cell_bandwidth_hz`` and ``cell_loss_db`` are
+       not given beside it.
+   * - ``circuit_noise``
+     - —
+     - ``True``
+     - ``True`` or ``False``
+     - With a circuit, whether its own noise runs. Off: the stated one.
+   * - ``circuit_compression``
+     - —
+     - ``True``
+     - ``True`` or ``False``
+     - With a circuit, whether its pairs compress the signal. Off: its small-signal response, which the statistical engine takes.
+   * - ``stated``
+     - —
+     - ``None``
+     - a :class:`~linkelf.blocks.receiver.StatedRxFfe`
+     - The stated figures its circuit took over, for comparison.
    * - ``tap_mask``
      - —
      - derived
@@ -174,6 +224,10 @@ pole is :math:`N_0^2 (\pi f_s/f_s')\sinh b / (\cosh b - \cos(2\pi f/f_s'))`, :ma
 block in a time-domain run on a 4,097-point grid (as a CTLE draws its own) and weighed by the walk from the same density. It does not
 depend on the taps, so it does not move a solve. A noise needs the summer's pole: a white noise to the grid's half rate would change
 with the samples per UI, so it is refused.
+
+**Its circuit's.** With a circuit, what it draws in place of the stated density is the line's and the summer's own, at the taps applied
+(:meth:`~linkelf.core.signal.analog.rx_ffe_contract.RxFfeCircuit.noise_v2_per_hz`): it moves with the taps, and a solve does not see it.
+``circuit_noise=False`` gives the stated one back.
 
 **Upstream noise** crosses the line as the signal does: in the time domain through its FIR, in the walk through its linear view.
 
@@ -251,15 +305,15 @@ Not modelled
 
 - a discrete-time line (sample-and-hold cascades or interleaved banks): kT/C noise, gain mismatch and offsets accumulating along a
   cascade, charge injection and the switches' feedthrough (Thakkar pp. 55, 70);
-- the weight cells' distortion, which grows with the swing and, for small weights, with the weighting (Thakkar p. 69, Fig. 4.15),
-  but for the summer's curve;
+- at the system level, the weight cells' distortion, which grows with the swing and, for small weights, with the weighting (Thakkar p. 69, Fig.
+  4.15), but for the summer's curve: a circuit has it, each tap's pair by its own law;
 - the tap DAC's nonlinearity (INL, DNL) and settling: its codes are uniform steps (a weight that is not linear in its current needs
   more bits than its effective resolution, Thakkar p. 70);
 - per-tap timing jitter: the cells' timing wander is a voltage noise at the summer (the summer's noise), only their static delay
   errors are in the line and its basis;
-- a cell's own noise apart from the summer's, a per-tap offset, and drift with temperature or supply;
+- at the system level, a cell's own noise apart from the summer's (a circuit has it); a per-tap offset, and drift with temperature or supply;
 - the delay line's tuning and calibration loop, and a Live adaptation of the taps;
-- a circuit level.
+- of its circuit: a pair in weak inversion (a weight set by turning its tail far down), the noise away from a pair's balance, the coils' own capacitance and coupling, a line of samplers.
 
 Example
 -------

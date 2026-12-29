@@ -39,17 +39,21 @@ loops closed, errors counted). Every figure LinkElf gives is simulated from its 
 The tools, in the order of use:
 1. list_profiles, describe_profile: the standards it judges and its reference designs, with values, units, limits and the clause or
    source each comes from.
-2. list_block_types, describe_block_type: the blocks a link is built from.
+2. list_block_types, describe_block_type: the blocks a link is built from, and the circuit types a block can run as.
 3. load_channel: a channel's Touchstone files, from a folder the user let the server read.
 4. create_link: a standard's reference link on a channel (a config sheet and a channel), the link a design profile describes, or blocks.
 5. describe_link, edit_link: a link's blocks and settings; typed edits, each giving a new link.
+   compare_circuits: every circuit type of a block sized side by side.
 6. check_link: whether each engine would run a link, and whether a run of it is a compliance claim.
 7. run: one analysis in one engine on a link (ber, sensitivity, tdecq, tdec, jitter_transfer, jitter_tolerance). tdecq judges a
    PAM4 transmitter, tdec an NRZ one, each on a design's transmitter (options {"part": "transmitter"}). It returns a job at once,
-   with its estimate and its memory class; a run estimated above the server's threshold (ten minutes by default) starts only when
-   called again with accept_cost=true, so tell the user the estimate first. Heavy runs go one at a time: a time-domain
+   with its estimate, its memory class and the memory it is expected to hold; a run estimated above the server's threshold (ten
+   minutes by default), or over the memory the machine has free, starts only when called again with accept_cost=true, so tell the
+   user the estimate first. One too large for the server is refused with what to change (fewer symbols). Heavy runs go one at a time: a time-domain
    count of more than 8 million symbols, and on nrz-200g-mrm-cpo every ber, sensitivity and jitter_transfer, and tdec above 64 samples
-   per UI. An optical design (a link with a curve) runs in the time domain only. A link a standard's config sheet configured runs at
+   per UI. An optical design (a link with a curve) runs in the time domain only. Three designs are explorations, no standard's:
+   pam4-400g-cpx-dr-tfln, nrz-32g-vcsel-npo-mmf and nrz-4g-micro-led-npo; their results say how far to trust them, so pass that on.
+   The last two are judged by ber's own reading of the target, bit by bit, not by sensitivity. A link a standard's config sheet configured runs at
    the settings it holds, as any link does: the sheet is an input.
 8. sweep: one analysis over a list of values of one thing (a setting, a design's value, its corner or length, the channel), as one job.
    optimize: a search of a link's settings, on a link of blocks or one a config sheet configured; it keeps the link it finds.
@@ -62,6 +66,16 @@ The tools, in the order of use:
 
 The user guide's pages are resources (linkelf://guide/<page>): read one for how a workflow goes, what its figures mean and what the
 models leave out. The prompts are the same workflows as a user starts them.
+
+A block runs at its system level (its response, its stated noise) until it is given a circuit: a type, sized from the block's response, its
+loading and a device table, the same way for every block that takes one (Ctle, Tia, AnalogFfe, AnalogDfe, a PamTransmitter's DriverFfe, DigitalCdr's
+phase interpolator, SwitchingDriver, EsdNetwork). The type is the user's choice:
+- they did not ask for a circuit: stay at the system level and say so;
+- they named a type: use it;
+- they want a circuit and named no type: call compare_circuits, show every type's power, bandwidth, noise and refusals side by side, recommend
+  one with the reason, and let them decide;
+- they told you to decide: pick by the goal they stated, such as the lowest power, and report the type and the reason.
+The server never picks a type: a request without one is refused with the types.
 
 Handles (link-..., chan-..., job-...) are kept on the user's disk and survive a restart; pass them back as given. An edit never changes
 a link: it makes a new one. A standard's reference link edited in its structure (a bypass, an insertion, a removal, a replacement) is

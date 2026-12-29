@@ -9,10 +9,17 @@ field, and a link checks every connection by them (:class:`~linkelf.blocks.link.
 - :class:`Coupler`: the coupling interface between a laser and a modulator, with its coupling and polarization loss;
 - :class:`OpticalAttenuator`: a loss;
 - :class:`SingleModeFiber`: loss and chromatic dispersion, a complex filter carried across chunks;
+- :class:`MultimodeFiber`: a graded-index multimode fiber: loss, chromatic dispersion on the field, then its mode groups' powers, each with
+  its delay;
+- :class:`ImagingFiber`: an imaging fiber's core for a light-emitting diode's light: loss, and every colour's and angle's own delay, on the power;
 - :class:`MachZehnder`: an external modulator, drive (V) in and carrier (field) in, field out: filter, curve, filter;
 - :class:`DepletionMachZehnder`: a silicon Mach-Zehnder of two PN-junction phase shifters in series push-pull, its curve from the
   junction's law;
 - :class:`Eml`: a laser and an electro-absorption modulator in one block;
+- :class:`Vcsel`: a directly modulated laser, drive current or voltage in, field out: its carriers, photons, heat and junction solved in
+  time;
+- :class:`MicroLed`: a micro light-emitting diode, drive current or voltage in, light with no phase out: its carriers and its junction solved in
+  time;
 - :class:`Photodetector`: a PIN photodiode, field in, current (A) out, into the :class:`~linkelf.blocks.analog.Tia`;
 - :class:`Reflections`: pairs of reflections (:class:`ReflectionPair`) and the multipath interference they cause, delayed
   copies of the field from a buffer carried across chunks;
@@ -28,7 +35,8 @@ chain that starts with a :class:`CwLaser`::
     Link.chain(PamTransmitter(...), TxDriver(...), MachZehnder("mzm", ...), SingleModeFiber(...), Photodetector(...), Tia(...), ...,
                feeds={"mzm.carrier": [CwLaser("laser", ...), Coupler("cpl", ...)]})
 
-An :class:`Eml` holds its own laser and takes the drive alone.
+An :class:`Eml` holds its own laser and takes the drive alone; a :class:`Vcsel` is the laser, and its drive is its current, or the
+waveform of the driver's port it is solved with.
 
 **The driver and the modulator.** A modulator's drive comes straight in behind its electrode's pole (the voltage
 form, ``bandwidth_hz``), or through a network, as the receive side's photodiode reaches the TIA: the driver is a Thevenin
@@ -66,17 +74,19 @@ components, per sample (at its output; the photodetector's at its input, the pow
 quantities, OMA, extinction ratio, average power, the optical eye and RIN referred to OMA, are read from it by
 :mod:`linkelf.core.analysis.optical.measure`.
 
-Not modelled here: directly modulated lasers, APDs, optical amplifiers.
+Not modelled here: edge-emitting directly modulated lasers, APDs, optical amplifiers.
 """
 
 from linkelf.blocks.optical.common import OpticalNoise
 from linkelf.blocks.optical.electrodes import LumpedElectrode, TravellingWaveElectrode
 from linkelf.blocks.optical.sources import CwLaser, Eml
+from linkelf.blocks.optical.micro_led import MicroLed
+from linkelf.blocks.optical.vcsel import Vcsel, VcselNoiseDoubleCountWarning
 from linkelf.blocks.optical.modulators import DepletionMachZehnder, MachZehnder, MicroRing
 from linkelf.blocks.optical.passive import Coupler, OpticalAttenuator, ReflectionPair, Reflections, RingFilter
-from linkelf.blocks.optical.fiber import PmFiber, SingleModeFiber
+from linkelf.blocks.optical.fiber import ImagingFiber, MultimodeFiber, PmFiber, SingleModeFiber
 from linkelf.blocks.optical.detection import FrontEndDoubleCountWarning, Photodetector
 
-__all__ = ["OpticalNoise", "CwLaser", "Coupler", "OpticalAttenuator", "SingleModeFiber", "MachZehnder", "Eml", "Photodetector",
+__all__ = ["OpticalNoise", "CwLaser", "Coupler", "OpticalAttenuator", "SingleModeFiber", "MultimodeFiber", "MachZehnder", "Eml", "Photodetector",
            "ReflectionPair", "Reflections", "PmFiber", "MicroRing", "LumpedElectrode", "TravellingWaveElectrode", "DepletionMachZehnder",
-           "FrontEndDoubleCountWarning", "RingFilter"]
+           "FrontEndDoubleCountWarning", "RingFilter", "Vcsel", "VcselNoiseDoubleCountWarning", "MicroLed", "ImagingFiber"]

@@ -61,8 +61,9 @@ import re
 import site
 import sys
 import threading
+import time
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 __all__ = ["RECORD_FORMAT", "HANDLE_DIGITS", "StoreError", "UnknownHandle", "PathRefused", "NetworkRefused", "FileChanged",
            "canonical_json", "digest", "file_sha256", "default_workspace", "spec_paths", "Workspace"]
@@ -75,6 +76,8 @@ HANDLE_DIGITS = 24
 _LINK = re.compile(rf"^link-[0-9a-f]{{{HANDLE_DIGITS}}}$")
 _CHANNEL = re.compile(rf"^chan-[0-9a-f]{{{HANDLE_DIGITS}}}$")
 _PACKAGE = Path(__file__).resolve().parents[1]                    # linkelf itself: its own data files are always readable
+_WINDOWS = os.name == "nt"
+_SHARED_WAIT_S = 5.0                                             # how long a file another process holds open is tried again
 
 
 class StoreError(Exception):
@@ -242,6 +245,23 @@ def spec_paths(value) -> list[str]:
 
     walk(value)
     return sorted(found)
+
+
+def _shared(action: Callable):
+    """What ``action`` returns: a read or a replacement of a file that another process or thread may hold open at that moment.
+
+    Windows refuses to replace a file while anyone has it open, and to open one that is being replaced (``PermissionError``); each
+    lasts as long as a small file takes to read. There the action is tried again until it passes, for :data:`_SHARED_WAIT_S` seconds
+    at most, and the last refusal is raised. Elsewhere neither is refused, and a ``PermissionError`` is raised at once.
+    """
+    until = time.monotonic() + _SHARED_WAIT_S
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if not _WINDOWS or time.monotonic() >= until:
+                raise
+        time.sleep(0.005)
 
 
 class Workspace:
@@ -416,7 +436,7 @@ class Workspace:
         tmp = folder / f".{h}.{os.getpid()}.tmp"
         tmp.write_text(json.dumps({"handle": h, "record": record, **beside}, ensure_ascii=True, allow_nan=False),
                        encoding="ascii", newline="\n")
-        os.replace(tmp, target)
+        _shared(lambda: os.replace(tmp, target))
         return h
 
     def get(self, kind: str, handle: str) -> dict:

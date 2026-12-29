@@ -67,7 +67,9 @@ The mapping table says where everything goes, and it is read here, row by row:
      through, and a channel's largest grid step (a sheet's channel holds its file) and its presets' rate with no presets.
 
    A transmitter's parts are compared as what they make: its Tx FFE (``ffe.<field>``, its taps the search's), its level table
-   (``levels``), and whether a DAC converts (``dac``) and a memoryless DPD acts (``dpd``). A VGA and an ADC, which the reference link
+   (``levels``), and whether a DAC converts (``dac``) and a memoryless DPD acts (``dpd``). A driver's FFE's own fields (its segments, skews,
+   tap jitter, pole and circuit) are compared with their defaults, at which it is the DSP FFE; what sizes its circuit or is reported is not
+   compared. A VGA and an ADC, which the reference link
    leaves out, are compared with the ones the sheet's ADC chain stands for (row 6). A sheet's parameter that stands for a refused
    setting is not the same quantity, so no row reads one: SNR_TX is the transmitter's noise referred to the pulse's peak (Equation
    (93A-30)), not a noise in volts per symbol, and the reference link holds it on no block, so a row reading a block's
@@ -124,7 +126,7 @@ from typing import NamedTuple, Sequence
 
 import numpy as np
 
-from linkelf.blocks.analog import Ctle
+from linkelf.blocks.analog import Ctle, DriverFfe
 from linkelf.blocks.channel import PackagedChannel
 from linkelf.blocks.gain import Vga
 from linkelf.blocks.linear import SampleDelay
@@ -559,7 +561,8 @@ _VGA_NAMES = {"gain_min_db": "vga_gain_min_db", "gain_max_db": "vga_gain_max_db"
 #: the noise of :data:`_UNDRAWN_NOISE`, which no run realizes); a setting's part (``edge.taps``) is read as its setting is
 _WALK_READS = {
     PamTransmitter: ("timebase", "edge", "snr_tx_db", "snr_tx_reference", "noise_rms_v", "jitter_rj_ui", "jitter_dd_ui", "max_offset_ui",
-                     "jitter_extra", "jitter_sources", "levels", "ffe.form", "ffe.table", "ffe.timebase"),
+                     "jitter_extra", "jitter_sources", "levels", "ffe.form", "ffe.table", "ffe.timebase", "ffe.segments", "ffe.normalize_peak",
+                     "ffe.tap_skew_ui", "ffe.tap_jitter_rms_ui", "ffe.pole_hz", "ffe.circuit", "ffe.circuit_noise"),
     Ctle: ("main", "shelf", "shelf_index", "sparams", "ports", "port_order", "discretization", "circuit", "noise", "noise_v_per_rthz",
            "noise_input_v2_per_hz", "noise_output_v2_per_hz", "circuit_noise", "compression", "circuit_compression", "stated"),
     Vga: ("gain_min_db", "gain_max_db", "gain_step_db"),
@@ -569,6 +572,8 @@ _WALK_READS = {
     PackagedChannel: ("timebase", "kind", "package_lengths_mm", "tx_ffe_presets", "f_baud_hz", "truncation_threshold", "truncation_length_ui",
                  "f_hz", "f_step_hz", "ports"),
 }
+#: a driver's FFE's settings no run reads: they size its circuit, stand beside it or are reported (the circuit itself is compared)
+_IDLE_DRIVER = ("swing_v", "loading", "stated", "output_ohm")
 #: what a walk reads of the through path's transmitter alone: a crosstalk path's noise and jitter are not on its pulse
 _THROUGH_ONLY = {"snr_tx_db", "snr_tx_reference", "noise_rms_v", "jitter_rj_ui", "jitter_dd_ui", "jitter_extra", "jitter_sources"}
 #: why no run reads a setting of :class:`UnreadSetting`'s ``read_by`` ``"none"``: a noise the block's code does not draw (the time-domain
@@ -687,7 +692,8 @@ def _views(block) -> dict:
     if not isinstance(block, PamTransmitter):
         return {}
     ffe = block.tx_ffe
-    out = {f"ffe.{f.name}": getattr(ffe, f.name) for f in dataclasses.fields(ffe) if f.init and f.name not in ("name", "taps")}
+    idle = () if not isinstance(ffe, DriverFfe) else _IDLE_DRIVER if ffe.circuit is not None else (*_IDLE_DRIVER, "circuit_noise")
+    out = {f"ffe.{f.name}": getattr(ffe, f.name) for f in dataclasses.fields(ffe) if f.init and f.name not in ("name", "taps", *idle)}
     return out | {"levels": np.asarray(block.level_table, dtype=float), "dac": bool(block.dac_on), "dpd": bool(block.dpd_on)}
 
 
@@ -710,8 +716,9 @@ def _differences(name: str, block, want, conf: ConfiguredLink, skip: set = froze
     else:
         pairs = [(f.name, getattr(block, f.name), getattr(want, f.name) if hasattr(want, f.name) else _own_default(f))
                  for f in dataclasses.fields(block) if f.init and f.name not in left]       # a subclass's own: against its default
-        theirs = _views(want)
-        pairs += [(k, v, theirs[k]) for k, v in _views(block).items()]
+        mine, theirs = _views(block), _views(want)
+        own = {f"ffe.{f.name}": _own_default(f) for f in dataclasses.fields(block.tx_ffe) if f.init} if mine else {}      # a driver's FFE's own fields
+        pairs += [(k, v, theirs[k] if k in theirs else own[k]) for k, v in mine.items()]
     reads = set(_of_type(_WALK_READS, block)) - (_THROUGH_ONLY if crosstalk else set())
     out = []
     for setting, held, ref in _parts(pairs):

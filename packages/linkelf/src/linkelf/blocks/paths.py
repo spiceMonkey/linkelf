@@ -761,7 +761,8 @@ def rational_response(steps, f) -> np.ndarray:
 
 def _voltage_sources(path) -> list:
     """Voltage noise on a path: (index in the path, source) for what is not the transmitter's per-UI noise. A block that declares noise for
-    its own code to draw holds it referred to its output, so that noise joins after the block's Filter."""
+    its own code to draw holds it referred to its output, so that noise joins after the block's Filter. A transmitter's driver built from
+    its circuit has an analog noise at its output, which joins after the transmitter's own Filter."""
     out = []
     for i, step in enumerate(path.steps):
         if isinstance(step.stage, Source) and step.stage.what == "noise" and "symbols" not in step.block.input_kinds:
@@ -770,6 +771,10 @@ def _voltage_sources(path) -> list:
                 out += [(i, d) for d in voltage]
             else:
                 out += [(i + 1, d) for d in step.block.noise]
+        elif isinstance(step.stage, Filter) and callable(getattr(step.block, "driver_noise_source", None)):
+            d = step.block.driver_noise_source()
+            if d is not None and (i, d.source_id) not in [(j, e.source_id) for j, e in out]:
+                out.append((i, d))
     return out
 
 

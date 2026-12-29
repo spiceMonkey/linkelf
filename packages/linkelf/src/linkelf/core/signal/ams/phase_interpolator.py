@@ -28,6 +28,8 @@ rounds exactly as ``pi_steps_per_ui`` does.
   mid-quadrant, and both repeat every quadrant (an inference from the geometry);
 - random DNL (:meth:`PhaseInterpolator.with_dnl`): a Gaussian step error per code of sigma LSB, seeded, closed over the turn, added to
   any table;
+- its circuit (:meth:`PhaseInterpolator.from_circuit`): the crossing of every code of a current-summing or a CMOS interpolator
+  (:mod:`linkelf.core.signal.analog.interpolator_circuit`);
 - a measured table (:meth:`PhaseInterpolator.measured`, :meth:`PhaseInterpolator.from_file`): the phase or the error of each code,
   as an array or a two-column file.
 
@@ -376,6 +378,12 @@ class PhaseInterpolator:
         object.__setattr__(self, "table_ui", tuple(float(v) for v in t))
         object.__setattr__(self, "_table", t)
 
+    def _spec_leaves_out(self) -> tuple:
+        """The step's other form, which a link spec leaves out: the resolution is given once. The one kept gives the other back to the bit."""
+        if self.bits is not None:
+            return ()
+        return ("step_ui",) if 1.0 / self.steps_per_ui == self.step_ui else ("steps_per_ui",)
+
     def _from_bits(self):
         """The step of ``bits`` over ``ui_per_turn``, set as ``step_ui``; refused beside another step."""
         b = self.bits
@@ -535,6 +543,40 @@ class PhaseInterpolator:
         codes, values = read_phase_table(path)
         return cls.measured(values, steps_per_ui, step_ui=step_ui, ui_per_turn=ui_per_turn, codes=codes, quantity=quantity, unit=unit,
                             ui_s=ui_s, source=str(path) if source is None else source)
+
+    @classmethod
+    def from_circuit(cls, circuit, *, ui_per_turn, seed=None, source=None) -> "PhaseInterpolator":
+        """The table of an interpolator's circuit: each code's crossing over a turn of its clock.
+
+        Parameters
+        ----------
+        circuit : InterpolatorCircuit
+            Any topology of :mod:`linkelf.core.signal.analog.interpolator_contract`: a
+            :class:`~linkelf.core.signal.analog.interpolator_circuit.CurrentSummingInterpolator`, a
+            :class:`~linkelf.core.signal.analog.interpolator_circuit.CmosInterpolator`, or another.
+        ui_per_turn : float
+            The UI of a period of the circuit's clock (4 for a quarter-rate clock).
+        seed : int, optional
+            Draws the circuit's elements' mismatch, one part; None: matched.
+        source : str, optional
+            Default: the topology's name.
+
+        Raises
+        ------
+        ValueError
+            As :meth:`measured`'s; a circuit whose table is not monotonic among them.
+
+        Examples
+        --------
+        >>> from linkelf.core.signal.analog.interpolator_circuit import CurrentSummingInterpolator
+        >>> c = CurrentSummingInterpolator(128, 13.28125e9, 300.0, 20e-15, 1e-3, 0.8, weights="linear")
+        >>> pi = PhaseInterpolator.from_circuit(c, ui_per_turn=4)
+        >>> pi.codes_per_turn, pi.steps_per_ui, pi.source
+        (128, 32.0, 'CurrentSummingInterpolator')
+        """
+        turn = _positive("ui_per_turn", ui_per_turn)
+        phases = np.asarray(circuit.phases_turn(seed), dtype=float) * turn
+        return cls.measured(phases, phases.size / turn, ui_per_turn=turn, source=type(circuit).__name__ if source is None else source)
 
     def with_dnl(self, sigma_lsb, seed=None) -> "PhaseInterpolator":
         """This interpolator with random DNL added: each step's error drawn Gaussian of ``sigma_lsb``, closed over the turn.

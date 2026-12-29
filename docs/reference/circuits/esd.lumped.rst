@@ -8,6 +8,8 @@ Lumped clamp
 
 The clamp and the pad as one capacitance at the pad's node, no coil: nothing to design. The reference the other topologies' bandwidth extensions are read against, the pad's own pole with R.
 
+**When to choose it.** The protection alone, with nothing to hide its capacitance: the reference the others are measured against.
+
 Schematic
 ---------
 

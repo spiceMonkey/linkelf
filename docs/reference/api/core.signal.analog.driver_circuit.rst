@@ -14,3 +14,6 @@ linkelf.core.signal.analog.driver_circuit
    StackedCmosDriver
    ThickOxideInverterDriver
    PushPullRingDriver
+   predriver_tau_s
+   predriver_stage_count
+   predriver_chain_f

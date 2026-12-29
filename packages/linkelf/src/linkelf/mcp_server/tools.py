@@ -129,9 +129,26 @@ _PROFILE_LINE = _obj({"id": {"type": "string"}, "family": {"type": "string"}, "n
                       "document": {"type": "string"}}, ["id", "family", "name", "title", "kind", "status", "document"])
 _PARAMETER = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}, "source": {"type": "string"}},
                   ["name", "value", "unit", "source"])
+_DEVICE_TABLE = _s("A device table the topology reads its devices' figures from: a shipped one by name (describe_block_type lists them), or a "
+                   "table file's path in an allowed folder.")
+_CIRCUIT_VALUES = {
+    "loading": {"type": "object", "description": "What the circuit drives or is driven from, by name (describe_block_type's circuits.loading); left "
+                "out where the block holds it."},
+    "response": {"type": "object", "description": "What the circuit is sized to, by name, only for a block type whose circuits.response lists "
+                 "values (DigitalCdr, SwitchingDriver)."},
+    "device_table": _DEVICE_TABLE,
+    "device_class": _s("The table's class; the topology's own when left out."),
+    "device": {"type": "object", "description": "Device values and biases by name (each topology's own list in describe_block_type), over the "
+               "table's."},
+    "fields": {"type": "object", "description": "Fields of the block to change with the circuit, where a type takes its response in another form "
+               "(an integrating summer: {'summer_tau_ui': 0, 'summer_window_ui': 0.5})."}}
+_TOPOLOGY = _s("The circuit's type, a key describe_block_type lists (driver.shunt_branch). The server never picks one: compare_circuits sizes them "
+               "side by side.")
 _BLOCK_SPEC = _obj({"type": _s("A block type (list_block_types)."), "name": _s("The block's name, unique in the link."),
                     "fields": {"type": "object", "description": "The block's fields as describe_block_type lists them, in plain JSON "
-                               "(a link spec's tagged forms where a value needs one); timebase is the link's when left out."}},
+                               "(a link spec's tagged forms where a value needs one); timebase is the link's when left out."},
+                    "circuit": _obj({"topology": _TOPOLOGY, **_CIRCUIT_VALUES}, [], "Build the block with this circuit, sized from its "
+                                    "response and loading (describe_block_type gives an example); left out: the block's system level.")},
                    ["type", "name"], "A block, named by its type: no code.")
 
 
@@ -195,6 +212,7 @@ def _list_block_types(ws: Workspace, args: dict):
 
 def _describe_block_type(ws: Workspace, args: dict):
     from linkelf.blocks import block_types
+    from linkelf.mcp_server.circuits import options
     from linkelf.mcp_server.resources import block_page, knob_table
 
     types = block_types()
@@ -208,12 +226,58 @@ def _describe_block_type(ws: Workspace, args: dict):
            "side_inputs": dict(cls.side_inputs), "observables": sorted(cls.observables), "curve_slot": bool(cls.curve_slot),
            "noise_dependent": bool(cls.noise_dependent),
            "knobs": [{"name": k.name, "kind": k.kind, "unit": k.unit} for k in (*cls.KNOBS, *_bypass())],
-           "fields": knob_table(name), "page": page or "",
+           "fields": knob_table(name), "circuits": options(name), "page": page or "",
            "stages": "a block's stages follow its fields (a measured response, a curve, a source): describe_link lists the stages "
                      "of each block of a link"}
     text = _text_lines(f"{name}: {out['summary']}", f"knobs: {', '.join(k['name'] for k in out['knobs'])}",
-                       f"{len(out['fields'])} fields; its page: {out['resource']}")
+                       f"{len(out['fields'])} fields; its page: {out['resource']}",
+                       *([] if out["circuits"] is None else [
+                           "circuits it can run as: " + "; ".join(f"{t['topology']}: {t['choose']}" for t in out["circuits"]["topologies"]),
+                           out["circuits"]["rule"]]))
     return out, text
+
+
+def _compare_circuits(ws: Workspace, args: dict):
+    from linkelf.mcp_server import circuits as C
+
+    if ("link" in args) == ("spec" in args):
+        raise ToolError("compare_circuits takes a kept link and its block's name (link, block), or a block not in a link yet (spec, timebase)")
+    request = {k: args[k] for k in ("loading", "response", "device_table", "device_class", "device", "fields") if args.get(k) is not None}
+    if "link" in args:
+        link = L.rebuild(ws, _entry(ws, args["link"])["record"])
+        name = args.get("block")
+        if "timebase" in args:
+            raise ToolError("timebase goes with spec: a kept link has its own")
+        if name not in link.blocks:
+            raise ToolError(f"the link has no block {name!r}; it has {sorted(link.blocks)}")
+        kind = type(link.blocks[name]).__name__
+        if getattr(link.blocks[name], "bypass", False):
+            raise ToolError(f"{name} is bypassed: restore it first (edit_link, bypass with on=false)")
+        make = lambda part: L.apply_op(link, {"op": "circuit", "block": name, **part}).blocks[name]                      # noqa: E731
+        how = f"edit_link on {args['link']} with {{'op': 'circuit', 'block': {name!r}, 'topology': <the type>, ...}} and the same values"
+    else:
+        if "timebase" not in args:
+            raise ToolError("a block not in a link yet needs timebase ({'baud_gbd', 'samples_per_ui'})")
+        spec = {k: v for k, v in args["spec"].items() if k != "circuit"}
+        if args["spec"].get("circuit"):
+            raise ToolError("give the circuit's values beside spec, not in it: compare_circuits sizes every type")
+        kind, name, tb = spec.get("type"), spec.get("name"), L._timebase(args["timebase"])
+        make = lambda part: L.make_block({**spec, "circuit": part}, tb)                                                  # noqa: E731
+        if str(kind) in C.SLOTS and not C.needs_type(kind, spec.get("fields") or {}):
+            L.make_block(spec, tb)                                         # what is wrong with the block itself, said once
+        how = "the block's 'circuit': {'topology': <the type>, ...} with the same values, in create_link, insert or replace"
+    rows = C.compare(ws, str(kind), make, request, args.get("topologies"), args.get("by_topology"))
+    out = {"block": str(name), "type": str(kind), "candidates": rows, "rule": C.RULE, "next": how}
+    text = [f"{name} ({kind}), {len(rows)} circuit type(s) sized:"]
+    for r in rows:
+        text.append(f"- {r['topology']}: {r['choose']}")
+        text.append("  refused: " + r["refusal"] if not r["fits"] else "  " + ", ".join(
+            f"{f['name']} {f['value']:.4g} {f['unit']}".rstrip() if isinstance(f["value"], (int, float)) and not isinstance(f["value"], bool) else
+            f"{f['name']} {f['value']}" for f in r["figures"] if not isinstance(f["value"], (list, dict)))
+            + (f". {r['note']}" if r["note"] else "") + (f". It does not take {r['not_taken']}" if r["not_taken"] else ""))
+    if any(not r["fits"] for r in rows):
+        text.append("What one type alone takes, or takes otherwise, goes under by_topology.")
+    return out, _text_lines(*text, "To use one: " + how)
 
 
 def _bypass():
@@ -304,21 +368,36 @@ def _load_channel(ws: Workspace, args: dict):
 
 
 _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter"], "description": "the pluggables (pam4-100g-pluggable, "
-                                 "pam4-200g-siph-pluggable) and nrz-200g-mrm-cpo: the link end to end (default) or the transmitter "
-                                 "alone, to the light at its test point (what tdecq, or nrz-200g-mrm-cpo's tdec, judges)."},
+                                 "pam4-200g-siph-pluggable), nrz-200g-mrm-cpo and pam4-400g-cpx-dr-tfln: the link end to end (default) "
+                                 "or the transmitter alone, to the light at its test point (what tdecq, or nrz-200g-mrm-cpo's tdec, "
+                                 "judges)."},
                         "corner": {"type": "string", "enum": ["nominal", "cold", "hot", "low_laser", "low_efficiency", "slow_junction",
-                                                              "lock_red", "lock_blue", "hot_k", "mpi_worst_phase"],
+                                                              "lock_red", "lock_blue", "hot_k", "mpi_worst_phase",
+                                                              "wide_eo", "c2m_5db", "slow_driver",
+                                                              "push_pull_wire", "least_energy", "least_energy_wire", "steering_same_drive",
+                                                              "steering_bump", "steering_wire", "slow_drive", "electrical_reading",
+                                                              "single_mode", "om4",
+                                                              "light_fec", "corrected", "steering", "steering_light_fec",
+                                                              "illumination_fiber", "illumination_fiber_light_fec"],
                                    "description": "pam4-100g-pluggable: the EML's temperature corner (nominal, cold, hot); "
                                                   "pam4-200g-siph-pluggable: nominal, the laser at 70 mW (low_laser), the "
                                                   "modulator at its least efficient (low_efficiency) or its junction slower, "
                                                   "47 GHz at 2.5 mm (slow_junction); nrz-200g-mrm-cpo: nominal, the rings' lock "
                                                   "10 pm off its set point to the red (lock_red) or the blue (lock_blue), the rings' "
                                                   "self-heating at 160 pm/mW (hot_k), or the modules' reflections at their worst "
-                                                  "phase (mpi_worst_phase)."},
+                                                  "phase (mpi_worst_phase); pam4-400g-cpx-dr-tfln: nominal, 5 dB more between host and module "
+                                                  "(c2m_5db), a wider modulator (wide_eo) or a slower driver (slow_driver); "
+                                                  "nrz-32g-vcsel-npo-mmf: nominal, its driver and package (push_pull_wire, "
+                                                  "steering_same_drive, steering_bump, steering_wire), its least-energy points "
+                                                  "(least_energy, least_energy_wire), a slow drive (slow_drive), the laser's response "
+                                                  "read the other way (electrical_reading), another fiber (single_mode, om4); "
+                                                  "nrz-4g-micro-led-npo: nominal (1e-12, no code), under a light code (light_fec) or a "
+                                                  "host's own (corrected), a steered driver (steering, steering_light_fec), an "
+                                                  "illumination fiber (illumination_fiber, illumination_fiber_light_fec)."},
                         "tx_jitter": {"type": "boolean", "description": "the pluggables and nrz-200g-mrm-cpo: the transmitter's jitter "
                                       "(default on)."},
                         "laser_noise": {"type": "boolean", "description": "the pluggables and nrz-200g-mrm-cpo: the laser's RIN and phase noise "
-                                        "(default on)."},
+                                        "(default on); pam4-400g-cpx-dr-tfln's transmitter: the laser's RIN (default on)."},
                         "ctle_index": {"type": ["integer", "null"], "description": "the pluggables: the CTLE's DC gain, an index "
                                        "into the profile's g_DC; default the gain nearest -6 dB."},
                         "dispersion": {"type": ["string", "null"], "enum": ["min", "max", None], "description": "pam4-200g-siph-pluggable: "
@@ -334,7 +413,16 @@ _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter
                                          "links: the loop's phase interpolator, 'illustrative' (the profile's code-to-phase table) or "
                                          "null (an ideal one of the profile's step)."},
                         "samples_per_ui": {"type": ["integer", "null"], "description": "the pluggables' and nrz-200g-mrm-cpo's "
-                                           "transmitter: the grid (default the profile's TDECQ, or TDEC, grid)."},
+                                           "transmitter: the grid (default the profile's TDECQ, or TDEC, grid); pam4-400g-cpx-dr-tfln's too "
+                                           "(default its profile's M, 32)."},
+                        "detector": {"type": "string", "enum": ["dfe", "mlsd"], "description": "pam4-400g-cpx-dr-tfln's link: what follows its "
+                                     "FFE, a 1-tap DFE (default) or an MLSD."},
+                        "alpha": {"type": ["number", "null"], "description": "pam4-400g-cpx-dr-tfln's link: its receiver's target 1 + alpha D, "
+                                  "the DFE's held tap or the MLSD's target (default the profile's dfe_alpha, 1.0)."},
+                        "precoding": {"type": ["boolean", "null"], "description": "pam4-400g-cpx-dr-tfln's link: the precoding (default: on "
+                                      "where alpha is the profile's precoding_alpha_min or more)."},
+                        "jitter": {"type": "boolean", "description": "pam4-400g-cpx-dr-tfln's transmitter: its random jitter beyond its SNR "
+                                   "(default off)."},
                         "level_table": {"type": "boolean", "description": "the pluggables' transmitter: its level table "
                                         "(default on)."},
                         "neighbours": {"type": "boolean", "description": "nrz-200g-mrm-cpo's link: the group's other three lanes as "
@@ -391,7 +479,7 @@ def _create_link(ws: Workspace, args: dict, in_job: bool = False):
                 raise ToolError("a link of blocks takes a design profile, or none")
         else:
             ref = L.profile_ref(ws, None, design_values=args.get("design_values"))
-        base = {"kind": "blocks", "timebase": args["timebase"], "blocks": args["blocks"]}
+        base = {"kind": "blocks", "timebase": args["timebase"], "blocks": [L.block_whole(ws, b) for b in args["blocks"]]}
     link, said = L.captured(L.build_base, ws, base, ref)
     return _kept(ws, link, ref, base, [], said, made=kind)
 
@@ -552,6 +640,7 @@ def _edit_link(ws: Workspace, args: dict, in_job: bool = False):
             said += w
             continue
         try:
+            op = L.made_whole(ws, link, op)
             link, w = L.captured(L.apply_op, link, op)
         except ToolError as e:
             raise ToolError(f"edit {i}: {e}") from None
@@ -570,12 +659,16 @@ def _op_text(op: dict) -> str:
     if kind == "insert":
         return f"insert {op['block'].get('name')} ({op['block'].get('type')}) " + (f"after {op['after']}" if "after" in op else
                                                                                    f"before {op['before']}")
+    if kind == "circuit":
+        return f"{op['block']} as the circuit {op['topology']}"
     if kind == "remove":
         return f"remove {op['block']}"
     return f"replace {op['block']} with {op['with'].get('name')} ({op['with'].get('type')})"
 
 
 def _check_link(ws: Workspace, args: dict):
+    from linkelf.mcp_server.analyses import _builder, _refuse_edits, link_kind
+
     entry = _entry(ws, args["link"])
     record = entry["record"]
     link = L.rebuild(ws, record)
@@ -587,6 +680,10 @@ def _check_link(ws: Workspace, args: dict):
     if conf is not None:
         checks, w = L.captured(engine_checks, conf, engines)
         said += w
+        try:                                              # a design whose run builds its link again would leave this one's edits out
+            _refuse_edits(entry, link_kind(record), _builder(record))
+        except ToolError as e:
+            checks = {k: {**c, "runs": False, "problems": [*c["problems"], str(e)]} for k, c in checks.items()}
     else:
         checks = {e: {"runs": False, "problems": ["it cannot be configured: " + "; ".join(problems)]} for e in engines}
         if "statistical" in checks:
@@ -632,16 +729,16 @@ def _run(ws: Workspace, args: dict):
     link = L.rebuild(ws, record)
     analysis, engine = args["analysis"], args.get("engine", "statistical")
     settings_job = _settings_job(q, args)
-    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test")}
+    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test", "check")}
     p = A.plan(ws, entry, link, analysis, engine, given, settings_job)
     if analysis not in ("tdecq", "tdec"):                    # the engine's own refusals, before a job (check_link's reading)
         refusal = A.engine_refusal(ws, record, link, engine)
         if refusal:
             raise ToolError(refusal)
-    cls, why = A.memory_class(p)
+    (cls, why), need = A.memory_class(p), A.memory_need(q, p)
     est = A.estimate(q, p, record)
     what = f"{analysis} in the {engine.replace('_', '-')} engine on {handle} ({p['function']})"
-    return _start(ws, args, A.ANALYSIS, p, cls, why, est, what, link=handle, link_digest=digest(record), arguments=given,
+    return _start(ws, args, A.ANALYSIS, p, cls, why, need, est, what, link=handle, link_digest=digest(record), arguments=given,
                   snippet=lambda: A.snippet(ws, p, record, q.settings.processes))
 
 
@@ -656,7 +753,7 @@ def _settings_job(q, args: dict) -> dict | None:
     return job
 
 
-def _start(ws: Workspace, args: dict, analysis, p: dict, cls: str, why: str, est, what: str, *, link, link_digest, arguments, snippet,
+def _start(ws: Workspace, args: dict, analysis, p: dict, cls: str, why: str, need, est, what: str, *, link, link_digest, arguments, snippet,
            more: dict | None = None, said=()):
     """Queue a planned job behind the cost gate, or say what it would cost (``estimate_only``): the answer of ``run``, ``sweep``,
     ``optimize`` and ``judge_pmd``, ``more`` what a tool adds to it and ``said`` its lines."""
@@ -664,23 +761,31 @@ def _start(ws: Workspace, args: dict, analysis, p: dict, cls: str, why: str, est
 
     q = _queue(ws)
     gate = q.settings.cost_gate_minutes
-    over = est.seconds is None or est.seconds > gate * 60.0
+    if cls == "light" and need.gb is not None and need.gb > MEMORY_GB["light"]:
+        cls, why = "heavy", f"estimated to hold {need.gb:.3g} GB, more than a light job's {MEMORY_GB['light']:g} GB"
+    memory = q.memory_report(cls, need)
+    slow = est.seconds is None or est.seconds > gate * 60.0
+    over = slow or memory["short"]
+    held = _memory_line(cls, why, memory)
     base = {"analysis": p["analysis"], "engine": p["engine"], "function": p["function"], "link": link, "memory_class": cls, "memory_why": why,
             "memory_gb": MEMORY_GB[cls], "estimate": est.as_json(),
+            "memory": memory,
             "cost_gate_minutes": gate, "needs_accept_cost": over, **(more or {})}
     if args.get("estimate_only"):
         out = {"job": None, "state": "not started", **base, "ahead": 0}
-        return out, _text_lines(f"not started: {what}", *said, _est_line(est), f"memory: {cls} ({why})",
-                                "above the server's cost gate: start it with accept_cost=true once the user agrees" if over else "")
+        return out, _text_lines(f"not started: {what}", *said, _est_line(est), held,
+                                (f"it would {'be refused' if not memory['fits'] else 'ask for accept_cost=true'}: {memory['problem']}"
+                                 if memory["problem"] else ""),
+                                "above the server's cost gate: start it with accept_cost=true once the user agrees" if slow else "")
     try:
         rec = q.submit(analysis, arguments=arguments, memory_class=cls, estimate=est, accept_cost=bool(args.get("accept_cost")),
-                       engine=p["engine"], link=link, link_digest=link_digest, plan=p, memory_why=why, extra={"snippet": snippet()})
+                       engine=p["engine"], link=link, link_digest=link_digest, plan=p, memory_why=why, need=need, extra={"snippet": snippet()})
     except JobError as e:
         raise ToolError(str(e)) from None
     ahead = q.status(rec["job"])["ahead"]
     out = {"job": rec["job"], "state": rec["state"], **base, "ahead": ahead}
-    return out, _text_lines(f"{rec['job']}: {what}, queued" + (f" behind {ahead} job(s)" if ahead else ""), *said, _est_line(est),
-                            f"memory: {cls} ({why})",
+    return out, _text_lines(f"{rec['job']}: {what}, queued" + (f" behind {ahead} job(s)" if ahead else ""), *said, _est_line(est), held,
+                            f"warning: {memory['problem']}" if memory["problem"] else "",
                             "job_status with wait_s waits for it; get_result gives its figures when it has finished. It lives as long as this "
                             "server: ending the session stops it.")
 
@@ -693,11 +798,11 @@ def _sweep(ws: Workspace, args: dict):
     entry = _entry(ws, args["link"])
     analysis, engine = args["analysis"], args.get("engine", "statistical")
     settings_job = _settings_job(q, args)
-    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test")}
+    given = {k: args.get(k) for k in ("n_symbols", "seed", "pattern", "f_hz", "settings_from", "rin_test", "check")}
     vary, name = args["vary"], args.get("name") or ""
     points = S.point_links(ws, entry, vary, name, list(args["values"]))
     ps = S.plans(ws, points, vary, name, analysis, engine, given, settings_job)
-    cls, why = S.memory(ps)
+    (cls, why), need = S.memory(ps), S.need(q, ps)
     est = S.estimate(q, points, ps)
     swept = name or "channel"
     p = {"analysis": "sweep", "engine": engine, "kind": ps[0]["kind"], "function": ps[0]["function"], "link": args["link"], "arguments": {},
@@ -705,7 +810,7 @@ def _sweep(ws: Workspace, args: dict):
          "profile_id": L.profile_id_of(entry["record"]["profile"])}
     links = [{"value": pt["value"], "link": pt["link"], "warnings": pt["warnings"]} for pt in points]
     said = list(dict.fromkeys(f"warning: {w}" for pt in points for w in pt["warnings"]))
-    return _start(ws, args, S.SWEEP, p, cls, why, est, f"{analysis} in the {engine.replace('_', '-')} engine at {len(points)} values of {swept}",
+    return _start(ws, args, S.SWEEP, p, cls, why, need, est, f"{analysis} in the {engine.replace('_', '-')} engine at {len(points)} values of {swept}",
                   link=args["link"], link_digest=digest(entry["record"]), arguments={**given, "vary": vary, "name": name,
                                                                                      "values": list(args["values"])},
                   snippet=lambda: S.snippet(ws, points, ps, vary, name), more={"points": links}, said=said)
@@ -725,10 +830,10 @@ def _optimize(ws: Workspace, args: dict):
         refusal = A.engine_refusal(ws, record, link, p["engine"])
         if refusal:
             raise ToolError(refusal)
-    cls, why = O.memory(p)
+    (cls, why), need = O.memory(p), O.need(q, p)
     est = O.estimate(q, p, record)
     arguments = {k: v for k, v in args.items() if k not in ("link", "accept_cost", "estimate_only")}
-    return _start(ws, args, O.OPTIMIZE, p, cls, why, est, f"a {p['arguments']['method']} search of {p['candidates']:,} candidates in the "
+    return _start(ws, args, O.OPTIMIZE, p, cls, why, need, est, f"a {p['arguments']['method']} search of {p['candidates']:,} candidates in the "
                   f"{p['engine'].replace('_', '-')} engine on {args['link']}", link=args["link"], link_digest=digest(record), arguments=arguments,
                   snippet=lambda: O.snippet(ws, p, record, q.settings.processes), more={"candidates": p["candidates"]})
 
@@ -738,13 +843,20 @@ def _judge_pmd(ws: Workspace, args: dict):
 
     q = _queue(ws)
     p = J.plan(ws, args)
-    cls, why = J.memory(p)
+    (cls, why), need = J.memory(p), J.need(q, p)
     est = J.estimate(q, ws, p)
     lacking = [f"not run, for want of {', '.join(x['lacks'])}: {x['test']} ({len(x['rows'])} rows)" for x in p["lacking"]]
     arguments = {k: v for k, v in args.items() if k not in ("accept_cost", "estimate_only")}
-    return _start(ws, args, J.JUDGE, p, cls, why, est, f"{p['pmd']}: {', '.join(dict.fromkeys(x['test'] for x in p['ready']))}", link=p["link"],
+    return _start(ws, args, J.JUDGE, p, cls, why, need, est, f"{p['pmd']}: {', '.join(dict.fromkeys(x['test'] for x in p['ready']))}", link=p["link"],
                   link_digest=None, arguments=arguments, snippet=lambda: J.snippet(ws, p, q.settings.processes),
                   more={"pmd": p["pmd"], "ready": p["ready"], "lacking": p["lacking"]}, said=lacking)
+
+
+def _memory_line(cls: str, why: str, memory: dict) -> str:
+    """The memory of a run asked for, in one line: its estimate and basis, its class's limit, and what the machine has free."""
+    gb, free = memory["estimate_gb"], memory["free_gb"]
+    return (f"memory: {'no estimate' if gb is None else f'some {gb:.2g} GB estimated'} ({memory['basis']}); a {cls} job, held to "
+            f"{memory['limit_gb']:g} GB ({why})" + ("" if free is None else f"; {free:.3g} GB free on this machine"))
 
 
 def _est_line(est) -> str:
@@ -781,6 +893,8 @@ def _job_status(ws: Workspace, args: dict):
     when = "" if el is None else (f", {el / 60.0:.1f} of {est / 60.0:.1f} min estimated" if est else f", {el / 60.0:.1f} min")
     text = _text_lines(f"{out['job']}: {out['state']}" + (f" ({out['phase']})" if out["state"] == "running" else "") + when,
                        f"{out['ahead']} job(s) ahead of it" if out["state"] == "queued" else "",
+                       f"memory: {out['peak_memory_gb']:.2g} GB at most so far, of a {out['memory_class']} job's {st['memory_gb']:g} GB"
+                       if out["state"] == "running" and out["peak_memory_gb"] else "",
                        f"error: {out['error']}" if out["state"] in ("failed", "cancelled") else "",
                        (f"the link it built: {out['link']}" if built is not None else "get_result gives its figures")
                        if out["state"] == "finished" else "")
@@ -933,6 +1047,8 @@ _OP_SCHEMA = {"oneOf": [
     _obj({"op": {"const": "remove"}, "block": {"type": "string"}}, ["op", "block"], "Remove a block."),
     _obj({"op": {"const": "replace"}, "block": {"type": "string"}, "with": _BLOCK_SPEC}, ["op", "block", "with"],
          "Put another block in a block's place."),
+    _obj({"op": {"const": "circuit"}, "block": {"type": "string"}, "topology": _TOPOLOGY, **_CIRCUIT_VALUES}, ["op", "block"],
+         "Give a block at its system level a circuit of the type named, sized from its response and its loading."),
     _obj({"op": {"const": "swap_channel"}, "channel": _CHANNEL}, ["op", "channel"],
          "Make the link again on another channel (a standard's reference link, or a design that takes one), then its earlier edits."),
     _obj({"op": {"const": "swap_profile"}, "profile": _PROFILE_ID, "sheet": _s("A sheet profile's config sheet."),
@@ -957,6 +1073,13 @@ _JOB_ID = _s("A job's id, job-<16 hex digits>, from run.", pattern="^job-[0-9a-f
 _ESTIMATE = _obj({"seconds": _NUM_OR_NULL, "minutes": _NUM_OR_NULL, "basis": {"type": "string"}, "key": {"type": "string"},
                   "units": {"type": "number"}, "unit": {"type": "string"}}, ["seconds", "minutes", "basis", "key", "units", "unit"],
                  "How long the run is expected to take (null: no basis), and what that is based on.")
+_MEMORY = _obj({"estimate_gb": _NUM_OR_NULL, "basis": {"type": "string"}, "limit_gb": {"type": "number"}, "budget_gb": {"type": "number"},
+                "free_gb": _NUM_OR_NULL, "fits": {"type": "boolean"}, "short": {"type": "boolean"}, "problem": {"type": "string"},
+                "advice": {"type": "string"}},
+               ["estimate_gb", "basis", "limit_gb", "budget_gb", "free_gb", "fits", "short", "problem", "advice"],
+               "What the run is expected to hold, GB (null: no basis), its class's limit, past which it is stopped, the server's budget and "
+               "the machine's free memory; fits false: refused; short true: more than the machine has free, started only with accept_cost; "
+               "problem says it in words and advice what to change.")
 _FIGURE = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}, "what": {"type": "string"},
                 "limits": _arr(_obj({"bound": {"type": "string", "enum": ["max", "min"]}, "limit": {"type": "number"},
                                      "met": {"type": ["boolean", "null"]}}, ["bound", "limit", "met"]),
@@ -964,14 +1087,14 @@ _FIGURE = _obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "str
                ["name", "value", "unit", "what"])
 
 #: what the four tools that start a job take beside their own arguments
-_COST = {"accept_cost": {"type": "boolean", "description": "Start it even when its estimate is above the server's threshold or unknown; only "
-                         "once the user has agreed."},
-         "estimate_only": {"type": "boolean", "description": "Give the estimate and the memory class, start nothing."}}
+_COST = {"accept_cost": {"type": "boolean", "description": "Start it even when its estimate is above the server's threshold or unknown, "
+                         "or the machine is short of memory for it; only once the user has agreed."},
+         "estimate_only": {"type": "boolean", "description": "Give the time, the memory and what would refuse it, start nothing."}}
 #: what they answer
 _STARTED = {"job": {"type": ["string", "null"]}, "state": {"type": "string"}, "analysis": {"type": "string"},
             "engine": {"type": "string"}, "function": {"type": "string"}, "link": _LINK,
             "memory_class": {"type": "string", "enum": ["light", "heavy"]}, "memory_why": {"type": "string"},
-            "memory_gb": {"type": "number"}, "estimate": _ESTIMATE, "cost_gate_minutes": {"type": "number"},
+            "memory_gb": {"type": "number"}, "memory": _MEMORY, "estimate": _ESTIMATE, "cost_gate_minutes": {"type": "number"},
             "needs_accept_cost": {"type": "boolean"}, "ahead": {"type": "integer"}}
 _ROWS = _obj({"test": {"type": "string"}, "rows": _STRS, "lacks": _STRS}, ["test", "rows"])
 _N_SYMBOLS = {"type": "integer", "minimum": 1000}
@@ -1043,7 +1166,8 @@ TOOLS = (
              True, _list_block_types),
     ToolSpec("describe_block_type", "Describe a block type",
              "A block type's knobs (what a setting may change), its fields with their units, defaults, ranges and meaning as its manual "
-             "page gives them, its views, and the signals it takes and gives. A block in a link is described by describe_link.",
+             "page gives them, its views, and the signals it takes and gives; and, for a block that can run as a circuit, the circuit types it "
+             "takes, when to choose each and what each needs. A block in a link is described by describe_link.",
              _obj({"type": _s("A block type, from list_block_types.")}, ["type"]),
              _obj({"type": {"type": "string"}, "summary": {"type": "string"}, "module": {"type": "string"}, "views": _STRS,
                    "input_domain": {"type": ["string", "null"]}, "output_domain": {"type": "string"}, "resource": {"type": "string"},
@@ -1055,9 +1179,12 @@ TOOLS = (
                    "fields": _arr(_obj({"field": {"type": "string"}, "unit": {"type": "string"}, "default": {"type": "string"},
                                         "range": {"type": "string"}, "meaning": {"type": "string"}},
                                        ["field", "unit", "default", "range", "meaning"])),
+                   "circuits": {"type": ["object", "null"], "description": "The circuits the block can run as, null where it takes none: the rule "
+                                "for choosing one, what the block must hold, the loading and response values, the shipped device tables, each "
+                                "topology with when to choose it and its device values, and an example block as create_link takes it."},
                    "page": {"type": "string"}, "stages": {"type": "string"}},
                   ["type", "summary", "module", "views", "input_domain", "output_domain", "resource", "doc", "input_kinds",
-                   "output_kind", "side_inputs", "observables", "curve_slot", "noise_dependent", "knobs", "fields", "page", "stages"]),
+                   "output_kind", "side_inputs", "observables", "curve_slot", "noise_dependent", "knobs", "fields", "circuits", "page", "stages"]),
              True, _describe_block_type),
     ToolSpec("load_channel", "Load a channel",
              "Read a channel's Touchstone files from a folder the server may read (started with --allow) and keep them as a channel "
@@ -1130,8 +1257,10 @@ TOOLS = (
                    "blocks": _arr(_obj({"name": {"type": "string"}, "type": {"type": "string"}, "paths": _STRS,
                                         "bypass": {"type": "boolean"}, "settings": {"type": "object"},
                                         "stages": _arr(_obj({"kind": {"type": "string"}, "name": {"type": "string"}}, ["kind", "name"])),
-                                        "input_domain": {"type": ["string", "null"]}, "output_domain": {"type": "string"}},
-                                       ["name", "type", "paths", "bypass", "settings", "stages", "input_domain", "output_domain"])),
+                                        "input_domain": {"type": ["string", "null"]}, "output_domain": {"type": "string"},
+                                        "circuit": {"type": ["object", "null"], "description": "The circuit it runs as, its topology and figures; null "
+                                                    "at its system level."}},
+                                       ["name", "type", "paths", "bypass", "settings", "stages", "input_domain", "output_domain", "circuit"])),
                    "claim": _CLAIM, "claim_reasons": _STRS, "files": _STRS},
                   ["link", "from", "profile", "base", "through", "aggressors", "feeds", "routes", "adapters", "edits", "history",
                    "blocks", "claim", "claim_reasons", "files"]),
@@ -1139,7 +1268,8 @@ TOOLS = (
     ToolSpec("edit_link", "Edit a link",
              "Apply typed edits to a kept link, in order, and keep the result as a new handle; the link given does not change. "
              "Edits: set (knobs, {'<block>.<knob>': value}), bypass (a block becomes a through, or is restored with on=false), insert "
-             "(a block by its type and fields, after or before a named one), remove, replace, swap_channel (the link made again on "
+             "(a block by its type and fields, after or before a named one), remove, replace, circuit (a block's circuit type, sized from its "
+             "response and loading; compare_circuits first where the user named none), swap_channel (the link made again on "
              "another channel handle, then its earlier edits) and swap_profile (with another profile, or the design with other "
              "values). A bypass, insertion, removal or replacement is an edit of the link's structure: a standard's reference link "
              "edited so makes no compliance claim. A refusal names the edit and the package's reason.",
@@ -1148,6 +1278,27 @@ TOOLS = (
              _obj({"link": _LINK_OR_NONE, "from_link": _LINK, "applied": _STRS, **{k: v for k, v in _KEPT.items() if k != "link"}},
                   ["link", "from_link", "applied", *[k for k in _KEPT_REQUIRED if k != "link"]]),
              False, _edit_link),
+    ToolSpec("compare_circuits", "Compare a block's circuit types",
+             "Size every circuit type a block can run as, on the same response, loading and device table, and give their figures (power, bandwidth, "
+             "noise, circuit values) or the reason one is refused, side by side with when to choose each. It changes nothing and picks "
+             "nothing. Use it when the user wants a circuit and has not named a type: show them the comparison, recommend one with the reason, "
+             "and let them decide; where they told you to decide, pick by the goal they stated and report the type and the reason. Give a kept link "
+             "and its block, or spec and timebase for a block not in a link yet.",
+             _obj({"link": _LINK, "block": _s("The block's name in the link."), "spec": _BLOCK_SPEC,
+                   "timebase": {"type": "object", "description": "With spec: {'baud_gbd': 53.125, 'samples_per_ui': 32}."},
+                   "topologies": _arr({"type": "string"}, "Only these types; every one the block takes when left out."), **_CIRCUIT_VALUES,
+                   "by_topology": {"type": "object", "description": "{type: values}: what one type takes otherwise, over the common values: "
+                                   "{'summer.integrating': {'fields': {'summer_tau_ui': 0, 'summer_window_ui': 0.5}}}, "
+                                   "{'interpolator.current_summing': {'response': {'swing_v': 0.15}}}."}}),
+             _obj({"block": {"type": "string"}, "type": {"type": "string"}, "rule": {"type": "string"}, "next": {"type": "string"},
+                   "candidates": _arr(_obj({"topology": {"type": "string"}, "name": {"type": "string"}, "choose": {"type": "string"},
+                                            "fits": {"type": "boolean"}, "refusal": {"type": "string"}, "not_taken": _STRS,
+                                            "figures": _arr(_obj({"name": {"type": "string"}, "value": _ANY, "unit": {"type": "string"}},
+                                                                 ["name", "value", "unit"])),
+                                            "note": {"type": "string", "description": "What its power is at, and what the package gives no figure of."}},
+                                           ["topology", "name", "choose", "fits", "refusal", "not_taken", "figures", "note"]))},
+                  ["block", "type", "candidates", "rule", "next"]),
+             True, _compare_circuits),
     ToolSpec("check_link", "Check a link",
              "Whether a kept link can be configured with its profile and would run in each engine, read before any run: the "
              "statistical engine (on a standard's sheet, or by its walk through the pulse; it refuses a link with a curve that is not "
@@ -1166,13 +1317,17 @@ TOOLS = (
              "the estimate is based on) and its memory class; job_status follows it and get_result gives its figures. COST: a run "
              "takes from seconds to tens of minutes; one estimated above the server's threshold (ten minutes by default), or with no "
              "estimate, is refused until called again with accept_cost=true, so give the user the estimate first (estimate_only=true "
-             "gives it without starting anything). Heavy runs (a time-domain count of more than 8 million symbols, whose memory grows "
+             "gives it without starting anything). MEMORY: memory says what the run is expected to hold and from what, its class's limit and what "
+             "the machine has free; a run estimated over the limit or the server's budget is refused with what to change, and one over the "
+             "free memory asks for accept_cost=true. Heavy runs (a time-domain count of more than 8 million symbols, whose memory grows "
              "with its length; on nrz-200g-mrm-cpo every ber, sensitivity and jitter_transfer, and tdec above 64 samples per UI) run "
              "one at a time. Analyses: ber "
              "(statistical: the bit error ratio from the distribution at the slicer; time_domain: errors counted with their 99 % "
-             "interval; n_symbols, seed, pattern; an optical design runs in time_domain only), sensitivity (the optical "
-             "designs, time_domain: receiver sensitivity in OMA and power margin, counted; on nrz-200g-mrm-cpo against its "
-             "interface's limit), tdecq (a PAM4 pluggable's transmitter, time_domain), tdec (the NRZ micro-ring design's transmitter, "
+             "interval; n_symbols, seed, pattern; an optical design runs in time_domain only; nrz-32g-vcsel-npo-mmf and nrz-4g-micro-led-npo "
+             "are judged by their run's own reading of the target, bit by bit, which gives their margin and sensitivity), sensitivity (the "
+             "other optical designs, time_domain: receiver sensitivity in OMA and power margin, counted; pam4-400g-cpx-dr-tfln with its DFE; on "
+             "nrz-200g-mrm-cpo against its interface's limit), tdecq (a PAM4 pluggable's transmitter, time_domain; "
+             "pam4-400g-cpx-dr-tfln's as an exploration figure), tdec (the NRZ micro-ring design's transmitter, "
              "time_domain: TDEC, OMA - TDEC, OMA, extinction ratio, transition time, overshoot and RIN_OMA, each against its "
              "interface's row; rin_test, seed), jitter_transfer and jitter_tolerance (the NRZ reference links; f_hz; jitter_transfer on "
              "nrz-200g-mrm-cpo too, f_hz needed). A reference "
@@ -1185,15 +1340,19 @@ TOOLS = (
                                                                           "jitter_tolerance"]},
                    "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
                    "accept_cost": {"type": "boolean", "description": "Start it even when its estimate is above the server's threshold "
-                                   "or unknown; only once the user has agreed."},
-                   "estimate_only": {"type": "boolean", "description": "Give the estimate and the memory class, start nothing."},
+                                   "or unknown, or the machine is short of memory for it; only once the user has agreed."},
+                   "estimate_only": {"type": "boolean", "description": "Give the time, the memory and what would refuse it, start nothing."},
                    "settings_from": _JOB_ID, "n_symbols": {"type": "integer", "minimum": 1000, "description": "time_domain ber: the "
-                                                           "symbols counted (default 1,000,000)."},
+                                                           "symbols counted (default 1,000,000; on the "
+                                                           "exploration designs their own run's: 300,000 on pam4-400g-cpx-dr-tfln, 200,000 on "
+                                                           "nrz-32g-vcsel-npo-mmf and nrz-4g-micro-led-npo)."},
                    "seed": {"type": "integer", "minimum": 0, "description": "time_domain ber, tdec: the seed (default the "
                             "function's)."},
                    "rin_test": {"type": "boolean", "description": "tdec: read RIN_OMA with the interface's test reflector at eight "
                                 "phases, as its row is measured (default true, most of the run's time); false reads it with no "
                                 "reflector, reported and not judged."},
+                   "check": {"type": "boolean", "description": "ber on nrz-32g-vcsel-npo-mmf: count errors at the two powers that check its "
+                             "reading (default true, most of the run's time); false leaves the reading unchecked and says so."},
                    "pattern": _s("time_domain ber on a link of blocks or a standard's link: the stimulus's pattern (default random; "
                                  "PRBS31, PRBS13Q, SSPRQ, ...)."),
                    "f_hz": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1,
@@ -1202,9 +1361,9 @@ TOOLS = (
              _obj({"job": {"type": ["string", "null"]}, "state": {"type": "string"}, "analysis": {"type": "string"},
                    "engine": {"type": "string"}, "function": {"type": "string"}, "link": _LINK,
                    "memory_class": {"type": "string", "enum": ["light", "heavy"]}, "memory_why": {"type": "string"},
-                   "memory_gb": {"type": "number"}, "estimate": _ESTIMATE, "cost_gate_minutes": {"type": "number"},
+                   "memory_gb": {"type": "number"}, "memory": _MEMORY, "estimate": _ESTIMATE, "cost_gate_minutes": {"type": "number"},
                    "needs_accept_cost": {"type": "boolean"}, "ahead": {"type": "integer"}},
-                  ["job", "state", "analysis", "engine", "function", "link", "memory_class", "memory_why", "memory_gb", "estimate",
+                  ["job", "state", "analysis", "engine", "function", "link", "memory_class", "memory_why", "memory_gb", "memory", "estimate",
                    "cost_gate_minutes", "needs_accept_cost", "ahead"]),
              False, _run, idempotent=False),
     ToolSpec("sweep", "Sweep one thing",
@@ -1223,7 +1382,8 @@ TOOLS = (
                    "engine": {"type": "string", "enum": ["statistical", "time_domain"], "description": "Default statistical."},
                    "settings_from": _JOB_ID, "n_symbols": {**_N_SYMBOLS, "description": "As run's, for each point."},
                    "seed": {"type": "integer", "minimum": 0, "description": "As run's: one seed for every point."},
-                   "rin_test": {"type": "boolean", "description": "As run's."}, "pattern": _s("As run's."),
+                   "rin_test": {"type": "boolean", "description": "As run's."}, "check": {"type": "boolean", "description": "As run's."},
+                   "pattern": _s("As run's."),
                    "f_hz": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1, "description": "As run's."},
                    **_COST}, ["link", "vary", "values", "analysis"]),
              _obj({**_STARTED, "points": _arr(_obj({"value": _ANY, "link": _LINK, "warnings": _STRS}, ["value", "link", "warnings"]), "Each value's kept link.")},
@@ -1275,7 +1435,8 @@ TOOLS = (
              "finished (get_result gives its figures; a job that built a link gives its handle in link), failed (with the reason, as a server "
              "stopped while it ran) or cancelled. With wait_s it waits up to that long and answers as soon as the job ends: call it so, "
              "again and again until the job has ended, rather than poll or end your turn, since a job stops when the session ends. The "
-             "engines report no progress inside a run: the phase and the time are what is known.",
+             "engines report no progress inside a run: the phase, the time and the most memory held so far (peak_memory_gb) are what is known. A "
+             "job that failed for its memory says in error what it held, its limit and what to change.",
              _obj({"job": _JOB_ID, "wait_s": {"type": "number", "minimum": 0, "maximum": WAIT_MAX_S, "description": "Wait up to this many seconds "
                                               "for the job to end (default 0: answer at once)."}}, ["job"]),
              _obj({"job": _JOB_ID, "state": {"type": "string", "enum": ["queued", "running", "finished", "failed", "cancelled"]},
@@ -1297,7 +1458,8 @@ TOOLS = (
     ToolSpec("get_result", "Get a result",
              "A finished job's result in the terms its field reads, every figure simulated: a link's bit error ratio against its "
              "target; an optical link's received OMA, receiver sensitivity and power margin beside it (TDECQ is the transmitter's "
-             "run), the slicer margin second; a time-domain count's errors, bits and 99 % interval; the CTLE by its "
+             "run), the slicer margin second; a lane judged by its own reading of the target, its margin, sensitivity and energy a bit, its "
+             "counts second; a design for exploration, how far to trust it (notes: give them to the user); a time-domain count's errors, bits and 99 % interval; the CTLE by its "
              "peaking with its g_DC beside it. With them every warning of the run, verbatim (give them to the user), the noise budget, "
              "the settings the run took, the provenance (the package's version, the link's handle and digest, the seeds, the engine's "
              "options) and a short Python snippet that reruns it without the server. A sweep gives a row per value (points); optimize the "
@@ -1396,7 +1558,7 @@ def call_tool(workspace: Workspace, name: str, arguments: dict | None = None) ->
     >>> with tempfile.TemporaryDirectory() as d:
     ...     r = call_tool(Workspace(d), "list_profiles", {"family": "design"})
     >>> [p["id"] for p in r.structured["profiles"]]
-    ['design/nrz-25g-reference', 'design/nrz-optical-reference', 'design/pam4-100g-pluggable', 'design/pam4-200g-siph-pluggable', 'design/nrz-200g-mrm-cpo']
+    ['design/nrz-25g-reference', 'design/nrz-optical-reference', 'design/pam4-100g-pluggable', 'design/pam4-200g-siph-pluggable', 'design/nrz-200g-mrm-cpo', 'design/pam4-400g-cpx-dr-tfln', 'design/nrz-32g-vcsel-npo-mmf', 'design/nrz-4g-micro-led-npo']
     """
     spec = tool(name)
     try:

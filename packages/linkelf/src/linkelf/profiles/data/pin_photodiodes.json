@@ -1,0 +1,445 @@
+{
+ "about": "Surface-illuminated p-i-n photodiodes as published, for linkelf.core.signal.optical.pin_photodiode's SurfacePin. Every value carries its mark: given (printed in the source), read (off a figure), derived (from given values, as the note says), assumed (no source gives it). SI units. Read by linkelf.profiles.photodiode. Under lateral_devices, silicon's lateral diodes for blue light, for linkelf.core.signal.optical.lateral_photodiode's LateralPin.",
+ "sources": {
+  "hu2027": "H. Hu et al., '30-GHz 1060-nm back-illuminated metamorphic InGaAs photodiode on a 6-inch GaAs substrate for NPO/CPO applications', paper 14471-45, SPIE Photonics West 2027 (abstract only)",
+  "gokkavas2001": "M. Gokkavas et al., 'High-speed high-efficiency large-area resonant cavity enhanced p-i-n photodiodes for multimode fiber communications', IEEE Photon. Technol. Lett. 13(12), 1349 (2001)",
+  "peng2018": "Y.-T. Peng, A. Winoto, D. Wu, M. Feng, 'Process optimization and characterization of 25 GHz bandwidth 850 nm p-i-n photodetector for 50 Gb/s optical links', CS MANTECH 2018",
+  "ho1995": "W.-J. Ho et al., 'InGaAs PIN photodiodes on semi-insulating InP substrates with bandwidth exceeding 14 GHz', Solid-State Electron. 38(7), 1295 (1995), DOI 10.1016/0038-1101(94)00264-G (abstract only)",
+  "adachi1989": "S. Adachi, 'Optical dispersion relations for GaP, GaAs, GaSb, InP, InAs, InSb, AlxGa1-xAs, and In1-xGaxAsyP1-y', J. Appl. Phys. 66, 6030 (1989), DOI 10.1063/1.343580, its k as tabulated in the refractiveindex.info database (InGaAs with 48 % GaAs; GaAs)",
+  "ioffe": "Ioffe Institute, 'New Semiconductor Materials: characteristics and properties', GaAs and GaInAs",
+  "quay2000": "R. Quay, C. Moglestue, V. Palankovski, S. Selberherr, 'A temperature dependent model for the saturation velocity in semiconductor materials', Mater. Sci. Semicond. Process. 3, 149 (2000), as tabulated in V. Palankovski's thesis (TU Wien); values above 100 kV/cm",
+  "ingaas velocities": "holes: 'Measurement of hole velocity in n-type InGaAs', Electron. Lett. (1987), 4.8e4 m/s from 54 to 108 kV/cm (abstract); electrons: the value these diodes are commonly computed with, 6.0e4 also in use (Sensors 23, 4599 (2023))",
+  "this file": "assumed here: the model needs a value and no source on this device gives one",
+  "pezeshki2021": "B. Pezeshki, A. Tselikov, R. Kalman, C. Danesh, 'Wide and parallel LED-based optical links using multi-core fiber for chip-to-chip communications', paper F3A.1, OFC 2021",
+  "pezeshki2022": "B. Pezeshki, 'Leveraging microLED display technology to solve the chip-to-chip data communication bottleneck', CS MANTECH 2022"
+ },
+ "devices": {
+  "ingaas_1060nm_30ghz": {
+   "about": "a 1060 nm InGaAs photodiode lit through its GaAs substrate: 52 fF at 3 V, 30 GHz into 50 ohm, 1 nA. Its thickness and diameter are not published: they are what those figures ask for",
+   "values": {
+    "absorber_m": {
+     "value": 7.07e-07,
+     "mark": "derived",
+     "source": "hu2027",
+     "note": "SurfacePin.from_figures of 52 fF and 30 GHz into 50 ohm at the series resistance below; 0.771 um with none, 0.582 um with 25 ohm"
+    },
+    "diameter_m": {
+     "value": 1.908e-05,
+     "mark": "derived",
+     "source": "hu2027",
+     "note": "as absorber_m"
+    },
+    "wavelength_m": {
+     "value": 1.06e-06,
+     "mark": "given",
+     "source": "hu2027"
+    },
+    "absorption_per_m": {
+     "value": 1559000.0,
+     "mark": "derived",
+     "source": "adachi1989",
+     "note": "4 pi k / lambda of the tabulated k, linear between the table's points; the device's alloy is not stated: the one that matches InP is assumed"
+    },
+    "light_side": {
+     "value": "n",
+     "mark": "assumed",
+     "source": "this file",
+     "note": "lit through the substrate, taken as the n side"
+    },
+    "bias_v": {
+     "value": 3.0,
+     "mark": "given",
+     "source": "hu2027"
+    },
+    "r_s_ohm": {
+     "value": 10.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a 20 um diode of another make shows 24 ohm with its probe line (G. P. Muppathiyil, MSc thesis, Chalmers, 2024)"
+    },
+    "surface_reflectance": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "an antireflection coating"
+    },
+    "dark_a_per_m2": {
+     "value": 3.5,
+     "mark": "derived",
+     "source": "hu2027",
+     "note": "about 1 nA over the area"
+    },
+    "eps_r": {
+     "value": 13.9,
+     "mark": "given",
+     "source": "ioffe"
+    },
+    "v_e_m_per_s": {
+     "value": 65000.0,
+     "mark": "given",
+     "source": "ingaas velocities"
+    },
+    "v_h_m_per_s": {
+     "value": 48000.0,
+     "mark": "given",
+     "source": "ingaas velocities"
+    }
+   }
+  },
+  "gaas_850nm_40um": {
+   "about": "an 850 nm GaAs photodiode with its layers printed, 10 to 70 um across, its 40 um size here; the published one stands in a cavity, taken here as a full reflection. Its pad's capacitance and its series resistance are not published and not in the model",
+   "values": {
+    "absorber_m": {
+     "value": 6.5e-07,
+     "mark": "given",
+     "source": "gokkavas2001",
+     "note": "Fig. 1"
+    },
+    "p_spacer_m": {
+     "value": 1e-07,
+     "mark": "given",
+     "source": "gokkavas2001",
+     "note": "Fig. 1"
+    },
+    "n_spacer_m": {
+     "value": 5.5e-07,
+     "mark": "given",
+     "source": "gokkavas2001",
+     "note": "Fig. 1"
+    },
+    "diameter_m": {
+     "value": 4e-05,
+     "mark": "given",
+     "source": "gokkavas2001"
+    },
+    "wavelength_m": {
+     "value": 8.5e-07,
+     "mark": "given",
+     "source": "gokkavas2001"
+    },
+    "absorption_per_m": {
+     "value": 917000.0,
+     "mark": "derived",
+     "source": "adachi1989",
+     "note": "4 pi k / lambda of the tabulated k, linear between the table's points"
+    },
+    "light_side": {
+     "value": "p",
+     "mark": "given",
+     "source": "gokkavas2001"
+    },
+    "back_reflectance": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "its resonant mirror, the interference left out"
+    },
+    "bias_v": {
+     "value": 5.0,
+     "mark": "given",
+     "source": "gokkavas2001"
+    },
+    "eps_r": {
+     "value": 12.9,
+     "mark": "given",
+     "source": "ioffe"
+    },
+    "v_e_m_per_s": {
+     "value": 72000.0,
+     "mark": "given",
+     "source": "quay2000"
+    },
+    "v_h_m_per_s": {
+     "value": 90000.0,
+     "mark": "given",
+     "source": "quay2000"
+    },
+    "saturation_field_v_per_m": {
+     "value": 10000000.0,
+     "mark": "given",
+     "source": "quay2000",
+     "note": "the field the velocities are quoted above; this device's mean field is lower, where electrons drift faster and holes slower than quoted"
+    }
+   }
+  },
+  "gaas_850nm_20um": {
+   "about": "an 850 nm GaAs photodiode of 26 GHz, 20 um across, its pad apart",
+   "values": {
+    "absorber_m": {
+     "value": 7.5e-07,
+     "mark": "given",
+     "source": "peng2018",
+     "note": "printed; its junction capacitance's slope against area, 0.155 fF/um^2 (Fig. 6), gives 0.737 um by the plate law"
+    },
+    "diameter_m": {
+     "value": 2e-05,
+     "mark": "given",
+     "source": "peng2018"
+    },
+    "wavelength_m": {
+     "value": 8.5e-07,
+     "mark": "given",
+     "source": "peng2018"
+    },
+    "absorption_per_m": {
+     "value": 917000.0,
+     "mark": "derived",
+     "source": "adachi1989",
+     "note": "4 pi k / lambda of the tabulated k, linear between the table's points"
+    },
+    "light_side": {
+     "value": "p",
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "bias_v": {
+     "value": 3.0,
+     "mark": "given",
+     "source": "peng2018"
+    },
+    "eps_r": {
+     "value": 12.9,
+     "mark": "given",
+     "source": "ioffe"
+    },
+    "v_e_m_per_s": {
+     "value": 72000.0,
+     "mark": "given",
+     "source": "quay2000"
+    },
+    "v_h_m_per_s": {
+     "value": 90000.0,
+     "mark": "given",
+     "source": "quay2000"
+    },
+    "surface_reflectance": {
+     "value": 0.0,
+     "mark": "given",
+     "source": "peng2018",
+     "note": "an antireflective coating, printed; its residue is not"
+    },
+    "saturation_field_v_per_m": {
+     "value": 10000000.0,
+     "mark": "given",
+     "source": "quay2000",
+     "note": "the field the velocities are quoted above; this device's mean field is lower, where electrons drift faster and holes slower than quoted"
+    }
+   }
+  },
+  "ingaas_1550nm_30um": {
+   "about": "a planar InGaAs photodiode on InP with a thick absorber, transit limited near 15 GHz",
+   "values": {
+    "absorber_m": {
+     "value": 1.85e-06,
+     "mark": "given",
+     "source": "ho1995"
+    },
+    "diameter_m": {
+     "value": 3e-05,
+     "mark": "given",
+     "source": "ho1995",
+     "note": "the photosensitive diameter; the junction is larger"
+    },
+    "wavelength_m": {
+     "value": 1.55e-06,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the abstract names none"
+    },
+    "absorption_per_m": {
+     "value": 621000.0,
+     "mark": "derived",
+     "source": "adachi1989",
+     "note": "4 pi k / lambda of the tabulated k, linear between the table's points"
+    },
+    "light_side": {
+     "value": "p",
+     "mark": "given",
+     "source": "ho1995"
+    },
+    "bias_v": {
+     "value": 5.0,
+     "mark": "given",
+     "source": "ho1995"
+    },
+    "surround_eps_r": {
+     "value": 13.9,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "planar: its edge's field runs in the semiconductor"
+    },
+    "eps_r": {
+     "value": 13.9,
+     "mark": "given",
+     "source": "ioffe"
+    },
+    "v_e_m_per_s": {
+     "value": 65000.0,
+     "mark": "given",
+     "source": "ingaas velocities"
+    },
+    "v_h_m_per_s": {
+     "value": 48000.0,
+     "mark": "given",
+     "source": "ingaas velocities"
+    }
+   }
+  }
+ },
+ "lateral_devices": {
+  "silicon_420nm_30um": {
+   "about": "a 30 um square of silicon fingers in 130 nm over 400 nm of buried oxide, for a 420 nm diode: below 10 fF and about 50 % efficient",
+   "values": {
+    "area_m2": {
+     "value": 9e-10,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "gap_m": {
+     "value": 2.5e-06,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "finger_m": {
+     "value": 1e-06,
+     "mark": "given",
+     "source": "pezeshki2021",
+     "note": "about 1 um"
+    },
+    "layer_m": {
+     "value": 1.3e-07,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "oxide_m": {
+     "value": 4e-07,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "wavelength_m": {
+     "value": 4.2e-07,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "given",
+     "source": "pezeshki2022",
+     "note": "of the 430 nm diodes"
+    },
+    "bias_v": {
+     "value": 3.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "neither source prints it"
+    },
+    "built_in_v": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "background_per_m3": {
+     "value": 5e+20,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "5e14 per cm^3; 1e15 would take 4 V to deplete the gap"
+    },
+    "finger_collection": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "what is absorbed in the doped fingers is taken as lost"
+    },
+    "quantum_efficiency": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "every carrier made between the fingers is collected; the paper measured about 50 % of the light at 420 nm, more than the films and fingers here leave"
+    },
+    "cover": {
+     "value": [
+      [
+       1.468,
+       7.2e-08
+      ]
+     ],
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a quarter wave of oxide; neither source prints what lies over the silicon. Bare, it takes a third less light on the thin layer"
+    }
+   }
+  },
+  "silicon_430nm_15um": {
+   "about": "15 um across, fingers in the substrate of a 130 nm process, with its amplifier beside it: below 10 fF",
+   "values": {
+    "area_m2": {
+     "value": 1.767e-10,
+     "mark": "derived",
+     "source": "pezeshki2022",
+     "note": "15 um across, taken as round"
+    },
+    "gap_m": {
+     "value": 2.5e-06,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "finger_m": {
+     "value": 1e-06,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 30 um diode's"
+    },
+    "wavelength_m": {
+     "value": 4.3e-07,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "bias_v": {
+     "value": 3.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "neither source prints it"
+    },
+    "built_in_v": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "background_per_m3": {
+     "value": 5e+20,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "5e14 per cm^3; 1e15 would take 4 V to deplete the gap"
+    },
+    "finger_collection": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "what is absorbed in the doped fingers is taken as lost"
+    },
+    "quantum_efficiency": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "every carrier made between the fingers is collected; the paper's about 1 uA of photocurrent with no attenuation, against the 9.3 uW its chart ends at, would ask for about a half"
+    },
+    "cover": {
+     "value": [
+      [
+       1.468,
+       7.2e-08
+      ]
+     ],
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a quarter wave of oxide; neither source prints what lies over the silicon. Bare, it takes a third less light on the thin layer"
+    }
+   }
+  }
+ }
+}

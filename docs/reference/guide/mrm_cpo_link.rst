@@ -321,10 +321,10 @@ The interposer's receive side costs signal-to-noise: at the sampler, at the CTLE
 resonate with the pads near 480 GHz, past the grid's 32 samples per UI, so the time domain warns of that section's half-rate
 content (:doc:`/blocks/networks`); the TIA's response holds it far below the slicer's band.
 
-**The mixed-signal equalizers**. Three rows set each equalizer's model, ``"off"``, ``"ideal"`` or
+**The mixed-signal equalizers**. Three rows set each equalizer's model, ``"off"``, ``"ideal"``,
 ``"system"`` (its system level: a driver's FFE of :class:`~linkelf.blocks.DriverFfe`, an analog Rx FFE of
-:class:`~linkelf.blocks.AnalogFfe` before the sampler, an analog DFE of :class:`~linkelf.blocks.AnalogDfe`); ``"circuit"`` is refused,
-as no circuit level is built:
+:class:`~linkelf.blocks.AnalogFfe` before the sampler, an analog DFE of :class:`~linkelf.blocks.AnalogDfe`) or, for the two in the
+receiver, ``"circuit"``, the circuit derived from that system level (below):
 
 - ``tx_ffe_model``, ``"off"`` by default: a two-tap FFE in the driver of every lane (the neighbours' too), its post-tap's skew and
   each tap's jitter at its system level (``tx_ffe_tap_skew_ui``, ``tx_ffe_tap_jitter_rms_ui``);
@@ -332,8 +332,72 @@ as no circuit level is built:
   taps' DAC at its system level (``rx_ffe_*`` rows); its cursor delays the decision by one UI, which the solve puts in the sampler's
   phase;
 - ``rx_dfe_model``, ``"ideal"`` by default with ``dfe_taps`` its taps (0, the slicer alone, unless ``"system"``, whose feedback
-  takes half a UI and whose summer's time constant is a sixth of one; ``rx_dfe_unrolled`` its unrolled form, whose edge samplers
+  takes 0.65 UI, about what its comparator needs, and whose summer's time constant is a sixth of one; ``rx_dfe_unrolled`` its unrolled form, whose edge samplers
   see tap 1's ISI).
+
+**The receive equalizers and the phase interpolator as circuits**, each off by default and set on its own. Each is
+derived from its block's response on its loading, with the receive side's device table and the receiver die's supply ``die_vdd_v``, and
+its noise and compression run in place of the stated noise:
+
+- ``rx_ffe_model="circuit"``: a line of coils with a differential pair per tap (``rx_ffe_topology`` ``"coil_line"``), or a line of
+  buffers (``"buffer_line"``), which these devices refuse at the baud rate's bandwidth: its cells load themselves. Each tap's pair is
+  sized for its own range, ``rx_ffe_tap_range``, which the system level holds too: one full scale of 1.2 for every tap leaves the
+  summer no headroom. Coils of a Q of 15 (``rx_ffe_coil_q``) lose 1.4 and 1.7 dB in the two cells, and the line's input stands
+  1.4 dB up, so its main tap reads a gain of 1.00, as the system level's 0.3 dB does within 3 % (``rx_ffe_cell_loss_max_db`` and
+  ``rx_ffe_cell_bandwidth_min_hz`` are the circuit's own bounds). The line takes its input from a source
+  matched to it; that stage and its power are in no figure;
+- ``rx_dfe_model="circuit"``: a resistively loaded summer, its tap's pair sized for the slicer's level at hand;
+- ``cdr_pi_model="circuit"``: a current-summing interpolator on the quarter-rate clock (``cdr_pi_topology``, ``cdr_pi_weights``), or
+  inverters tied together (``"cmos"``, with a device table that holds a switch's figures, ``cdr_pi_device_table``). Its table of phases
+  runs in the clock recovery and its jitter joins the sampling clock's.
+
+**What the lane's decisions and clocks cost**. One summer and one interpolator's core are what the noise, the settling
+and the jitter are simulated from, 0.028 pJ/bit together, and not what a DFE and its clocks take.
+:func:`~linkelf.system.receiver_power.decision_power` counts the whole lane around them: a summer in each of the four slices, the data and
+edge comparators, their latches, four interpolators and the buffers at their inputs, a level converter a phase, the eight clock trees,
+the recovery's logic and the bias circuits, each from its own circuit (:mod:`~linkelf.core.signal.analog.decision_circuit`) or a stated
+count. At the solved tap it is 40 mW, 0.75 pJ/bit, the level converters 39 %, the clock trees 14 % and the summers 14 % of it. The jitter
+a converter may add matters most: at 0.005, 0.003 and 0.002 UI RMS the lane takes 0.53, 0.75 and 1.18 pJ/bit. With several assumptions
+moved together it runs from 0.48 to 1.43, both with a decision in 0.75 UI, which costs the slicer's Q 0.2 dB on 2.5D and 0.4 dB on 3D against half a UI. It
+is an estimate at the stated assumptions, and a low one: each part just meets its figure, at one corner, with no layout parasitics. On a
+published 65 nm receiver of 40 Gb/s the same count gives 74 mW for the parts that measured 151. The clock's source and its distribution,
+duty-cycle and quadrature correction, the demultiplexer, the adaptation, the offsets' trimming and the regulators are outside it.
+
+A direct first tap's comparator needs about 0.65 UI on these devices, within the load its summer is sized for, and is marginal there: with
+half the input, or a heavier output, no comparator makes it. The design's ``rx_dfe_feedback_delay_ui`` is that 0.65 UI, with the
+feedback 88 % settled at the sample; half a UI would leave it 95 % settled. That count takes 4 fF at each of the comparator's outputs, the
+gate of the tap's pair, about 1.2 fF at the tap's full range, within it; at 4.2 fF none decides in 0.65 UI.
+
+What the 0.65 UI costs depends on the equalizers. With the CTLE and the DFE the slicer's Q falls by 0.06 dB on 2.5D and 0.12 dB on 3D, the
+tap DAC's rounding apart. With the Rx FFE on as well the clock locks about a quarter of a UI after the pulse's peak, where the tap has more
+to cancel (up to 0.64 in one solve on 2.5D, which ``rx_dfe_tap_full_scale``, 0.7, holds), and a direct tap's feedback, half a UI or more
+after its decision, leaves the decision before last on the edges the clock recovery reads. Counted with the live loop, the taps solved
+again where it settles, the equalizers on and the receive ones as their circuits, the target is met down to these received powers below the design's:
+
+.. list-table::
+   :header-rows: 1
+
+   * - first tap
+     - 2.5D (dB)
+     - 3D (dB)
+   * - direct, 0.5 UI
+     - 5.2
+     - 8.3
+   * - direct, 0.65 UI
+     - does not settle
+     - 8.3
+   * - loop-unrolled
+     - 5.4
+     - 8.2
+
+On 2.5D at 0.65 UI the clock and the tap move each other: the later the clock, the larger the tap, and the later the clock again, until it
+slips. A loop-unrolled first tap (``rx_dfe_unrolled=True``) waits for no feedback and leaves the edges as they are, for about the same
+power: **with the Rx FFE on, take it on 2.5D.** The build warns where a direct tap is asked there. The locked clock mode takes its loop from the S-curve's slope at the lock, which says little
+where a large direct tap flattens the curve: run such a link live.
+
+The system level's noises, 0.89 mV for the FFE and 0.9 mV for the DFE, are what these circuits give at the solved taps.
+The solve below does not see a circuit's own noise or compression, as it does not see the DFE's stated noise. ``tx_ffe_model="circuit"``
+is refused: the package's circuits of an FFE driver drive a terminated 50 ohm line, and this driver a ring's junction.
 
 Where any of them is on, the taps come from one solve on each block's own basis, at the CTLE setting and at the
 loop's lock: the receiver's FFE and DFE by the minimum mean-square error with the link's noise and its correlation
@@ -828,6 +892,34 @@ Under 3D, with the Rx FFE alone, and with the design's TIA, the lock settles wit
 2.5D front end rebuilt at 35 GHz with all three on, the lock walks away from the pulse's peak (0.19, 0.26, 0.32 and 0.37 UI) and the
 count reads -6.07 dBm. The study's figures are those of a receiver whose taps are solved at its first lock and then held; a receiver
 that adapts its taps with its loop needs its phase held.
+
+Where the optical models come from
+----------------------------------
+
+The source of every value is in the profile, beside it. In short:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 42 38
+
+   * - Model
+     - Published source
+     - Fitted or assumed
+   * - Micro-ring modulator
+     - Huang et al. (2026), a lateral-junction ring: its radius, its shift with the voltage, its self-heating (simulated there) and its heater
+     - assumed: the loaded and intrinsic Q, the first inside the measured 2,500 to 5,500, the built-in voltage and the thermal time constant
+   * - Laser
+     - the OCI specification, v1.0: its RIN and its linewidth at most
+     - assumed: its power, 17 dBm, and where its RIN falls
+   * - Fiber and reflections
+     - the OCI specification, v1.0: the length, the plant's loss and the modules' reflectances
+     - assumed: the plant's connections and the zero-dispersion wavelength
+   * - Drop ring
+     - a lightly doped ring's measured intrinsic Q of 39,000, for scale
+     - assumed: its linewidth, the modulator ring's
+   * - Germanium photodiode
+     - H. Chen et al., Opt. Express 24(5), 2016, for the co-designed front end: its size, capacitance, resistance, bandwidth and dark current
+     - assumed: its quantum efficiency, 0.90, and its contacts' capacitance; at the system level, its 56 GHz
 
 What it leaves out
 ------------------

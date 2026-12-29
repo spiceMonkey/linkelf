@@ -3,10 +3,12 @@ Current-mode (CML) driver
 
 :Key: ``driver.current_mode``
 :Family: Driver
-:Status: reference: documented and checked against an independent solve; no class implements it yet
-:Implemented by: none (a reference entry)
+:Status: built: a class or function of the package implements it, and its equations are checked against it and against an independent solve
+:Implemented by: :class:`~linkelf.core.signal.analog.driver_ffe_circuit.CurrentModeFfeDriver`
 
 A differential pair steering its tail current I_T between two back-termination resistors R_D into the line: swing and impedance set apart (the current and the resistors), at four times a matched voltage-mode driver's static power.
+
+**When to choose it.** A supply current that does not move with the data or the taps; for the most signalling power of the three and a swing that a low supply limits. What drives its pairs' gates is not in its power figures; their load is given.
 
 Schematic
 ---------

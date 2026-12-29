@@ -50,6 +50,17 @@ for b in call_tool(ws, "describe_link", {"link": handle, "blocks": ["ctle", "dfe
     print(b["name"], b["type"], {k: v for k, v in b["settings"].items() if k in ("index", "taps")}, [s["kind"] for s in b["stages"]])
 
 # %%
+# A block's circuit: every type a Tx FFE's driver can be, sized on one loading and one device table. The server picks none; the user does, and
+# the chosen one goes in the block's ``circuit`` or in ``edit_link``'s ``circuit`` edit.
+
+driver = {"type": "DriverFfe", "name": "drv_ffe", "fields": {"taps": [0.75, -0.25], "segments": 16, "swing_v": 0.2}}
+on = {"loading": {"c_pad_f": 100e-15}, "device_table": "example_finfet"}
+sized = call_tool(ws, "compare_circuits", {"spec": driver, "timebase": {"baud_gbd": 53.125, "samples_per_ui": 32}, **on})
+for c in sized.structured["candidates"]:
+    f = {r["name"]: r["value"] for r in c["figures"]}
+    print(f"{c['topology']}: {f['signal_power_w'] * 1e3:.2f} mW of signalling, a {f['pole_hz'] / 1e9:.0f} GHz pole. {c['choose']}")
+
+# %%
 # An edit gives a new link and leaves the one it came from as it was. A setting is a setting; a bypass, an insertion, a removal or a
 # replacement changes the link's structure and is recorded in its edits.
 

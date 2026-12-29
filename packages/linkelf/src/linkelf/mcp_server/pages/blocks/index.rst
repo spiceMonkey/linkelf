@@ -11,7 +11,7 @@ A link's through path, in signal order:
   :doc:`PamMapper <pam_mapper>` (the level table), :doc:`TxFfe <tx_ffe>` (the FFE, or the DPD FFE as a 2D LUT),
   :doc:`MemorylessDpd <memoryless_dpd>` (the memoryless DPD, a 1D LUT) and :doc:`TxDac <tx_dac>`, with the lane's
   :doc:`TxPrecoder <precoding>` ahead of the levels, or in place of the TxFfe the driver's own FFE, :doc:`DriverFfe <driver_ffe>`; or
-  :doc:`TxDriver <tx_driver>`, or a ring modulator's driver as its circuit, :doc:`SwitchingDriver <switching_driver>`;
+  :doc:`TxDriver <tx_driver>`, or a ring modulator's driver as its circuit, :doc:`SwitchingDriver <switching_driver>`, or a laser's, :doc:`LaserDriver <laser_driver>`;
 - channel: :doc:`S-parameter networks <networks>`, with passive parts among them, or a plain :doc:`ConvolutionFIR <channel>`;
 - analog receive: :doc:`Tia <tia>`, :doc:`Vga <vga>`, :doc:`Ctle <ctle>`, and an analog FFE, :doc:`AnalogFfe <analog_ffe>`;
 - sample and convert: :doc:`Sampler <sampler>`, :doc:`AdcQuantizer <adc_quantizer>`;
@@ -21,7 +21,7 @@ A link's through path, in signal order:
 
 An optical link puts its optics between the driver and the TIA: an electrical-to-optical block, :doc:`MachZehnder <mach_zehnder>`, :doc:`DepletionMachZehnder <depletion_mach_zehnder>` or :doc:`MicroRing <micro_ring>` fed by a
 :doc:`CwLaser <cw_laser>` through an optional :doc:`PmFiber <pm_fiber>` and a :doc:`Coupler <coupler>` on a side chain, or an
-:doc:`Eml <eml>`; then :doc:`SingleModeFiber <single_mode_fiber>`, :doc:`Reflections <reflections>` and
+:doc:`Eml <eml>` or a directly modulated :doc:`Vcsel <vcsel>` or :doc:`MicroLed <micro_led>`; then :doc:`SingleModeFiber <single_mode_fiber>` or :doc:`MultimodeFiber <multimode_fiber>`, or for the last an :doc:`ImagingFiber <imaging_fiber>`, :doc:`Reflections <reflections>` and
 :doc:`OpticalAttenuator <coupler>`, and a demultiplexer's :doc:`RingFilter <ring_filter>`; then the :doc:`Photodetector <photodetector>`, whose current goes into the :doc:`Tia <tia>`.
 A driver reaches a modulator straight, or through a network: a :doc:`TxPort <networks>` and network blocks into the modulator's
 electrical port, a :doc:`lumped or travelling-wave electrode <modulator_electrodes>`, as the photodiode reaches the TIA.
@@ -93,6 +93,7 @@ are common to all of them.
    tx_dac
    tx_driver
    switching_driver
+   laser_driver
    driver_ffe
    channel
    networks
@@ -119,7 +120,11 @@ are common to all of them.
    mach_zehnder
    depletion_mach_zehnder
    eml
+   vcsel
+   micro_led
    single_mode_fiber
+   multimode_fiber
+   imaging_fiber
    reflections
    pm_fiber
    micro_ring

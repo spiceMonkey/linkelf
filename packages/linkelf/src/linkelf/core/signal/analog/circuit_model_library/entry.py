@@ -47,6 +47,9 @@ FAMILIES = {
     "modulator": "Modulator port",
     "latch": "Latch and comparator",
     "driver": "Driver",
+    "summer": "Equalizer summer",
+    "interpolator": "Phase interpolator",
+    "rx_ffe": "Receive FFE",
 }
 
 #: what a relation gives, in the order an entry's page lists them
@@ -101,8 +104,8 @@ EXPRESSION_FUNCTIONS = {
     "atan": (lambda x: np.arctan(x), r"\tan^{{-1}}\left({0}\right)"),
     "tanh": (lambda x: np.tanh(x), r"\tanh\left({0}\right)"),
     "ceil": (lambda x: np.ceil(x), r"\left\lceil {0} \right\rceil"),
-    "min": (lambda *x: np.minimum.reduce([np.asarray(v) for v in x]), r"\min\left({args}\right)"),
-    "max": (lambda *x: np.maximum.reduce([np.asarray(v) for v in x]), r"\max\left({args}\right)"),
+    "min": (lambda *x: np.minimum.reduce(np.broadcast_arrays(*x)), r"\min\left({args}\right)"),
+    "max": (lambda *x: np.maximum.reduce(np.broadcast_arrays(*x)), r"\max\left({args}\right)"),
     "par": (_par, r"{par}"),
     "smallest_positive_root": (smallest_positive_root, r"\operatorname{{root}}_{{+}}\left[{poly}\right]"),
 }
@@ -511,6 +514,8 @@ class CircuitEntry:
     references : tuple of Reference
     composite : bool, default False
         A composition of other topologies (a cascade): it derives no circuit from a response of its own.
+    choose : str, default ""
+        Among its family's topologies, what this one is chosen for and what it costs, in one sentence or two.
     """
 
     key: str
@@ -532,6 +537,7 @@ class CircuitEntry:
     findings: tuple = ()
     references: tuple = ()
     composite: bool = False
+    choose: str = ""
 
     def __post_init__(self):
         if self.family not in FAMILIES:

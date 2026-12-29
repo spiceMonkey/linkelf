@@ -14,6 +14,7 @@ linkelf.blocks.optical
    Coupler
    OpticalAttenuator
    SingleModeFiber
+   MultimodeFiber
    MachZehnder
    Eml
    Photodetector
@@ -26,6 +27,10 @@ linkelf.blocks.optical
    DepletionMachZehnder
    FrontEndDoubleCountWarning
    RingFilter
+   Vcsel
+   VcselNoiseDoubleCountWarning
+   MicroLed
+   ImagingFiber
 
 Methods
 -------
@@ -33,6 +38,12 @@ Methods
 .. autosummary::
    :toctree: generated
 
+   MultimodeFiber.fir_at
+   MultimodeFiber.group_fir_at
+   MultimodeFiber.dispersion_at
+   MultimodeFiber.delay_samples_at
+   MultimodeFiber.intensity_response
+   MultimodeFiber.sums_powers
    SingleModeFiber.fir_at
    SingleModeFiber.n_taps_at
    SingleModeFiber.dispersion_at
@@ -74,6 +85,22 @@ Methods
    Eml.noise_declarations
    Eml.transmission
    Eml.at_corner
+   Vcsel.port
+   Vcsel.bias_point
+   Vcsel.small_signal_response
+   Vcsel.bandwidth_hz
+   Vcsel.steady_field
+   Vcsel.noise_declarations
+   MicroLed.port
+   MicroLed.bias_point
+   MicroLed.small_signal_response
+   MicroLed.bandwidth_hz
+   MicroLed.steady_field
+   MicroLed.sums_powers
+   ImagingFiber.fir_at
+   ImagingFiber.intensity_response
+   ImagingFiber.loss_db
+   ImagingFiber.sums_powers
    DepletionMachZehnder.transmission
    DepletionMachZehnder.junction_voltages
    MicroRing.shift_slope_at

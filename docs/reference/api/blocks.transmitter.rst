@@ -23,5 +23,6 @@ Methods
    PamTransmitter.transmit_dsp
    PamTransmitter.small_signal
    PamTransmitter.symbol_response
+   PamTransmitter.driver_noise_source
    TxDac.convert
    TxDac.output_peak_v

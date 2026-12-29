@@ -1,8 +1,9 @@
 Using LinkElf from an AI assistant
 ==================================
 
-LinkElf has a server for the Model Context Protocol (MCP), the protocol AI assistants such as Claude Code and Claude Desktop use to
-call tools. With it an assistant can read a standard's values and a design's, load a channel's Touchstone files, build a link, change
+LinkElf has a server for the Model Context Protocol (MCP), the open protocol AI assistants use to call tools. Any client that speaks it,
+with any model behind it, works through the server alone: what an assistant needs to know is in the server's instructions, its tools'
+descriptions and their answers, so it needs neither this manual nor Python. With it an assistant can read a standard's values and a design's, load a channel's Touchstone files, build a link, change
 it, check it, run it in either engine, sweep or search its settings, judge a PMD's requirements and read the result, by calling LinkElf's own functions: every value in its answers is the
 package's, and every figure a run gives is simulated from LinkElf's models. Two examples call the same tools from Python: building and
 checking a link (:ref:`sphx_glr_auto_examples_guide_plot_guide_mcp_tools.py`) and running one
@@ -66,17 +67,8 @@ The command takes these options:
 ``--results-gb GB``
     The size the jobs' folders may reach before the oldest ended jobs are removed (below, "Results"). Default 2.
 
-For **Claude Code**, add it once, with the folders it may read (the paths are examples):
-
-.. code-block:: console
-
-   claude mcp add linkelf -- linkelf-mcp --allow ~/links/channels --allow ~/links/sheets
-
-and check it with ``claude mcp list``. Where ``linkelf-mcp`` is not on the path, give the one in the environment that has the
-extra (``<repository>/.venv/bin/linkelf-mcp`` in this workspace). A project can share the same set-up in its ``.mcp.json``.
-
-For **any other MCP client** (Claude Desktop's ``claude_desktop_config.json``, or another client's file of servers), the server is a
-command with its arguments, over stdio:
+For **any MCP client**, the server is a command with its arguments, over stdio. Most clients keep a file of servers in this form (Claude
+Desktop's is ``claude_desktop_config.json``; the paths are examples):
 
 .. code-block:: json
 
@@ -89,7 +81,14 @@ command with its arguments, over stdio:
      }
    }
 
-``python -m linkelf.mcp_server`` is the same command, for a client that starts a Python with the extra installed.
+Where ``linkelf-mcp`` is not on the path, give the one in the environment that has the extra (``<repository>/.venv/bin/linkelf-mcp`` in
+this workspace). ``python -m linkelf.mcp_server`` is the same command, for a client that starts a Python with the extra installed.
+
+A client with a command of its own for this takes the same words. Claude Code's:
+
+.. code-block:: console
+
+   claude mcp add linkelf -- linkelf-mcp --allow ~/links/channels --allow ~/links/sheets
 
 The tools
 ---------
@@ -106,7 +105,8 @@ of text beside its answer; a refusal says what was wrong and how to put it right
    * - ``list_profiles``
      - The profiles, one line each: a standard's sheet and parameter table (``sheet/802.3ck-KR``), a PMD's list of requirements
        (``pmd/802.3ck-KR``), the tests of the optical and electrical PMDs (``tdecq/...``, ``stressed_rx/...``, ...) and the reference designs (``design/pam4-100g-pluggable``,
-       ``design/pam4-200g-siph-pluggable``, ``design/nrz-200g-mrm-cpo``). An id is ``<family>/<name>``.
+       ``design/pam4-200g-siph-pluggable``, ``design/nrz-200g-mrm-cpo``; and, for exploration, ``design/pam4-400g-cpx-dr-tfln``,
+       ``design/nrz-32g-vcsel-npo-mmf`` and ``design/nrz-4g-micro-led-npo``, below). An id is ``<family>/<name>``.
    * - ``describe_profile``
      - A profile's values, units, limits and sources. A sheet profile's values come from its config sheet (``sheet=``); without one,
        its clause's parameter table and pass threshold. A design says what it is judged by: for the optical designs the bit
@@ -116,7 +116,10 @@ of text beside its answer; a refusal says what was wrong and how to put it right
        and the profile's resource holds all of it.
    * - ``list_block_types``, ``describe_block_type``
      - The blocks a link is built from, each with its knobs, its fields (unit, default, range and meaning, from its page of this
-       manual), its views and the signals it takes and gives.
+       manual), its views and the signals it takes and gives; for a block that can run as a circuit, the circuit types it takes (below,
+       "Choosing a circuit").
+   * - ``compare_circuits``
+     - Every circuit type of a block sized on one request, side by side. It changes nothing and picks nothing.
    * - ``load_channel``
      - A channel's Touchstone files from an allowed folder (the through file and its crosstalk), kept as a channel handle: each
        file's ports and band, its loss at Nyquist (``nyquist_ghz``) and the through's insertion loss deviation from the fitted loss of
@@ -133,8 +136,8 @@ of text beside its answer; a refusal says what was wrong and how to put it right
    * - ``describe_link``
      - A link's blocks on each path with their settings and stages, its routes, its edits and its profile.
    * - ``edit_link``
-     - Typed edits, in order, giving a new link: ``set``, ``bypass``, ``insert``, ``remove``, ``replace``, and ``swap_channel`` or
-       ``swap_profile``, which make the link again on another channel or profile and apply its earlier edits.
+     - Typed edits, in order, giving a new link: ``set``, ``bypass``, ``insert``, ``remove``, ``replace``, ``circuit`` (a block's circuit
+       type, sized), and ``swap_channel`` or ``swap_profile``, which make the link again on another channel or profile and apply its earlier edits.
    * - ``check_link``
      - Whether the link can be configured with its profile and would run in each engine (the statistical engine on a sheet or a
        linear link, by its walk, and never on a link with a curve that is not linear; the time domain in the mode its loops need),
@@ -163,6 +166,37 @@ of text beside its answer; a refusal says what was wrong and how to put it right
 The server also gives each profile's table (``linkelf://profile/<family>/<name>``) and each block type's page of this manual
 (``linkelf://block/<type>``) as resources, the pages of this user guide with their examples' code (``linkelf://guide/<page>``), and a
 finished job's summary, arrays and plots (``linkelf://job/<job>/result``, ``.../data/<name>``, ``.../plot/<kind>``).
+
+Choosing a circuit
+------------------
+
+A block runs at its system level, its response and its stated noise, until it is given a circuit. Every block type that takes one takes it the
+same way (:mod:`~linkelf.mcp_server.circuits`): ``Ctle``, ``Tia``, a ``PamTransmitter``'s Tx FFE in its driver (its ``ffe``, a ``DriverFfe``), ``AnalogFfe``, the ``AnalogDfe``'s summer,
+``DigitalCdr``'s phase interpolator, ``SwitchingDriver`` and ``EsdNetwork``. A request is plain JSON: the type by its key in the
+:doc:`circuit model library </circuits/index>`, the loading, and a device table's name for the devices' figures; ``device`` holds values and
+biases of your own over the table's.
+
+.. code-block:: json
+
+   {"op": "circuit", "block": "tx", "topology": "driver.shunt_branch",
+    "loading": {"c_pad_f": 100e-15}, "device_table": "example_finfet"}
+
+is an edit of ``edit_link``; the same without ``op`` and ``block``, as a block's ``circuit``, builds it with one in ``create_link``,
+``insert`` or ``replace``. The package sizes the circuit from the block's response and its loading, or refuses with the reason.
+``describe_block_type`` lists each block's types, when to choose each, every value they take with its meaning, and an example to copy.
+
+**The type is your choice.** The server never picks one: a request without a type is refused with the types it could be. The assistant is told
+to keep to this:
+
+1. You did not ask for a circuit: it stays at the system level and says so.
+2. You named a type: it uses it.
+3. You want a circuit and named no type: it calls ``compare_circuits``, shows you every type's power, bandwidth, noise and refusals side by
+   side, recommends one with the reason, and you decide.
+4. You told it to decide: it picks by the goal you stated, the lowest power say, and reports the type and the reason.
+
+Types of one family can need different values: a settling summer has a time constant and an integrating one a window, and only the
+current-summing interpolator takes a swing. ``compare_circuits`` takes those under ``by_topology``. An interpolator's table carries its
+circuit's nonlinearity, not its noise: the answer warns with the jitter left out.
 
 The prompts
 -----------
@@ -207,11 +241,12 @@ the result is that function's, to the bit:
      - :func:`~linkelf.system.run.run_system` on a design's link, which searches its receiver's settings first as its profile says;
        on a link of blocks the engine's own run at the settings the link holds (its walk), and on one a standard's config sheet
        configured the same with the sheet's transmitter and receiver noise (:func:`~linkelf.system.sheet_run.run_sheet_link`), with :func:`~linkelf.system.link_analysis.walk_ber` for a link of two, four or eight levels. A link with a curve that is not linear
-       (the four optical designs, an optical link of blocks) is refused, naming its curved blocks: it runs in the time domain.
+       (the optical designs, an optical link of blocks) is refused, naming its curved blocks: it runs in the time domain.
    * - ``ber``
      - time_domain
      - The same, counting errors over ``n_symbols`` (``seed``, and ``pattern`` on a link of blocks or a sheet's), with their 99 %
-       interval.
+       interval. On the micro-VCSEL and the micro-LED lane it reads the target too, bit by bit, and the verdict is that reading's
+       (below, "The designs for exploration").
    * - ``sensitivity``
      - time_domain
      - :func:`~linkelf.system.link_analysis.optical_sensitivity` on the optical designs' links: the receiver sensitivity (OMA at the
@@ -219,11 +254,13 @@ the result is that function's, to the bit:
        count reaches, by a line of Q against the received power through counted points, labelled an extrapolation. The
        micro-ring link's is read against the OCI's limit, the larger of -8.2 dBm and TDEC less 9.6 dB, at TP3
        (:func:`~linkelf.system.tdec.judge_sensitivity`): met where the sensitivity's interval lies at or below -8.2 dBm, whatever the
-       TDEC; above it the rule is given and no verdict, since the transmitter's TDEC is a run of its own.
+       TDEC; above it the rule is given and no verdict, since the transmitter's TDEC is a run of its own. The 400G link takes it with
+       its DFE; the micro-VCSEL and micro-LED lanes do not.
    * - ``tdecq``
      - time_domain
      - :func:`~linkelf.system.tdecq.run_tdecq` on the pluggable's transmitter (``create_link`` with the option ``part`` set to
-       ``transmitter``) through the test its profile names, 100GBASE-DR's or 800GBASE-DR4's.
+       ``transmitter``) through the test its profile names, 100GBASE-DR's or 800GBASE-DR4's; on the 400G link's transmitter as an
+       exploration figure, through the 200G test scaled to its rate, with no limit judged.
    * - ``tdec``
      - time_domain
      - :func:`~linkelf.system.tdec.run_tdec` on the micro-ring design's transmitter (the same option) through the OCI's reference
@@ -240,13 +277,52 @@ the result is that function's, to the bit:
 ``settings_from`` names a finished job whose settings a run takes instead of searching again: on a linear link, run the time domain
 at the settings the statistical engine found, and the two engines are compared at one point; on an optical design, take the settings
 one time-domain run's search found into another run. A link an engine would refuse is refused before any job,
-with the engine's own reasons, as ``check_link`` gives them. ``estimate_only`` gives the estimate and the memory class and starts
-nothing.
+with the engine's own reasons, as ``check_link`` gives them. ``estimate_only`` gives the time and the memory it is
+expected to take, says what would refuse it, and starts nothing.
 
 A config sheet is an input: the link it configures runs the same analyses as any link, at its settings, and the result says that no
 search was made (``optimize`` makes one). No result of ``run``, ``sweep`` or ``optimize`` is a COM figure or a verdict against a
 clause's COM requirement; COM is the benchmark LinkElf's engines are checked against (:doc:`/introduction`). A clause that sets its
 channel's requirement in COM keeps that row in its compliance report, as :doc:`judge_pmd` describes.
+
+The designs for exploration
+---------------------------
+
+Three designs have no standard to be judged by. Each is built from its profile's name like the others, with its own corners, and each result
+says in its notes how far to trust it, in the words of the design's own page.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 38 38
+
+   * - Design
+     - What it takes
+     - What it refuses, and what to ask instead
+   * - ``pam4-400g-cpx-dr-tfln``, a 400G co-packaged or near-package link
+     - ``ber`` and ``sensitivity`` in the time domain; ``tdecq`` on its transmitter, an exploration figure. The corner ``c2m_5db`` puts
+       the module 5 dB further from its host, and the design value ``c2m_loss_db`` any loss between; the option ``detector`` is its 1-tap DFE (``dfe``) or its
+       sequence detector (``mlsd``), ``alpha`` their target
+     - The statistical engine, since its modulator's and its photodiode's curves are not linear: the time domain. ``sensitivity`` with the
+       sequence detector, whose levels would not follow the light: a sweep of ``ber`` over the design value ``channel_loss_db``
+   * - ``nrz-32g-vcsel-npo-mmf``, a micro-VCSEL lane (:doc:`vcsel_lane`)
+     - ``ber`` in the time domain. Its corners are its driver and package, its least-energy points, a slow drive, and another fiber.
+       ``check`` false leaves out the counts that check the reading, most of the run's time
+     - ``sensitivity``, the straight line of Q, which leaves out the noise that grows with the light: ``ber``, whose reading gives the
+       margin and the sensitivity. ``tdec``, ``tdecq``: no standard's test fits it. Its clock is ideal, so no jitter analysis
+   * - ``nrz-4g-micro-led-npo``, a micro-LED lane (:doc:`micro_led_lane`)
+     - ``ber`` in the time domain. Its corners are its target (``light_fec``, ``corrected``), its driver and its fiber
+     - As the micro-VCSEL lane's; and ``settings_from``, since its run reads its target only where it finds its receiver's settings itself
+
+**The two lanes' verdict** is the reading's, bit by bit: the margin at the target, in dB of received light, and the received OMA there. No
+count reaches 1e-12; the errors counted are given second, and can only prove a fail.
+
+**Their runs build the link from its profile**, so a design value changes what runs and an edit of a block would not: a link of these three
+that was edited is refused, with the design values to change. The transmitter of the 400G link, which ``tdecq`` runs as it is kept, takes
+edits.
+
+**Their times**, each measured once on an arm64 machine with 16 GB that ran other work beside it, with each run's default length: the 400G
+link's ``ber`` 9 s, its ``sensitivity`` 25 s and its ``tdecq`` 2.7 minutes; the micro-LED lane's ``ber`` 1.4 minutes; the micro-VCSEL lane's 5
+minutes, or 1.6 with ``check`` false. All are light jobs, of 0.7 GB at most.
 
 Sweeping one thing
 ------------------
@@ -314,7 +390,7 @@ answers.
 
 Each run has a memory class. **Heavy** (9.5 GB taken): a time-domain count of more than 8 million symbols, whose memory grows with
 its length; on the micro-ring link every ``ber``, ``sensitivity`` and ``jitter_transfer`` (its run with its receiver's search held
-3.5 GB on the machine this version was built on), and ``tdec`` on its transmitter above 64 samples per UI (3.8 GB at 128). **Light** (3 GB taken): everything else: the other three optical designs' time-domain runs with their
+3.5 GB on the machine this version was built on), and ``tdec`` on its transmitter above 64 samples per UI (3.8 GB at 128). **Light** (3 GB taken): everything else: the other optical designs' time-domain runs with their
 receivers' searches and their sensitivity (on that machine, called directly, the optical NRZ reference link's run held 0.71 GB, the
 100G PAM4 pluggable's 1.13 GB and the 200G silicon-photonics pluggable's 1.47 GB), the electrical NRZ reference link's runs, a walk
 through the pulse or of a sheet's link, TDECQ, the micro-ring transmitter's TDEC at up to 64 samples per UI, its
@@ -325,6 +401,16 @@ test's reflector, is refused before it starts. The queue starts jobs in the orde
 the running classes within ``--memory-gb``. A light job does not overtake a heavy one that waits for memory. Each job is held to its
 class: one whose processes hold more memory than its class is stopped, and fails with what it held. ``cancel_job`` stops a job's worker
 and every process it started (an engine's pool workers among them).
+
+**What one run is expected to hold** is given before it starts (``memory``), with its basis: the most the last runs of the same kind held on
+this machine, otherwise the package's table (what a run of the kind held, and some 0.1 GB more for each further million symbols of a
+time-domain count). A run estimated over its class's limit, or whose class is over ``--memory-gb``, is refused with what to change: for a
+long count, how many symbols fit. One estimated over the memory the machine has free is started only with ``accept_cost``. The estimate is
+of the runs measured, not a bound: a link that keeps more, a longer filter or more loops, can hold more than it says, and the queue's
+stop is what protects the machine. While a job runs, ``job_status`` gives the most it has held so far. A job that fails for its memory says
+what it held, its limit, its estimate, what the machine had free and what to change, whether the queue stopped it, Python refused it
+memory, or the system stopped its worker. On Windows the queue cannot read a job's memory, so it stops none there; on macOS the memory the
+system has put away (compressed or on disk) is not counted.
 
 The cost gate
 -------------

@@ -499,4 +499,5 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
 BUILDER = Builder("cpx_400g", _build, corners=tuple(CORNERS), parts=("link", "transmitter"),
                   variants={"link": {"detector": "dfe", "alpha": None, "precoding": None, "laser_noise": True, "jitter": False},
                             "transmitter": {"samples_per_ui": None, "laser_noise": True, "jitter": False}},
-                  run=_run, run_options=("n_symbols", "seed"))
+                  run=_run, run_options=("n_symbols", "seed"), tdecq_setup=tdecq_setup, rebuilt_with=("detector", "alpha", "precoding"),
+                  run_settings=("sampler.phase_samples", "ffe.taps", "levels_v"))

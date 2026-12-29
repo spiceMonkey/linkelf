@@ -17,8 +17,8 @@ provenance, and a run that cannot do what it is asked refuses and says why.
 
 **Overview slides:** [`docs/reference/linkelf_overview_slides.pdf`](docs/reference/linkelf_overview_slides.pdf), an introductory
 deck: the architecture, the system, circuit and device layers, a CTLE built from its response, a micro-ring link judged against its
-specification, circuit and photonic co-design, clock and equalizer loops running live, two PAM4 pluggables, an exploration at 400 Gb/s
-per lane, and the agentic flow.
+specification, circuit and photonic co-design, clock and equalizer loops running live, the same receiver with its circuit models, two
+PAM4 pluggables, an exploration at 400 Gb/s per lane, a micro-VCSEL and a micro-LED lane, and the agentic flow.
 
 ## What it does
 
@@ -49,14 +49,16 @@ per lane, and the agentic flow.
   to the literature, judged by TDECQ and end to end), a 200G PAM4 silicon-photonics pluggable (a depletion Mach-Zehnder modulator
   on a junction-loaded electrode, judged as an 800GBASE-DR4 lane), a micro-ring co-packaged NRZ link at 53.125 GBd (one of four
   wavelengths, its neighbours built too, its transmitter judged by TDEC), and an exploration at 400 Gb/s per lane (212.5 GBd PAM4 over
-  500 m on a thin-film lithium niobate modulator; no standard exists at that rate, so it is judged for no compliance). Each is a
-  profile whose values carry their sources, built by `build_link` and run by `run_system`, the electrical link in both engines and
-  the five optical designs in the time domain, their figures
-  counted with their intervals, and read by the generic analyses (`optical_sensitivity`, `link_jitter_transfer`,
-  `link_jitter_tolerance`).
-- **Driven by an AI assistant.** An MCP server, `linkelf-mcp` (the extra `mcp`), lets an assistant such as Claude Code build links,
-  run them as jobs in the engine each link takes, and read the results with their provenance, on the user's own machine; see the user guide's page
-  "Using LinkElf from an AI assistant" (`docs/reference/guide/mcp_server.rst`).
+  500 m on a thin-film lithium niobate modulator; no standard exists at that rate, so it is judged for no compliance), and two lanes
+  of near-package parallel links over multimode fiber, also explorations: a 1060 nm micro-VCSEL at 32 Gb/s NRZ over 50 m, and a
+  micro-LED at 4 Gb/s NRZ over 10 m, with and without a light FEC. Each is a profile whose values carry their sources, built by
+  `build_link` and run by `run_system`, the electrical link in both engines and the seven optical designs in the time domain,
+  their figures counted with their intervals (the two parallel lanes' read bit by bit), and read by the generic analyses
+  (`optical_sensitivity`, `link_jitter_transfer`, `link_jitter_tolerance`).
+- **Driven by an AI assistant.** An MCP server, `linkelf-mcp` (the extra `mcp`), lets an assistant such as Claude Code build
+  links, run them as jobs in the engine each link takes, each with its estimated time and memory first, and read the results
+  with their provenance, on the user's own machine; see the user guide's page "Using LinkElf from an AI assistant"
+  (`docs/reference/guide/mcp_server.rst`).
 
 ## The benchmark
 

@@ -7,18 +7,20 @@ AnalogDfe
 What it models
 --------------
 
-A decision feedback equalizer whose feedback is an analog summer's, at its system level. Each tap's feedback is a
+A decision feedback equalizer whose feedback is an analog summer's, at its system level or with the summer built
+from its circuit. Each tap's feedback is a
 current that a tap DAC sets and a latched decision switches. It reaches the summing node a delay after the clock edge that latched
 the decision, and the node follows it with its own step response. So part of each tap is left on later post-cursors. The summer adds
 its own noise and has a linear range. Its first tap may be loop-unrolled: a comparator set for each level the previous decision may
 take, which makes tap 1 exact.
 
-Each analog limit is a behavioural parameter, and no circuit is built (of the analog circuits only the TIA's and the
-CTLE's are modelled). It is a :doc:`DecisionFeedback <decision_feedback>`, so it keeps that block's levels, slicer, comparators,
+At the system level each analog limit is a behavioural parameter. :meth:`~linkelf.blocks.analog_dfe.AnalogDfe.with_circuit` derives
+the summer's circuit from the same settling and tap range on the capacitance the summing node drives; the summer's noise, its cursor
+pair's compression and its power then follow from the circuit. It is a :doc:`DecisionFeedback <decision_feedback>`, so it keeps that block's levels, slicer, comparators,
 data-aided feedback and training schedule. Every engine and adapter that reads a DFE reads this one. What differs is
 what its hardware does with the taps, which it states through the equalizer contract
 (:class:`~linkelf.blocks.equalizer.TapEqualizer`, role ``"dfe"``). At its defaults it is the DSP DFE to the bit, at the ``"ideal"``
-level. Setting any of its own parameters puts it at the ``"system"`` level.
+level. Setting any of its own parameters puts it at the ``"system"`` level, and a circuit at the ``"circuit"`` level.
 
 Model and equations
 -------------------
@@ -80,6 +82,43 @@ tap 1 have none.
 
 **The comparators** are :doc:`DecisionFeedback <decision_feedback>`'s. With ``unrolled``, each comparator set has its
 own offsets: ``slicer_offsets_v`` holds a row per set in each group, group-major, and the set the previous decision chooses decides.
+
+**The summer's circuit** (:mod:`linkelf.core.signal.analog.summer_circuit`; the library's entries :doc:`/circuits/summer.resistive` and
+:doc:`/circuits/summer.integrating`). A cursor pair of transconductance :math:`g_m` and one hard-steered pair per tap share the two
+sides of the summing node. Each side holds the load :math:`C_L` and one drain of every pair. With :math:`B_j` tap :math:`j`'s full
+scale at the node in volts (its share of the slicer's outer level times that level), :math:`G = 1` the cursor path's gain and
+:math:`V^*_{tap}` the bias at balance that sizes the taps' pairs:
+
+- :class:`~linkelf.core.signal.analog.summer_circuit.ResistiveSummer`, with ``summer_tau_ui``: the node settles through a load
+  resistor,
+
+  .. math::
+
+     R_D = \frac{\tau - t_{self}}{C_L}, \qquad t_{self} = \frac{\rho_{dd}}{\omega_T} \Big(G + \sum_j \frac{B_j}{V^*_{tap}}\Big), \qquad
+     g_m = \frac{G}{R_D}, \qquad I_j = \frac{B_j}{R_D};
+
+- :class:`~linkelf.core.signal.analog.summer_circuit.IntegratingSummer`, with ``summer_window_ui``: the node is reset, then the currents
+  integrate on it over the window :math:`W`,
+
+  .. math::
+
+     C = \frac{(1 + k_{reset})\, C_L}{1 - (1 + k_{reset})\, t_{self} / W}, \qquad g_m = \frac{G\, C}{W}, \qquad I_j = \frac{B_j\, C}{W}.
+
+:math:`t_{self}` is what the summer's own devices need, and no current shortens it: more current takes larger devices in proportion.
+A settling at or below it is refused, with the reason. The settling alone fixes only :math:`R_D C`, so the loading is required: it sets
+the impedance level, and with it the noise and the power.
+
+The feedback settles as stated, so :attr:`shares`, the solve's basis and the taps are the system level's. What the circuit adds is its
+noise at the slicer, with the taps applied (:math:`b_j`, volts at the node),
+
+.. math::
+
+   \sigma^2_{res} = \frac{2kT}{C}\Big(1 + \gamma G + \frac{\gamma \sum_j b_j}{V^*_{tail}}\Big), \qquad
+   \sigma^2_{int} = \frac{2kT}{C}\Big(1 + 2\gamma G + \frac{2\gamma \sum_j b_j}{V^*_{tail}}\Big),
+
+and, where the cursor pair is given its bias ``v_star_v``, the pair's large-signal law on the sample **before** the feedback is
+subtracted: the pair sees the ISI the DFE is about to remove. When a setting or the loading moves, the block derives the circuit
+again with the same devices. A step in the slicer's levels (``levels_step_ui``) is refused with a circuit.
 
 Knobs
 -----
@@ -254,6 +293,31 @@ Knobs
      - ``None``
      - above 0; keyword only
      - The summer's linear range: data and edges clipped to plus or minus this. The time domain alone reads it.
+   * - ``loading``
+     - —
+     - ``None``
+     - a :class:`~linkelf.core.signal.analog.summer_contract.SummerLoading`; keyword only
+     - The capacitance each side of the summing node drives, the summer's own drains left out. Needed to attach a circuit.
+   * - ``circuit``
+     - —
+     - ``None``
+     - any :class:`~linkelf.core.signal.analog.summer_contract.SummerCircuit`; keyword only
+     - The circuit its summer is built from, given by ``with_circuit``.
+   * - ``circuit_noise``
+     - —
+     - ``True``
+     - keyword only
+     - With a circuit: draw its noise. ``False``: the stated noise answers.
+   * - ``circuit_compression``
+     - —
+     - ``True``
+     - keyword only
+     - With a circuit whose cursor pair has a bias: run the pair's large-signal law. ``False``: the stated range answers.
+   * - ``stated``
+     - —
+     - ``None``
+     - a :class:`~linkelf.blocks.analog_dfe.StatedSummer`; keyword only
+     - The stated noise and range its circuit took over, for comparison.
    * - ``tap_mask``
      - —
      - derived
@@ -284,8 +348,12 @@ Noise
 -----
 
 The summer's noise, ``summer_noise_rms_v``, is declared on a stage of its own ahead of the decision
-(:meth:`summer_noise_source`: white to :math:`f_b/2`, of variance ``summer_noise_rms_v ** 2``). The block's own code draws it: one
+(:meth:`summer_noise_source`: white to :math:`f_b/2`, of variance ``noise_in_run_v ** 2``). The block's own code draws it: one
 draw per UI at the data sample and an independent one at the edge sample. The walk weighs it at the slicer.
+
+With a circuit, the circuit's own noise runs in the stated one's place, at the taps applied. ``circuit_noise=False`` gives the stated
+one back. A ``summer_noise_rms_v`` given beside a circuit that models noise adds to it, with a
+:class:`~linkelf.warn.LevelDoubleCountWarning`.
 
 Engine views
 ------------
@@ -347,6 +415,14 @@ its own settings by name, since the time domain alone reads them.
      - Data and edges clipped.
      - No linear view.
      - Refused: run the link in the time domain.
+   * - ``circuit``, ``circuit_noise``
+     - The circuit's noise drawn per UI, data and edge.
+     - No effect.
+     - On a link, at the slicer. On a sheet, refused.
+   * - ``circuit_compression``
+     - Data and edges through the cursor pair's law, before the feedback.
+     - No linear view while the law runs.
+     - Refused while the law runs: run the link in the time domain.
 
 Loop and modes
 --------------
@@ -355,7 +431,9 @@ Driven by :doc:`EqualizerAdaptation <equalizer_adaptation>`, in its fixed mode, 
 latency_ui)``. The solve is on the hardware's basis by default: :meth:`tap_basis` is the shares, so the taps it finds
 make up the settling. ``solve_on="ideal"`` solves as for the DSP DFE. On a feedback that is not the identity, a held or constrained tap
 is refused. A Live loop (``taps_input``) is not built at the system level. A
-:doc:`ClockRecovery <clock_recovery>` reads its decisions and, with an edge sampler, its edges. Bypassed, it is the plain slicer.
+:doc:`ClockRecovery <clock_recovery>` reads its decisions and, with an edge sampler, its edges.
+
+Bypassed, or with no taps, it is the plain slicer: its summer's noise, range and circuit go with its taps.
 
 Relation to the standard
 ------------------------
@@ -385,10 +463,20 @@ The block alone, newer than the saved run:
   - the refusals and warnings;
   - the fixed solve on its basis, and a clock recovery on its edges locking.
 
+  - its settling, gain and tap currents against a device-level nodal solve, and the feedback it leaves at the slicer against a
+    transient of the node;
+  - its noise against that solve integrated over frequency, and the integrating form's against a Monte Carlo of its currents;
+  - the round trip to the response, the self-loading and headroom refusals;
+  - its switches off as the system level to the bit, each setting that moves deriving the circuit again;
+  - its noise in both engines, and the pair's law on data and edges to 1e-15.
+
 Not modelled
 ------------
 
-- No circuit: no summer, latch, tap DAC or multiplexer circuit; the contract's ``"circuit"`` level is a slot.
+- The circuit is the summer's alone: no latch, tap DAC or multiplexer circuit, so ``feedback_delay_ui`` stays a stated figure with a
+  circuit attached.
+- In the circuit: the devices' output resistance, the change of a pair's capacitance as it steers, mismatch, and a cascode between the
+  taps and the load (two coincident poles are refused).
 - No soft feedback: the latch's output below the feedback pair's clipping is not modelled (UCB/EECS-2016-178, pp. 56 to 64).
 - No Live loop at the system level.
 - In the walk, the feedback's move under jitter other than the sampler's random jitter, and the edges a bang-bang clock recovery reads
@@ -417,3 +505,15 @@ A loop-unrolled first tap is exact, and a 4-bit tap DAC rounds the taps:
 ...               tap_bits=4, tap_full_scale=0.7)
 >>> float(u.shares[0, 0]), [round(float(t), 3) for t in u.realized_taps()]
 (1.0, [0.4, 0.1])
+
+The summer's circuit on 20 fF, its noise beside the 0.5 mV stated for it, and its power from 0.9 V:
+
+>>> from linkelf.core.signal.analog.summer_circuit import ResistiveSummer
+>>> from linkelf.core.signal.analog.summer_contract import SummerLoading
+>>> from linkelf.devices import load_device_table
+>>> d = AnalogDfe("dfe", np.array([-0.2, 0.2]), tb, taps=(0.3,), feedback_delay_ui=0.5, summer_tau_ui=1 / 6, tap_bits=6,
+...               tap_full_scale=0.5, summer_noise_rms_v=0.5e-3, loading=SummerLoading(20e-15))
+>>> c = d.with_circuit(ResistiveSummer, v_star_v=0.35, **ResistiveSummer.device_from_table(load_device_table("example_finfet")))
+>>> f = c.figures(supply_v=0.9)
+>>> round(f["noise_rms_v"].value * 1e3, 2), f.stated_value("noise_rms_v"), round(f["power_w"].value * 1e3, 1)
+(0.9, 0.0005, 2.8)

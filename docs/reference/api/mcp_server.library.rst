@@ -24,6 +24,8 @@ linkelf.mcp_server.library
    build_solves
    build_base
    apply_op
+   made_whole
+   block_whole
    loop_sets
    remade
    make_record

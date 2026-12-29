@@ -582,7 +582,7 @@ class DifferentialPairLaw:
     - ``"square"``: two MOS devices in saturation by the square law, i = (k / 2) (v_GS - V_T)^2, the pair's classic characteristic
       F(x) = (g_m / (2 V*)) x sqrt(4 V*^2 - x^2) for abs(x) <= sqrt(2) V*, and +-I_T beyond, where one device is off; V* = I_T / g_m is
       each device's overdrive at balance (the current efficiency 2 I_D / g_m of K. Jung, Y. Lu and E. Alon, "Power Analysis and
-      Optimization for High-Speed I/O Transceivers", 2011, section III);
+      Optimization for High-Speed I/O Transceivers", IEEE MWSCAS 2011, section III);
     - ``"tanh"``: I_T tanh(g_m x / I_T), a bipolar pair's (I_T / g_m = 2 V_T, twice the thermal voltage), or a smooth stand-in for any
       pair; it never fully switches.
 

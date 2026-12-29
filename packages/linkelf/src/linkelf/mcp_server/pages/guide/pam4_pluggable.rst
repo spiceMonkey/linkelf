@@ -318,6 +318,28 @@ levels' distance as noise at the slicer under edges, 0.92 % under whole pulses, 
 about 8 million bits, the link held no error in either mode, at the CTLE setting the search kept then, 6.24 dB of peaking
 (g_DC -8 dB), and at 9.15 dB of peaking (g_DC -11 dB), at 16 and at 32 samples per UI.
 
+Where the optical models come from
+----------------------------------
+
+The source of every value is in the profile, beside it. In short:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 42 38
+
+   * - Model
+     - Published source
+     - Fitted or assumed
+   * - EML
+     - IEEE 802.3df contribution johnson_3df_01a_221011 (2022): the extinction curve, the operating point and the chirp; an EML vendor's technical report (2023): the bandwidth, the power and the temperature corners; Trajkovic et al., IEEE J. Sel. Topics Quantum Electron. (2019): the series resistance
+     - fitted: the absorption law and the chirp's cubic, to the contribution's points; assumed: the RIN and the linewidth, from models
+   * - Fiber
+     - IEEE Std 802.3-2022 Clause 140: the reach
+     - the design's: a nominal fiber's loss and dispersion
+   * - Photodiode
+     - none
+     - the design's own: its responsivity, bandwidth and capacitance
+
 The records
 -----------
 

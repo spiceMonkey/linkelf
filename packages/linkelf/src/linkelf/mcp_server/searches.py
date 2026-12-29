@@ -32,12 +32,13 @@ from linkelf.blocks.spec import decode, encode
 from linkelf.mcp_server import library as L
 from linkelf.mcp_server.analyses import ENGINES, TD_HEAVY_SYMBOLS, WORKER_S, _engine_line, _walk_gives_ber, link_kind
 from linkelf.mcp_server.analyses import estimate as run_estimate
+from linkelf.mcp_server.analyses import memory_need as run_memory_need
 from linkelf.mcp_server.analyses import plan as run_plan
-from linkelf.mcp_server.jobs import Analysis, Estimate
+from linkelf.mcp_server.jobs import Analysis, Estimate, MemoryNeed
 from linkelf.mcp_server.library import ToolError
 from linkelf.mcp_server.views import plain
 
-__all__ = ["METHODS", "MAX_CANDIDATES", "SHEET_PEAK_GB", "sheet_axes", "plan", "memory", "estimate", "snippet",
+__all__ = ["METHODS", "MAX_CANDIDATES", "SHEET_PEAK_GB", "sheet_axes", "plan", "memory", "need", "estimate", "snippet",
            "found_link", "execute", "OPTIMIZE"]
 
 #: how the candidates are chosen: every one, or a few as it goes
@@ -167,12 +168,32 @@ def memory(p: dict) -> tuple[str, str]:
     return "light", "a search of a link of blocks runs one candidate at a time"
 
 
+def _key(p: dict) -> str:
+    """What a search's timings and memory are kept under."""
+    a = p["arguments"]
+    size = f"{a['n_symbols']}sym" if "n_symbols" in a else ("all" if p["kind"] == "reference" and not a["knobs"] else "knobs")
+    return "/".join(["optimize", p["engine"], p["kind"], p["model"], a["method"], size])
+
+
+def need(queue, p: dict):
+    """What the search is expected to hold (:class:`~linkelf.mcp_server.jobs.MemoryNeed`): a sheet's, the package's measure of one; a link
+    of blocks', its counts together, since the search keeps each run to its end."""
+    n = p["arguments"].get("n_symbols")
+    advice = "search fewer candidates, or count fewer symbols for each" if n else "search fewer candidates"
+    if p["kind"] == "reference":
+        rows = queue.measured_memory(_key(p))
+        gb, basis = (rows[0], f"measured on this machine: the most the last {rows[1]} search(es) of this kind held") if rows else (
+            SHEET_PEAK_GB, "the package's measure of one sheet's search when this version was built (802.3ck KR, four crosstalk paths)")
+        return MemoryNeed(gb, basis, advice)
+    one = run_memory_need(queue, {**p, "analysis": "ber"}, key="", symbols=None if n is None else float(n) * p["runs"])
+    return MemoryNeed(one.gb, one.basis + (f" ({p['runs']} counts of {n:,}, kept together)" if n and one.gb is not None else ""), advice)
+
+
 def estimate(queue, p: dict, record: dict) -> Estimate:
     """The search's estimate: the rate of earlier searches of its kind on this machine; for a sheet's, the package's timing of one; for a
     link of blocks, one run's estimate times its candidates."""
     a, n = p["arguments"], float(p["runs"])
-    size = f"{a['n_symbols']}sym" if "n_symbols" in a else ("all" if p["kind"] == "reference" and not a["knobs"] else "knobs")
-    key = "/".join(["optimize", p["engine"], p["kind"], p["model"], a["method"], size])
+    key = _key(p)
     rate = queue.measured_rate(key)
     if rate is not None:
         return Estimate(rate[0] * n, f"measured on this machine: {rate[0]:.3g} s per candidate, the median of the last {rate[1]} search(es) of "

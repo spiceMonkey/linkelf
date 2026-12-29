@@ -9,6 +9,8 @@ What it models
 A length of standard single-mode fiber: its loss, its chromatic dispersion and, on request, its polarization mode dispersion (PMD),
 which act on the field. After a square-law
 detector dispersion fades the detected response to notches, which is why the optical signal is a field and not a power.
+A fiber of many modes is :doc:`multimode_fiber`. One of a single mode at 1060 nm is this block with its own figures, for
+example ``dispersion_ps_per_nm_km=-31.0`` and ``attenuation_db_per_km=0.77`` (E. Simpanen et al., J. Lightwave Technol. 37(13), 2019).
 
 Model and equations
 -------------------
@@ -46,6 +48,8 @@ slow state is detected with the response :math:`|H(f)|^2 = 1 - 4g(1-g)\sin^2(\pi
 
 A fiber's PMD drifts over minutes to hours, so it stands still in a run: run several seeds for the spread, or state the DGD an
 allowance is written for. It runs as four FIRs after the dispersion's, which hold J within about 1.5e-5 to a quarter of the sample rate.
+
+*Reference:* G. P. Agrawal, *Fiber-Optic Communication Systems*, 4th ed.; the fiber's small-signal response with chirp, F. Devaux, Y. Sorel and J. F. Kerdiles, J. Lightwave Technol. 11(12), 1993.
 
 Knobs
 -----

@@ -1,0 +1,695 @@
+{
+ "about": "Micro light-emitting diodes as published, for linkelf.core.signal.optical.micro_led's MicroLedLaw. Every value carries its mark: given (printed in the source), read (off a figure), derived (from given values, as the note says), fitted (by this project's model to a figure) or assumed (no source gives it). SI units. Read by linkelf.profiles.micro_led.",
+ "sources": {
+  "slides2025": "slides on micro-LED data interconnects, workshop at Hot Interconnects, 22 August 2025",
+  "pezeshki2021": "B. Pezeshki, A. Tselikov, R. Kalman, C. Danesh, 'Wide and parallel LED-based optical links using multi-core fiber for chip-to-chip communications', paper F3A.1, OFC 2021",
+  "pezeshki2022": "B. Pezeshki, 'Leveraging microLED display technology to solve the chip-to-chip data communication bottleneck', CS MANTECH 2022",
+  "wang2016": "L. Wang et al., 'Understanding different efficiency droop behaviors in InGaN-based near-UV, blue and green light-emitting diodes through differential carrier lifetime measurements', arXiv:1611.07972 (2016), table I",
+  "this file": "assumed here: the model needs a value and no source on this device gives one"
+ },
+ "devices": {
+  "blue_420nm_10um": {
+   "about": "a 10 um diode of a wafer made for speed, 420 nm, on sapphire: 3 V bias, 0.8 V swing, 5 % external efficiency",
+   "values": {
+    "diameter_m": {
+     "value": 1e-05,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "linear_per_s": {
+     "value": 1199000000.0,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm in the measurement. What is lost without light in proportion to the carriers, whatever takes it; with N_0's light the linear rate is 3.3e+09 /s; the split between light and loss is loose, from 1e+04 to 3.4e+09 /s the misfit stays within a tenth of its least, the rest fitted again"
+    },
+    "radiative_m3_per_s": {
+     "value": 5.07e-17,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm in the measurement. Known with a 3 nm well: only its share over the thickness is. From 5.5e-18 to 9e-17 m^3/s the misfit stays within a tenth of its least, the rest fitted again"
+    },
+    "background_per_m3": {
+     "value": 4.175e+25,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm in the measurement. The part of the light that goes with the carriers themselves, which the light curve asks for; a fitted term, not a doping. From 1.9e+25 to 1.1e+26 per m^3 the misfit stays within a tenth of its least, the rest fitted again"
+    },
+    "auger_m6_per_s": {
+     "value": 7.106e-42,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm in the measurement. It stands for whatever loss grows as the carriers' cube: it cannot be Auger's process alone if N_0 is holes"
+    },
+    "series_ohm_m2": {
+     "value": 1.048e-08,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm in the measurement; known by its product with the depletion capacitance more than by itself"
+    },
+    "depletion_f_per_m2": {
+     "value": 0.007433,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm in the measurement"
+    },
+    "extraction": {
+     "value": 0.0779,
+     "mark": "derived",
+     "source": "pezeshki2021",
+     "note": "what gives the printed 5 % external efficiency at the printed 3 V, where the model's wells turn 64 % of the current into light; the share of the current that misses the wells is in it. From 0.05 to 0.86 over the same fits: the light out follows from the printed 5 %, and this share does not"
+    },
+    "wavelength_m": {
+     "value": 4.2e-07,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "given",
+     "source": "pezeshki2022",
+     "note": "of the 430 nm diodes"
+    },
+    "well_m": {
+     "value": 3e-09,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a usual well; the bandwidths hold for any, with B and C moved by it and its square"
+    },
+    "wells": {
+     "value": 1,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "as if one well takes nearly all the carriers"
+    },
+    "pad_f": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "none is printed: give the assembly's own"
+    },
+    "ideality": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "electron_mass": {
+     "value": 0.2,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "hole_mass": {
+     "value": 1.6,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "ambient_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "room temperature"
+    },
+    "light_vs_ambient": {
+     "value": [
+      [
+       -40.0,
+       1.065
+      ],
+      [
+       25.0,
+       1.0
+      ],
+      [
+       65.0,
+       0.802
+      ],
+      [
+       100.0,
+       0.616
+      ],
+      [
+       125.0,
+       0.474
+      ],
+      [
+       150.0,
+       0.379
+      ]
+     ],
+     "mark": "read",
+     "source": "pezeshki2021, Fig. 4a",
+     "note": "at 10 mA; the same source finds no change of the response with the temperature"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.000433,
+     "mark": "derived",
+     "source": "pezeshki2021",
+     "note": "the model's current at the printed 3 V"
+    },
+    "swing_v": {
+     "value": 0.8,
+     "mark": "given",
+     "source": "pezeshki2021",
+     "note": "peak to peak"
+    }
+   }
+  },
+  "blue_420nm_10um_source_out": {
+   "about": "the same diode with the published bandwidths read as the diode's own, the 50 ohm they were measured from taken out: the source does not say, and over all four sizes this reading fits better, 15 % rms against 35",
+   "values": {
+    "diameter_m": {
+     "value": 1e-05,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "linear_per_s": {
+     "value": 908800000.0,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm taken out of the measurement. What is lost without light in proportion to the carriers, whatever takes it; with N_0's light the linear rate is 2.2e+09 /s; the split between light and loss is loose, from 1e+04 to 1.7e+09 /s the misfit stays within a tenth of its least, the rest fitted again"
+    },
+    "radiative_m3_per_s": {
+     "value": 5.07e-17,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the other reading's: here nothing in the data holds it. From 5.5e-18 to 9e-17 m^3/s the misfit stays within a tenth of its least, the rest fitted again"
+    },
+    "background_per_m3": {
+     "value": 2.59e+25,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm taken out of the measurement. The part of the light that goes with the carriers themselves, which the light curve asks for; a fitted term, not a doping. From 1.5e+25 to 6.7e+25 per m^3 the misfit stays within a tenth of its least, the rest fitted again"
+    },
+    "auger_m6_per_s": {
+     "value": 6.723e-42,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm taken out of the measurement. It stands for whatever loss grows as the carriers' cube: it cannot be Auger's process alone if N_0 is holes"
+    },
+    "series_ohm_m2": {
+     "value": 5.476e-09,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm taken out of the measurement; known by its product with the depletion capacitance more than by itself"
+    },
+    "depletion_f_per_m2": {
+     "value": 0.01752,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "fitted with the others to the published bandwidths of the 4 and 8 um sizes and the published light curve together, the analyzer's 50 ohm taken out of the measurement"
+    },
+    "extraction": {
+     "value": 0.086,
+     "mark": "derived",
+     "source": "pezeshki2021",
+     "note": "what gives the printed 5 % external efficiency at the printed 3 V, where the model's wells turn 58 % of the current into light; the share of the current that misses the wells is in it. From 0.051 to 0.93 over the same fits: the light out follows from the printed 5 %, and this share does not"
+    },
+    "wavelength_m": {
+     "value": 4.2e-07,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "given",
+     "source": "pezeshki2022",
+     "note": "of the 430 nm diodes"
+    },
+    "well_m": {
+     "value": 3e-09,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a usual well; the bandwidths hold for any, with B and C moved by it and its square"
+    },
+    "wells": {
+     "value": 1,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "as if one well takes nearly all the carriers"
+    },
+    "pad_f": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "none is printed: give the assembly's own"
+    },
+    "ideality": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "electron_mass": {
+     "value": 0.2,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "hole_mass": {
+     "value": 1.6,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "ambient_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "room temperature"
+    },
+    "light_vs_ambient": {
+     "value": [
+      [
+       -40.0,
+       1.065
+      ],
+      [
+       25.0,
+       1.0
+      ],
+      [
+       65.0,
+       0.802
+      ],
+      [
+       100.0,
+       0.616
+      ],
+      [
+       125.0,
+       0.474
+      ],
+      [
+       150.0,
+       0.379
+      ]
+     ],
+     "mark": "read",
+     "source": "pezeshki2021, Fig. 4a",
+     "note": "at 10 mA; the same source finds no change of the response with the temperature"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.000666,
+     "mark": "derived",
+     "source": "pezeshki2021",
+     "note": "the model's current at the printed 3 V"
+    },
+    "swing_v": {
+     "value": 0.8,
+     "mark": "given",
+     "source": "pezeshki2021",
+     "note": "peak to peak"
+    }
+   }
+  },
+  "blue_430nm_15um": {
+   "about": "a 15 um diode at 430 nm on a silicon driver, about 0.7 mA at 2 Gb/s; its layers taken as the 420 nm wafer's",
+   "values": {
+    "diameter_m": {
+     "value": 1.5e-05,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "linear_per_s": {
+     "value": 1199000000.0,
+     "mark": "assumed",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "the 420 nm wafer's, fitted there; nothing of this diode's speed is printed"
+    },
+    "radiative_m3_per_s": {
+     "value": 5.07e-17,
+     "mark": "assumed",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "the 420 nm wafer's, fitted there; nothing of this diode's speed is printed"
+    },
+    "background_per_m3": {
+     "value": 4.175e+25,
+     "mark": "assumed",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "the 420 nm wafer's, fitted there; nothing of this diode's speed is printed"
+    },
+    "auger_m6_per_s": {
+     "value": 7.106e-42,
+     "mark": "assumed",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "the 420 nm wafer's, fitted there; nothing of this diode's speed is printed"
+    },
+    "series_ohm_m2": {
+     "value": 1.048e-08,
+     "mark": "assumed",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "the 420 nm wafer's, fitted there; nothing of this diode's speed is printed"
+    },
+    "depletion_f_per_m2": {
+     "value": 0.007433,
+     "mark": "assumed",
+     "source": "pezeshki2021, Fig. 1a and 4a",
+     "note": "the 420 nm wafer's, fitted there; nothing of this diode's speed is printed"
+    },
+    "extraction": {
+     "value": 0.0779,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 420 nm diode's; this source says its own is 10 dB or more below what a reflector and lenses could give"
+    },
+    "wavelength_m": {
+     "value": 4.3e-07,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "well_m": {
+     "value": 3e-09,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a usual well; the bandwidths hold for any, with B and C moved by it and its square"
+    },
+    "wells": {
+     "value": 1,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "as if one well takes nearly all the carriers"
+    },
+    "pad_f": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "none is printed: give the assembly's own"
+    },
+    "ideality": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "electron_mass": {
+     "value": 0.2,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "hole_mass": {
+     "value": 1.6,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "ambient_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "room temperature"
+    },
+    "light_vs_ambient": {
+     "value": [
+      [
+       -40.0,
+       1.065
+      ],
+      [
+       25.0,
+       1.0
+      ],
+      [
+       65.0,
+       0.802
+      ],
+      [
+       100.0,
+       0.616
+      ],
+      [
+       125.0,
+       0.474
+      ],
+      [
+       150.0,
+       0.379
+      ]
+     ],
+     "mark": "read",
+     "source": "pezeshki2021, Fig. 4a",
+     "note": "at 10 mA; the same source finds no change of the response with the temperature"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.0007,
+     "mark": "given",
+     "source": "pezeshki2022"
+    },
+    "swing_v": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 420 nm diode's"
+    }
+   }
+  },
+  "blue_standard_32um": {
+   "about": "a 32 um diode of a standard display wafer, the slow comparison of the same measurement",
+   "values": {
+    "diameter_m": {
+     "value": 3.2e-05,
+     "mark": "given",
+     "source": "pezeshki2021"
+    },
+    "linear_per_s": {
+     "value": 1990000000.0,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a",
+     "note": "with B and C to this diode's own curve, 6.6 % rms, the series resistance and the capacitance per area held at 1.31e-8 and 6.4e-3 and the source at 50 ohm. With no source resistance the same curve gives 2.2e8, 4.7e-17 and 6.7e-44, 3.5 % rms: the two readings part by ten times in A"
+    },
+    "radiative_m3_per_s": {
+     "value": 2.68e-17,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a",
+     "note": "as linear_per_s"
+    },
+    "auger_m6_per_s": {
+     "value": 5.62e-43,
+     "mark": "fitted",
+     "source": "pezeshki2021, Fig. 1a",
+     "note": "as linear_per_s"
+    },
+    "series_ohm_m2": {
+     "value": 1.31e-08,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "near the fast wafer's"
+    },
+    "depletion_f_per_m2": {
+     "value": 0.0064,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "near the fast wafer's"
+    },
+    "extraction": {
+     "value": 0.0779,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the fast wafer's; nothing of this diode's light is published, and it is given no holes of its own"
+    },
+    "wavelength_m": {
+     "value": 4.2e-07,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the fast wafer's"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the fast wafer's"
+    },
+    "well_m": {
+     "value": 3e-09,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a usual well; the bandwidths hold for any, with B and C moved by it and its square"
+    },
+    "wells": {
+     "value": 1,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "as if one well takes nearly all the carriers"
+    },
+    "pad_f": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "none is printed: give the assembly's own"
+    },
+    "ideality": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "electron_mass": {
+     "value": 0.2,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "hole_mass": {
+     "value": 1.6,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "ambient_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "room temperature"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.008,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "1 kA/cm^2"
+    },
+    "swing_v": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 10 um diode's"
+    }
+   }
+  },
+  "blue_2025_slides": {
+   "about": "a 2025-class diode, fitted to one slide's picture of its response. The slide: 3 dB down at about 2.9, 2.6, 2.9 and 4.9 GHz at 1, 5, 7 and 10 kA/cm^2 as read, 'about 5 GHz' in its words, with a slow roll-off. This entry: 2.4, 2.9, 3.3 and 3.9 GHz. Its size, its voltage, its light and what its light does with the temperature are not on the slide",
+   "values": {
+    "diameter_m": {
+     "value": 1e-05,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "not said"
+    },
+    "linear_per_s": {
+     "value": 2629000000.0,
+     "mark": "fitted",
+     "source": "slides2025, slide 16",
+     "note": "fitted to one slide: the response of a 'base high speed' diode at 1 to 10 kA/cm^2 from 0.5 to 5 GHz, 0.3 dB rms, its size not said; the linear rate is 7.3e9 /s, split between light and loss as the 2021 wafer's"
+    },
+    "radiative_m3_per_s": {
+     "value": 5.07e-17,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 2021 wafer's, not on the slide"
+    },
+    "background_per_m3": {
+     "value": 9.139e+25,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "with linear_per_s: the 2021 wafer's share of light in the linear rate, not on the slide"
+    },
+    "auger_m6_per_s": {
+     "value": 4.524e-42,
+     "mark": "fitted",
+     "source": "slides2025, slide 16",
+     "note": "fitted to one slide: the response of a 'base high speed' diode at 1 to 10 kA/cm^2 from 0.5 to 5 GHz, 0.3 dB rms, its size not said"
+    },
+    "series_ohm_m2": {
+     "value": 1.048e-08,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 2021 wafer's, not on the slide"
+    },
+    "depletion_f_per_m2": {
+     "value": 0.007433,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 2021 wafer's, not on the slide"
+    },
+    "prompt_share": {
+     "value": 0.582,
+     "mark": "fitted",
+     "source": "slides2025, slide 16",
+     "note": "fitted to one slide: the response of a 'base high speed' diode at 1 to 10 kA/cm^2 from 0.5 to 5 GHz, 0.3 dB rms, its size not said. It describes the slow roll-off and does not explain it"
+    },
+    "extraction": {
+     "value": 0.0779,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 2021 diode's: a link's coupling is taken from this source's own light received, so only their product counts"
+    },
+    "wavelength_m": {
+     "value": 4.3e-07,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the source's earlier diodes'"
+    },
+    "width_m": {
+     "value": 2e-08,
+     "mark": "given",
+     "source": "pezeshki2022",
+     "note": "of the 430 nm diodes"
+    },
+    "well_m": {
+     "value": 3e-09,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a usual well; the bandwidths hold for any, with B and C moved by it and its square"
+    },
+    "wells": {
+     "value": 1,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "as if one well takes nearly all the carriers"
+    },
+    "pad_f": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "none is printed: give the assembly's own"
+    },
+    "ideality": {
+     "value": 1.0,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "electron_mass": {
+     "value": 0.2,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "hole_mass": {
+     "value": 1.6,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the usual value for GaN"
+    },
+    "ambient_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "room temperature"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.00025,
+     "mark": "given",
+     "source": "slides2025, slide 17"
+    },
+    "swing_v": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 2021 diode's"
+    }
+   }
+  }
+ }
+}

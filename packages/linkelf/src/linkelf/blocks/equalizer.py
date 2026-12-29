@@ -29,12 +29,11 @@ hardware does with the taps it is given, which it says through this contract, :c
   decisions): bypassed, its taps go and it stays the decision device.
 - the system level: behavioural parameters, each defaulting to the ideal block, so that a block built with its defaults is the
   ideal block to the bit (``equalizer_level`` ``"ideal"``);
-- the circuit level, a switch kept for later: ``circuit``, a topology of the family's contract built from the block's response and
-  its loading or refused with :class:`~linkelf.core.signal.analog.circuit_contract.UnrealizableResponse`, attached by
-  ``with_circuit(topology, **device)``; its own noise and large-signal law each a further switch, ``circuit_noise`` and
-  ``circuit_compression``, as the CTLE's and the TIA's are. The mixed-signal equalizers are built at their system level, every
-  analog limit a behavioural parameter (of the analog circuits only the TIA's and the CTLE's are modelled), so no
-  equalizer has a topology yet and none runs at ``"circuit"``.
+- the circuit level: ``circuit``, a topology of the family's contract built from the block's response and its loading or
+  refused with :class:`~linkelf.core.signal.analog.circuit_contract.UnrealizableResponse`, attached by ``with_circuit(topology,
+  **device)``; its own noise and large-signal law each a further switch, ``circuit_noise`` and ``circuit_compression``, as the CTLE's
+  and the TIA's are. The analog DFE's summer has two topologies (:mod:`~linkelf.core.signal.analog.summer_circuit`); the
+  Tx FFE in the driver and the analog Rx FFE run at their system level only.
 
 **The engines.** The time domain runs everything. The statistical walk takes the linear parts (realized taps, the basis, a feedback's
 residue as ISI from the decisions, poles, noise as a Gaussian at the decision) and refuses a part that is not linear, naming it.

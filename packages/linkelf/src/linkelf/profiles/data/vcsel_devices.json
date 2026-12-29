@@ -1,0 +1,760 @@
+{
+ "about": "VCSELs as published, for linkelf.core.signal.optical.vcsel's two laws and the Vcsel block. Every value carries its mark: given (printed in the paper), read (off a figure), derived (from given and read values, as the note says), fitted (to a figure), assumed (no paper gives it), corrected (printed otherwise; 'printed' keeps the paper's value and the note says why). SI units, energies in eV; a list is a value and its temperature derivatives at 25 C, unless the law's field says otherwise. Read by linkelf.profiles.vcsel. 'packages': what joins a driver to such a laser (linkelf.core.signal.analog.laser_driver_contract.LaserPackage).",
+ "sources": {
+  "grabowski2021": "A. Grabowski, J. Gustavsson, Z. S. He, A. Larsson, 'Large-signal equivalent circuit for datacom VCSELs', J. Lightwave Technol. 39(10), 3225-3236, 2021, DOI 10.1109/JLT.2021.3064465",
+  "grabowski2022": "A. Grabowski, J. Gustavsson, A. Larsson, 'Large-signal equivalent circuit for datacom VCSELs - including intensity noise', J. Lightwave Technol. 2022, DOI 10.1109/JLT.2022.3200905",
+  "simpanen2019": "E. Simpanen, J. S. Gustavsson, A. Larsson, M. Karlsson, W. V. Sorin, S. Mathai, M. R. Tan, S. R. Bickham, '1060 nm single-mode VCSEL and single-mode fiber links for long-reach optical interconnects', J. Lightwave Technol. 37(13), 2019",
+  "zhang2026": "W. Zhang, M. Hu, 'Co-packaged optics using backside-emitting VCSEL arrays and multicore fiber', Open Compute Project Global Summit, 2026",
+  "this file": "assumed here: the law needs a value and no paper on this device gives one"
+ },
+ "devices": {
+  "mm_850nm_7um": {
+   "about": "an 850 nm multimode datacom VCSEL, 7 um aperture, 28 GHz: every parameter of its circuit is published, so it checks the equations",
+   "law": "quantum_well",
+   "values": {
+    "wells": {
+     "value": 5,
+     "mark": "given",
+     "source": "grabowski2021 Table I"
+    },
+    "well_m": {
+     "value": 4e-09,
+     "mark": "given",
+     "source": "grabowski2021 Table I"
+    },
+    "barrier_m": {
+     "value": 7.4e-08,
+     "mark": "given",
+     "source": "grabowski2021 Table I"
+    },
+    "aperture_m2": {
+     "value": 3.85e-11,
+     "mark": "given",
+     "source": "grabowski2021 Table I"
+    },
+    "pad_inductance_h": {
+     "value": 7.6e-11,
+     "mark": "given",
+     "source": "grabowski2021 Table II"
+    },
+    "pad_capacitance_f": {
+     "value": 5e-14,
+     "mark": "given",
+     "source": "grabowski2021 Table II"
+    },
+    "pad_resistance_ohm": {
+     "value": 15.0,
+     "mark": "given",
+     "source": "grabowski2021 Table II",
+     "note": "the table's bond wire, second pad inductance and other pad resistances are 0"
+    },
+    "mesa_ohm": {
+     "value": [
+      170.0,
+      -0.96,
+      0.0138,
+      -0.000111
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table II"
+    },
+    "mesa_shares": {
+     "value": [
+      0.285,
+      0.125,
+      0.59
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table II"
+    },
+    "mesa_f": {
+     "value": [
+      2.02e-15,
+      8.86e-14,
+      1.95e-14
+     ],
+     "mark": "corrected",
+     "source": "grabowski2021 Table II",
+     "note": "the second and third exchanged: as printed, the response at 4 mA misses the paper's own simulated curve by 2.0 dB rms at 25 C and 1.8 dB at 75 C, and the reflection at 40 GHz is -0.21-0.31j against the figure's -0.06-0.41j; exchanged, 0.10 and 0.23 dB and -0.07-0.41j. An inference: the third capacitance alone near 19 fF, the second as printed, fits as well (0.07 and 0.21 dB)",
+     "printed": [
+      2.02e-15,
+      1.95e-14,
+      8.86e-14
+     ]
+    },
+    "depletion_f": {
+     "value": 5e-14,
+     "mark": "given",
+     "source": "grabowski2021 Table II"
+    },
+    "barrier_gap_ev": {
+     "value": [
+      1.89,
+      -0.00045
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "cladding_gap_ev": {
+     "value": [
+      2.31,
+      -0.000494
+     ],
+     "mark": "corrected",
+     "source": "grabowski2021 Table III",
+     "note": "the slope's sign: a band gap shrinks as it heats, as the table's other two do; as printed, the light misses the paper's own simulated curves by 0.55, 0.78 and 0.80 mW rms at 25, 50 and 75 C, with the sign reversed by 0.03, 0.05 and 0.05 mW. The paper marks the value as fine-tuned",
+     "printed": [
+      2.31,
+      0.000494
+     ]
+    },
+    "well_gap_ev": {
+     "value": [
+      1.53,
+      -0.00163
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "barrier_masses": {
+     "value": [
+      0.0977,
+      0.596
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "well_masses": {
+     "value": [
+      0.0622,
+      0.346
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "injection_efficiency": {
+     "value": 0.8,
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "barrier_tau_s": {
+     "value": 5e-09,
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "capture_s": {
+     "value": 7e-12,
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "barrier_ideality": {
+     "value": 1.0,
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "leak_ideality": {
+     "value": 2.0,
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "well_ideality": {
+     "value": 1.6,
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "escape_ideality": {
+     "value": 2.0,
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "barrier_richardson": {
+     "value": 740000.0,
+     "mark": "given",
+     "source": "grabowski2021 Table III"
+    },
+    "well_richardson": {
+     "value": 740000.0,
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "linear_per_s": {
+     "value": [
+      450000000.0
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "radiative_m3_per_s": {
+     "value": [
+      3e-16,
+      -1.19e-18,
+      5.74e-21
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table IV"
+    },
+    "auger_m6_per_s": {
+     "value": [
+      -7.9e-42,
+      8.2e-44,
+      -5.4e-46
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table IV",
+     "note": "negative, as printed and as the paper's simulation used it (its light near threshold is met to 6 uW rms so, and missed by 60 uW or more with the sign reversed). Unphysical: Auger recombination cannot give carriers back; it stands in for something the model leaves out"
+    },
+    "gain_per_m": {
+     "value": [
+      754000.0,
+      822.0,
+      2.66
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "transparency_per_m3": {
+     "value": [
+      2.76e+24,
+      9.22e+21
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "gain_offset_per_m3": {
+     "value": -1.5e+21,
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "compression_m3": {
+     "value": 5e-24,
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "gain_red": {
+     "value": [
+      -14000000000000.0,
+      1.57e+20
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "gain_blue": {
+     "value": [
+      -13400000000000.0,
+      2.03e+21
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "peak_m": {
+     "value": [
+      8.57e-07,
+      3.14e-10
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "peak_shift": {
+     "value": [
+      -3.26e-33,
+      -5.44e-60
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table V"
+    },
+    "resonance_m": {
+     "value": [
+      8.473e-07,
+      6.4e-11
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "group_velocity": {
+     "value": 100000000.0,
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "confinement": {
+     "value": 0.0328,
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "spontaneous_fraction": {
+     "value": 0.0468,
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "absorption_per_s": {
+     "value": [
+      61900000000.0,
+      0.0,
+      5000000.0
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "bottom_per_s": {
+     "value": [
+      13500000000.0,
+      -31000000.0
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "top_per_s": {
+     "value": [
+      191000000000.0,
+      -266000000.0
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table VI"
+    },
+    "thermal_tau_s": {
+     "value": 1e-07,
+     "mark": "given",
+     "source": "grabowski2021 Table VII"
+    },
+    "thermal_resistance_k_per_w": {
+     "value": [
+      2800.0,
+      2.5
+     ],
+     "mark": "given",
+     "source": "grabowski2021 Table VII"
+    },
+    "einstein_spontaneous": {
+     "value": true,
+     "mark": "given",
+     "source": "grabowski2022 equation 14",
+     "note": "the later paper takes the spontaneous light into the mode from Einstein's relation, with every other value kept; the light then follows the first paper's curves to 0.03 mW rms and the response to 0.15 and 0.24 dB, against 0.05 mW and 0.10 and 0.23 dB with its beta. spontaneous_fraction is then not read"
+    },
+    "ambient_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "grabowski2021",
+     "note": "the paper's coefficients hold 'at room temperature', a value it does not state: taken as 25 C, its coolest case"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.005,
+     "mark": "given",
+     "source": "grabowski2021 section III.D"
+    },
+    "chirp_alpha": {
+     "value": 0.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "not measured: a multimode laser"
+    }
+   }
+  },
+  "sm_1060nm_4um": {
+   "about": "a 1060 nm single-mode VCSEL, 4 um aperture: static, dynamic, noise and chirp figures printed",
+   "law": "figures",
+   "values": {
+    "threshold_a": {
+     "value": 0.00015,
+     "mark": "given",
+     "source": "simpanen2019 section III"
+    },
+    "slope_w_per_a": {
+     "value": 0.5,
+     "mark": "given",
+     "source": "simpanen2019 section III"
+    },
+    "d_hz_per_sqrt_a": {
+     "value": 505964425626.94073,
+     "mark": "given",
+     "source": "simpanen2019 section IV.A",
+     "note": "16 GHz/sqrt(mA)"
+    },
+    "k_s": {
+     "value": 2.3e-10,
+     "mark": "given",
+     "source": "simpanen2019 section IV.A"
+    },
+    "gamma0_per_s": {
+     "value": 9970000000.0,
+     "mark": "fitted",
+     "source": "simpanen2019 figure 5",
+     "note": "not printed: fitted, with gain_scale_k, to the peaks at 0.4, 0.8 and 1.6 mA and the bandwidth at 5.4 mA"
+    },
+    "gain_scale_k": {
+     "value": 63.5,
+     "mark": "fitted",
+     "source": "simpanen2019 figure 5",
+     "note": "from the bandwidth at 5.4 mA: with the D-factor held it would be 19.2 GHz, not 22.5. A fit to that bandwidth and no more: it says nothing about the hot laser's transparency or noise"
+    },
+    "wavelength_m": {
+     "value": 1.0653e-06,
+     "mark": "given",
+     "source": "simpanen2019 section III, at 4 mA"
+    },
+    "turn_on_v": {
+     "value": 2.0485,
+     "mark": "derived",
+     "source": "simpanen2019 section III and figure 2",
+     "note": "with resistance_ohm and softness_v from 2.8 V and 250 ohm at 4 mA and 1.79 V at 1 mA"
+    },
+    "resistance_ohm": {
+     "value": 207.99,
+     "mark": "derived",
+     "source": "simpanen2019 section III and figure 2"
+    },
+    "softness_v": {
+     "value": 0.46981,
+     "mark": "derived",
+     "source": "simpanen2019 section III and figure 2"
+    },
+    "parasitic_pole_hz": {
+     "value": 19000000000.0,
+     "mark": "given",
+     "source": "simpanen2019 section IV.A"
+    },
+    "pole_source_ohm": {
+     "value": 50.0,
+     "mark": "assumed",
+     "source": "simpanen2019",
+     "note": "the network analyzer's reference"
+    },
+    "thermal_resistance_k_per_w": {
+     "value": 3772.0,
+     "mark": "derived",
+     "source": "simpanen2019 sections III and IV.C",
+     "note": "the 2.1 nm red shift from 3 to 5 mA over 0.4 nm for 5 C and the heat that goes with it"
+    },
+    "thermal_tau_s": {
+     "value": 1e-07,
+     "mark": "assumed",
+     "source": "grabowski2021",
+     "note": "the 850 nm device's"
+    },
+    "rollover_a": {
+     "value": 0.0069,
+     "mark": "read",
+     "source": "simpanen2019 figure 2"
+    },
+    "photon_lifetime_share": {
+     "value": 0.7,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "injection_efficiency": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 850 nm device's"
+    },
+    "recombination_order": {
+     "value": 2.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "light by pairs"
+    },
+    "reference_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "simpanen2019",
+     "note": "'room temperature'"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.004,
+     "mark": "given",
+     "source": "simpanen2019 section V.C"
+    },
+    "chirp_alpha": {
+     "value": 2.1,
+     "mark": "given",
+     "source": "simpanen2019 section V.D",
+     "note": "the chirp parameter from a short pulse's time-bandwidth product"
+    }
+   }
+  },
+  "micro_1060nm_3um": {
+   "about": "a 1060 nm backside-emitting micro-VCSEL, 3 um aperture, for a multicore fiber: its L-I, V-I and response published, nothing on its noise, chirp, capacitance or heat",
+   "law": "figures",
+   "values": {
+    "threshold_a": {
+     "value": 0.00105,
+     "mark": "read",
+     "source": "zhang2026 figure 1(f)",
+     "note": "the text says near 1.1 mA"
+    },
+    "slope_w_per_a": {
+     "value": 0.73,
+     "mark": "read",
+     "source": "zhang2026 figure 1(f)",
+     "note": "the text says roughly 0.75 W/A"
+    },
+    "d_hz_per_sqrt_a": {
+     "value": 189420431844.08594,
+     "mark": "fitted",
+     "source": "zhang2026 figure 2(a)",
+     "note": "5.99 GHz/sqrt(mA), over the four currents together, the figure's dB read as optical, 10 log: 0.51 dB rms, against 0.76 read as electrical, 20 log. The paper does not say which"
+    },
+    "k_s": {
+     "value": 3.63e-10,
+     "mark": "fitted",
+     "source": "zhang2026 figure 2(a)"
+    },
+    "gamma0_per_s": {
+     "value": 12400000000.0,
+     "mark": "fitted",
+     "source": "zhang2026 figure 2(a)",
+     "note": "held where transparency takes 0.35 of the threshold's carriers, a choice: the figure does not settle it. K and gamma_0 trade against each other (correlation -0.95), so the four curves fix the damping near 13 GHz but not how it splits. With both free the least misfit is 0.38 dB rms at K about 0 and gamma_0 79 /ns, a laser no threshold of 1 mA allows; along the way K 0.25 ns with 33 /ns gives 0.45 dB, 0.42 ns with 7.9 /ns 0.53 dB"
+    },
+    "wavelength_m": {
+     "value": 1.06e-06,
+     "mark": "given",
+     "source": "zhang2026 text"
+    },
+    "turn_on_v": {
+     "value": 1.5983,
+     "mark": "fitted",
+     "source": "zhang2026 figure 1(f)",
+     "note": "the V-I curve, with resistance_ohm and softness_v: 0.010 V rms"
+    },
+    "resistance_ohm": {
+     "value": 312.3,
+     "mark": "fitted",
+     "source": "zhang2026 figure 1(f)"
+    },
+    "softness_v": {
+     "value": 0.1773,
+     "mark": "fitted",
+     "source": "zhang2026 figure 1(f)"
+    },
+    "capacitance_f": {
+     "value": 4e-14,
+     "mark": "assumed",
+     "source": "zhang2026",
+     "note": "no parasitic pole can be seen in the response: 0 to 60 fF fit within 0.03 dB of each other. The paper says that parasitics limit it"
+    },
+    "thermal_resistance_k_per_w": {
+     "value": 2000.0,
+     "mark": "assumed",
+     "source": "zhang2026",
+     "note": "puts the junction at 69 C at 7 mA and 25 C ambient, in keeping with the paper's simulated 'below 70 C'; the light is straight to 7 mA, so no rollover is given"
+    },
+    "thermal_tau_s": {
+     "value": 1e-07,
+     "mark": "assumed",
+     "source": "grabowski2021",
+     "note": "the 850 nm device's"
+    },
+    "photon_lifetime_share": {
+     "value": 0.7,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "injection_efficiency": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 850 nm device's"
+    },
+    "recombination_order": {
+     "value": 2.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "light by pairs"
+    },
+    "reference_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "zhang2026",
+     "note": "not stated"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.005,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "inside the measured 4 to 7 mA"
+    },
+    "chirp_alpha": {
+     "value": 2.1,
+     "mark": "assumed",
+     "source": "simpanen2019",
+     "note": "the 4 um device's"
+    }
+   }
+  },
+  "micro_1060nm_3um_electrical": {
+   "about": "micro_1060nm_3um with its response's dB read as electrical, 20 log, where the paper does not say: the same laser, faster and more damped. The reading as optical fits better; a link should be shown with both",
+   "law": "figures",
+   "values": {
+    "threshold_a": {
+     "value": 0.00105,
+     "mark": "read",
+     "source": "zhang2026 figure 1(f)",
+     "note": "the text says near 1.1 mA"
+    },
+    "slope_w_per_a": {
+     "value": 0.73,
+     "mark": "read",
+     "source": "zhang2026 figure 1(f)",
+     "note": "the text says roughly 0.75 W/A"
+    },
+    "d_hz_per_sqrt_a": {
+     "value": 264366412390.07654,
+     "mark": "fitted",
+     "source": "zhang2026 figure 2(a)",
+     "note": "8.36 GHz/sqrt(mA), the same four curves with the figure's dB read as electrical, 20 log: 0.76 dB rms, against 0.51 read as optical"
+    },
+    "k_s": {
+     "value": 3.59e-10,
+     "mark": "fitted",
+     "source": "zhang2026 figure 2(a)"
+    },
+    "gamma0_per_s": {
+     "value": 23900000000.0,
+     "mark": "fitted",
+     "source": "zhang2026 figure 2(a)",
+     "note": "held where transparency takes 0.35 of the threshold's carriers, as micro_1060nm_3um's; with K and gamma_0 free (correlation -0.88) the least misfit is 0.52 dB rms at 0.07 ns and 112 /ns"
+    },
+    "wavelength_m": {
+     "value": 1.06e-06,
+     "mark": "given",
+     "source": "zhang2026 text"
+    },
+    "turn_on_v": {
+     "value": 1.5983,
+     "mark": "fitted",
+     "source": "zhang2026 figure 1(f)",
+     "note": "the V-I curve, with resistance_ohm and softness_v: 0.010 V rms"
+    },
+    "resistance_ohm": {
+     "value": 312.3,
+     "mark": "fitted",
+     "source": "zhang2026 figure 1(f)"
+    },
+    "softness_v": {
+     "value": 0.1773,
+     "mark": "fitted",
+     "source": "zhang2026 figure 1(f)"
+    },
+    "capacitance_f": {
+     "value": 4e-14,
+     "mark": "assumed",
+     "source": "zhang2026",
+     "note": "no parasitic pole can be seen in the response: 0 to 60 fF fit within 0.03 dB of each other. The paper says that parasitics limit it"
+    },
+    "thermal_resistance_k_per_w": {
+     "value": 2000.0,
+     "mark": "assumed",
+     "source": "zhang2026",
+     "note": "puts the junction at 69 C at 7 mA and 25 C ambient, in keeping with the paper's simulated 'below 70 C'; the light is straight to 7 mA, so no rollover is given"
+    },
+    "thermal_tau_s": {
+     "value": 1e-07,
+     "mark": "assumed",
+     "source": "grabowski2021",
+     "note": "the 850 nm device's"
+    },
+    "photon_lifetime_share": {
+     "value": 0.7,
+     "mark": "assumed",
+     "source": "this file"
+    },
+    "injection_efficiency": {
+     "value": 0.8,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the 850 nm device's"
+    },
+    "recombination_order": {
+     "value": 2.0,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "light by pairs"
+    },
+    "reference_c": {
+     "value": 25.0,
+     "mark": "assumed",
+     "source": "zhang2026",
+     "note": "not stated"
+    }
+   },
+   "use": {
+    "bias_a": {
+     "value": 0.005,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "inside the measured 4 to 7 mA"
+    },
+    "chirp_alpha": {
+     "value": 2.1,
+     "mark": "assumed",
+     "source": "simpanen2019",
+     "note": "the 4 um device's"
+    }
+   }
+  }
+ },
+ "packages": {
+  "flip_chip_bump": {
+   "about": "a copper pillar or bump between the driver and a laser that emits through its substrate",
+   "values": {
+    "r_ohm": {
+     "value": 0.03,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a microbump's, the co-packaged micro-ring example's"
+    },
+    "l_h": {
+     "value": 1e-11,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the return's with it: the co-packaged micro-ring example's 10 pH. The 1060 nm micro-VCSEL's pillars, 30 um high at a 110 um pitch, give 4 to 8 pH for a signal and a return pillar of 40 to 60 um across, by their partial inductances; the pads' own leads add to it"
+    },
+    "c_laser_f": {
+     "value": 1.2e-14,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "the bump and its landing beyond the laser's own pad, the co-packaged micro-ring example's 12 fF. Where a laser's capacitance was fitted to a response measured through such a bump it is counted twice, by at most this much"
+    },
+    "c_driver_f": {
+     "value": 2.5e-14,
+     "mark": "derived",
+     "source": "this file",
+     "note": "the driver's pad: a disk of 50 um, about half the 110 um pitch, over the die's substrate, scaled by area from a 25 um pad's 5.4 to 7.1 fF. No ESD clamp in it"
+    }
+   }
+  },
+  "wirebond": {
+   "about": "a short bond wire between the driver's pad and the laser's, for comparison",
+   "values": {
+    "r_ohm": {
+     "value": 0.2,
+     "mark": "derived",
+     "source": "this file",
+     "note": "0.4 mm of 25 um gold wire at 16 GHz, by its skin depth"
+    },
+    "l_h": {
+     "value": 4e-10,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "about 1 nH a millimetre: 0.25 mm of wire, as the pluggable example's bond at its modulator, and the return's 0.15 mm. A short pair lies between 0.3 and 0.5 nH"
+    },
+    "c_laser_f": {
+     "value": 1.2e-14,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "kept at the bump's, so that the two differ in their series part alone"
+    },
+    "c_driver_f": {
+     "value": 2.5e-14,
+     "mark": "derived",
+     "source": "this file",
+     "note": "the driver's pad: a disk of 50 um, about half the 110 um pitch, over the die's substrate, scaled by area from a 25 um pad's 5.4 to 7.1 fF. No ESD clamp in it"
+    }
+   }
+  }
+ }
+}

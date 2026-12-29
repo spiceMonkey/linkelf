@@ -182,7 +182,7 @@ def entry_dict(e: CircuitEntry) -> dict:
                     "implemented_by": lim.implemented_by} for lim in e.limits],
         "approximations": list(e.approximations), "findings": list(e.findings),
         "references": [{"citation": r.citation, "locator": r.locator, "library_id": r.library_id} for r in e.references],
-        "composite": e.composite,
+        "composite": e.composite, "choose": e.choose,
     }
 
 
@@ -249,5 +249,5 @@ def entry_from_dict(d: dict) -> CircuitEntry:
                      for lim in d["limits"]),
         approximations=tuple(d["approximations"]), findings=tuple(d["findings"]),
         references=tuple(Reference(r["citation"], r["locator"], r["library_id"]) for r in d["references"]),
-        composite=d["composite"])
+        composite=d["composite"], choose=d["choose"])
 

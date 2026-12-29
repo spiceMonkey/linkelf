@@ -12,6 +12,7 @@ linkelf.mcp_server.searches
    sheet_axes
    plan
    memory
+   need
    estimate
    snippet
    found_link

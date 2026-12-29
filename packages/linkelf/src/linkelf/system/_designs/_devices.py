@@ -6,7 +6,8 @@ may be built in different technologies, and the circuits on one die share its ta
 
 - ``tx_device_table``, ``rx_device_table``: a side's table, a shipped table's name (:func:`~linkelf.devices.device_tables`) or a
   table file's path;
-- ``ctle_device_table``, ``tia_device_table``, ``driver_device_table``: one circuit's own, over its side's (a per-block row, the
+- ``ctle_device_table``, ``tia_device_table``, ``driver_device_table``, and the equalizers' ``rx_ffe_device_table``,
+  ``rx_dfe_device_table`` and ``cdr_pi_device_table``: one circuit's own, over its side's (a per-block row, the
   simpler of the two forms the step allowed: each a plain name or path, as the side's are);
 - ``tx_temperature_k``, ``rx_temperature_k``: the circuits' temperature on a side, K; None: the table's provenance block's
   ``temperature_k`` (where its figures were read), else 300 K.
@@ -32,6 +33,7 @@ provenance (:func:`tables_used`, read by :func:`~linkelf.system.config.configure
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 from functools import lru_cache
@@ -44,7 +46,7 @@ from linkelf.profiles.base import ProfileConflict
 __all__: list[str] = []
 
 #: each circuit a design's profile may name a table for, by its side
-BLOCKS = {"ctle": "rx", "tia": "rx", "driver": "tx"}
+BLOCKS = {"ctle": "rx", "tia": "rx", "driver": "tx", "rx_ffe": "rx", "rx_dfe": "rx", "cdr_pi": "rx"}
 #: the sides' rows
 SIDES = ("tx", "rx")
 #: the temperature where neither the design nor its table states one, K
@@ -282,6 +284,19 @@ def ctle_device(p, topology) -> tuple[dict, float]:
     return device, float(c.table.value(cls, "v_dd"))
 
 
+def equalizer_device(p, block: str, topology) -> dict:
+    """The device keywords of an equalizer's or the interpolator's circuit (``block`` ``"rx_ffe"``, ``"rx_dfe"`` or ``"cdr_pi"``) for
+    ``topology.from_response``: its class's figures from the table ``block`` reads, its temperature, and its supply ``v_dd_v`` the
+    receiver die's chosen one, ``die_vdd_v``, checked against the class's (:func:`check_supply`)."""
+    c = choice(p, block)
+    cls = topology.DEVICE_CLASS
+    vdd = check_supply(c, cls, float(p.value("die_vdd_v")), "die_vdd_v")
+    names = {"omega_t_rad_per_s": "omega_T", "rho_dd": "rho_dd", "rho_gd": "rho_gd", "gamma": "gamma_n", "r_sw_w": "r_sw_w",
+             "c_d_per_w": "c_d_per_w", "c_g_per_w": "c_g_per_w"}
+    takes = {f.name for f in dataclasses.fields(topology)}
+    return {"v_dd_v": vdd, "temperature_k": c.temperature_k, **{k: float(c.table.value(cls, v)) for k, v in names.items() if k in takes}}
+
+
 def device_class(p, which: str, *, block: str = "driver"):
     """The driver's device class ``which`` (``"core"`` or ``"thick"``) from its table
     (:meth:`~linkelf.core.signal.analog.driver_contract.DeviceClass.from_table`)."""
@@ -327,12 +342,14 @@ def key(p) -> tuple:
 def _built(p, block: str) -> bool:
     """Whether the design builds ``block``'s circuit at its rows, so a run reads its table: the CTLE at a ``ctle_topology``; the
     TIA where its stages are sized from the die (an ``integration`` other than ``"recorded"`` and ``tia_build`` ``"codesigned"``
-    or ``"rebuilt"``); the driver at ``tx_driver_model`` ``"circuit"``."""
+    or ``"rebuilt"``); the driver, the Rx FFE, the DFE and the phase interpolator at their models' ``"circuit"``."""
     if block == "ctle":
         return _row(p, "ctle_topology") is not None
     if block == "tia":
         return _row(p, "integration", "recorded") != "recorded" and _row(p, "tia_build", "codesigned") in ("codesigned", "rebuilt")
-    return _row(p, "tx_driver_model", "system") == "circuit"
+    if block == "rx_dfe" and not _row(p, "dfe_taps", 0):
+        return False                                       # no tap, no summer
+    return _row(p, "tx_driver_model" if block == "driver" else f"{block}_model", "system") == "circuit"
 
 
 def tables_used(p) -> tuple:

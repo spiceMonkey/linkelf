@@ -10,7 +10,7 @@ taps take. Each tap's path (its flop, its pre-driver buffer) has its own delay, 
 thesis's three buffer chains sized for equal delays, PDF p. 41), and its own random timing; the taps share the output node and its
 pole (the pad's and the ESD's capacitance with the termination: about 4 GHz from 1.3 pF in the thesis's test chip, PDF p. 46).
 
-This is the system level only (of the analog circuits only the TIA's and the CTLE's are modelled), every
+This is the system level only (its circuit is not built yet), every
 analog limit a behavioural parameter; the circuit (the segments' conductances, the decoder's power) is not built. What is here:
 
 - :func:`driver_weights`: the weights the segments realize for the taps asked: as asked (continuous, the default), normalized to the

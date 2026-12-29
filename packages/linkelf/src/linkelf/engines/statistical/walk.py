@@ -631,7 +631,7 @@ def _refuse_slicer_comparators(dfe) -> None:
 
 def _refuse_summer(link, dfe, cdr) -> None:
     """An analog DFE at its system level, refused where the walk cannot take it: not right after the sampler (its
-    summer is the sampler's node), a summer's linear range (a clip, not linear), and a bang-bang clock recovery,
+    summer is the sampler's node), a summer's linear range or its circuit's compression (not linear), and a bang-bang clock recovery,
     which reads its edges on the summer with the feedback at the edge instant, where the walk's detector curve reads the pulse before
     it."""
     refused = _summer_place_refusal(link)
@@ -639,8 +639,11 @@ def _refuse_summer(link, dfe, cdr) -> None:
         raise LinkError(refused)
     if not (isinstance(dfe, AnalogDfe) and dfe.summer):
         return
-    if dfe.summer_range_v is not None:
-        raise NotImplementedError(f"{dfe.name}: the summer's linear range (summer_range_v={float(dfe.summer_range_v):g} V) clips the slicer's "
+    if dfe.compresses:
+        raise NotImplementedError(f"{dfe.name}: its summer's cursor pair compresses (circuit_compression), which is not linear"
+                                  ": run the link in the time domain, or give circuit_compression=False")
+    if dfe.range_in_run_v is not None:
+        raise NotImplementedError(f"{dfe.name}: the summer's linear range (summer_range_v={dfe.range_in_run_v:g} V) clips the slicer's "
                                   "input, which is not linear: run the link in the time domain")
     if cdr is not None and cdr.phase_detector.edge_samples:
         raise NotImplementedError(f"{dfe.name}: an analog DFE gives {cdr.name}'s bang-bang detector its edge samples read on its summer, "

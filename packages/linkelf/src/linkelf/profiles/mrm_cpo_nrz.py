@@ -135,7 +135,9 @@ _TRACE_LAW = ("LinkElf's field calculation of on-chip top-metal routes (the inte
               "100 fF/mm for an isolated wire and 160 with close neighbours (MIT OpenCourseWare 6.884, 2005, lecture 4)")
 _THESES = ("the mixed-signal equalizers' theses (UCB/EECS-2014-189, a DFE summer's settling; UCB/EECS-2016-178, a driver's FFE and a "
            "loop-unrolled DFE)")
-_R423 = "the three equalizers at their system level only; 'circuit' is refused"
+_CIRCUITS = "'circuit' its circuit, derived from that system level and its loading"
+#: the common source of the equalizers' circuit rows, read only where the block's model is ``"circuit"``
+_AT_CIRCUIT = "read at the circuit level only: "
 _FILES = ("LinkElf's micro-ring co-packaged NRZ reference design: the piece as S-parameters, Touchstone file "
           "entries cascaded in its place in signal order (linkelf.blocks.TouchstoneFile); empty, its parametric model")
 _TIA_DERIVED = (_OWN + ": derived in closed form from the TIA's response (tia_z_t_ohm over tia_buffer_gain, tia_bandwidth_hz, tia_q) "
@@ -252,7 +254,8 @@ DESIGN = {
     "tx_jitter_mode": ("edge", "", "design", _OWN + ": the transmitter's jitter moves the driver's edges"),
     "tx_rj_ui": (0.01, "UI", "assumption", "the OCI gives no transmitter jitter; 0.01 UI RMS (188 fs), the electrical NRZ reference "
                                            "link's"),
-    "rx_clock_rj_ui": (0.005, "UI", "assumption", "the receiver's sampling clock's random jitter, which the loop does not track"),
+    "rx_clock_rj_ui": (0.005, "UI", "assumption", "the receiver's sampling clock's random jitter, which the loop does not track; "
+                                                 "with cdr_pi_model 'circuit', that of the clock before the interpolator"),
     "tx_dcd_ui": (0.0, "UI", "assumption", _OWN + ": the even-odd jitter at the driver's output, peak to peak, from the serializer's "
                   "half-rate clock's duty-cycle error (a DutyCycle); 0 so no recorded figure moves; "
                   "0.02 UI in the variant tx_dcd_pj: a 1 % duty-cycle error left on the half-rate clock after its correction (pp = |1 - 2 d|), an "
@@ -751,7 +754,7 @@ DESIGN = {
     # the mixed-signal equalizers
     "tx_ffe_model": ("off", "", "design", _OWN + ": the Tx FFE in each lane's driver: 'off' none; 'ideal' its taps at whole UIs; "
                      "'system' its behavioural limits (tx_ffe_tap_skew_ui, tx_ffe_tap_jitter_rms_ui, tx_ffe_pole_hz, "
-                     "tx_ffe_segments); " + _R423),
+                     "tx_ffe_segments); 'circuit' is refused: the drivers' circuits drive a terminated 50 ohm line, not a ring's junction"),
     "tx_ffe_taps": (2, "", "design", _OWN + ": a main tap and one post-cursor, normalized to the driver's peak, the post-tap from the "
                                             "joint solve with the receiver"),
     "tx_ffe_tap_skew_ui": ((0.0, 0.02), "UI", "assumption", "each tap's static skew against the main, 0.4 ps on the post-tap: the "
@@ -764,29 +767,57 @@ DESIGN = {
                                                    "a parameter, off by default)"),
     "rx_ffe_model": ("off", "", "design", _OWN + ": the analog Rx FFE, a tapped delay line before the sampler: 'off' none; 'ideal' "
                      "its taps a UI apart with no limit; 'system' its cells' bandwidth, loss and delay error, its tap DAC and its "
-                     "summer's pole and noise; " + _R423),
+                     "summer's pole and noise; " + _CIRCUITS),
     "rx_ffe_taps": (3, "", "design", _OWN + ": one tap before the cursor, the cursor and one after (the study)"),
     "rx_ffe_cursor": (1, "", "design", _OWN + ": the cursor tap"),
     "rx_ffe_cell_bandwidth_hz": (2 * F_BAUD_GBD * 1e9, "Hz", "assumption", "each delay cell's pole, twice the baud rate, " + _THESES),
-    "rx_ffe_cell_loss_db": (0.3, "dB", "assumption", "each delay cell's loss"),
+    "rx_ffe_cell_loss_db": (0.3, "dB", "assumption", "each delay cell's loss from the line's input, whose gain here is 1. A line of coils with "
+                                                     "a Q of 15 loses 1.4 and 1.7 dB in its two cells but its input stands 1.4 dB up, so its main "
+                                                     "tap reads a gain of 1.00, and 0.97 here"),
     "rx_ffe_cell_delay_error_ui": (0.02, "UI", "assumption", "each delay cell's delay error, 0.4 ps"),
     "rx_ffe_tap_bits": (7, "bits", "assumption", "the taps' DAC, sign and magnitude"),
     "rx_ffe_tap_full_scale": (1.2, "", "assumption", "the taps' DAC's full scale, V/V"),
     "rx_ffe_summer_bandwidth_hz": (60e9, "Hz", "assumption", "the FFE's summer's pole"),
-    "rx_ffe_summer_noise_v_per_rthz": (2e-9, "V/rtHz", "assumption", "the FFE's summer's input-referred white noise, 0.77 mV RMS "
-                                                                     "through its pole"),
+    "rx_ffe_summer_noise_v_per_rthz": (2.9e-9, "V/rtHz", "assumption", "the FFE's summer's input-referred white noise, 0.89 mV RMS "
+                                                                       "through its pole: its circuit's at the solved taps"),
+    "rx_ffe_topology": ("coil_line", "", "design", _OWN + ": " + _AT_CIRCUIT + "'coil_line', a line of coils and shunt capacitors with a "
+                        "pair a tap on one pair of loads; 'buffer_line', a line of resistively loaded pairs in its place"),
+    "rx_ffe_tap_range": ((0.25, 1.2, 0.5), "V/V", "assumption", "each tap's largest weight, at the step of rx_ffe_tap_bits over "
+                         "rx_ffe_tap_full_scale, at the system and the circuit level, where it sizes the tap's pair: that full scale for "
+                         "all three taps leaves the summer no headroom on die_vdd_v; these hold the taps solved on both packagings"
+                         "; None, that full scale for every tap (the system level only)"),
+    "rx_ffe_cell_bandwidth_min_hz": (F_BAUD_GBD * 1e9, "Hz", "assumption", _AT_CIRCUIT + "the least bandwidth of a cell of the line, in "
+                                     "place of rx_ffe_cell_bandwidth_hz, a single pole's: a line of coils is flat to near the frequency "
+                                     "it stops at, so the baud rate, twice the band the signal uses"),
+    "rx_ffe_cell_loss_max_db": (2.0, "dB", "assumption", _AT_CIRCUIT + "the most a cell of the line may lose toward DC, in place of "
+                                "rx_ffe_cell_loss_db: coils of rx_ffe_coil_q lose 1.4 dB in the first cell of three taps and 1.7 dB in "
+                                "the second, and 0.3 dB asks a Q of about 90"),
+    "rx_ffe_loading_c_f": (20e-15, "F", "assumption", _AT_CIRCUIT + "what the summer drives a side beside its own drains: the DFE's cursor "
+                                                      "pair, or the slicer's samplers, and the wiring"),
+    "rx_ffe_v_star_v": (0.2, "V", "assumption", _AT_CIRCUIT + "the taps' pairs' V* at their largest weight, die_v_star_v's"),
+    "rx_ffe_line_z0_ohm": (50.0, "ohm", "assumption", _AT_CIRCUIT + "the line of coils' impedance a side, and its end's"),
+    "rx_ffe_coil_q": (15.0, "", "assumption", _AT_CIRCUIT + "the line's coils' quality factor at half the baud rate"),
+    "rx_ffe_device_table": (None, "", "design", _OWN + ": " + _AT_CIRCUIT + "the Rx FFE's own device table over rx_device_table; None, that"),
     "rx_dfe_model": ("ideal", "", "design", _OWN + ": the DFE (dfe_taps taps; with none, the slicer alone): 'ideal' its feedback "
                      "exact at the post-cursors; 'system' the analog DFE's summer, its feedback's delay and settling, its tap DAC and "
-                     "its noise; 'off' none, with dfe_taps 0; " + _R423),
-    "rx_dfe_feedback_delay_ui": (0.5, "UI", "assumption", "from the clock edge to the feedback at the summer, half a UI for the latch "
-                                                          "and the tap DAC, " + _THESES),
-    "rx_dfe_summer_tau_ui": (1.0 / 6.0, "UI", "assumption", "the summer's time constant, three of them in the half UI left (n_tau "
-                                                            "tau = alpha T with n_tau 3 and alpha 0.5), " + _THESES),
+                     "its noise; 'off' none, with dfe_taps 0; " + _CIRCUITS),
+    "rx_dfe_feedback_delay_ui": (0.65, "UI", "assumption", _OWN + ": from the clock edge to the feedback at the summer, about the least a "
+                                                            "comparator of the lane's devices decides in, rx_slicer_decision_ui's"),
+    "rx_dfe_summer_tau_ui": (1.0 / 6.0, "UI", "assumption", "the summer's time constant, 2.1 of them in the 0.35 UI the feedback has left, 88 % "
+                                                            "settled, " + _THESES),
     "rx_dfe_unrolled": (False, "", "design", _OWN + ": a direct first tap; True, loop-unrolled (its edge samplers see tap 1's ISI"
                                                     ")"),
     "rx_dfe_tap_bits": (6, "bits", "assumption", "the DFE's tap DAC, sign and magnitude"),
-    "rx_dfe_tap_full_scale": (0.5, "", "assumption", "the DFE's tap DAC's full scale, a share of the slicer's level"),
-    "rx_dfe_summer_noise_rms_v": (0.5e-3, "V", "assumption", "the DFE summer's own noise at the slicer, RMS"),
+    "rx_dfe_tap_full_scale": (0.7, "", "assumption", "the DFE's tap DAC's full scale, a share of the slicer's level: it holds the tap solved with "
+                                                      "the Rx FFE on at rx_dfe_feedback_delay_ui, up to 0.64 on 2.5D"),
+    "rx_dfe_summer_noise_rms_v": (0.9e-3, "V", "assumption", "the DFE summer's own noise at the slicer, RMS: its circuit's 0.88 mV at the "
+                                                              "solved tap"),
+    "rx_dfe_topology": ("resistive", "", "design", _OWN + ": " + _AT_CIRCUIT + "'resistive', a cursor pair and a pair a tap on one pair of "
+                                                   "loads"),
+    "rx_dfe_loading_c_f": (20e-15, "F", "assumption", _AT_CIRCUIT + "what a slice's summing node drives a side beside its own drains: its data "
+                                                      "and edge comparators, and the wiring"),
+    "rx_dfe_v_star_v": (0.2, "V", "assumption", _AT_CIRCUIT + "the cursor's and the tap's pairs' V*, die_v_star_v's"),
+    "rx_dfe_device_table": (None, "", "design", _OWN + ": " + _AT_CIRCUIT + "the DFE's own device table over rx_device_table; None, that"),
     # the CTLE's circuit level (V* 0.3 V): the system level by default, one row away
     **{k: (v, u, "design" if k in ("ctle_topology", "ctle_circuit_noise", "ctle_circuit_compression") else "assumption",
            _OWN + ": " + why + _INERT.get(k, ""))
@@ -795,6 +826,13 @@ DESIGN = {
     "slicer_offset_rms_v": (10e-3, "V", "assumption", "each comparator's offset before trimming, RMS"),
     "slicer_trim_lsb_v": (1e-3, "V", "assumption", "the offsets' trim step; the residual within half of it"),
     "min_overdrive_v": (1e-3, "V", "assumption", "the comparators' minimum overdrive, within which a decision is at random"),
+    "rx_slicer_device_table": ("example_finfet", "", "design", _OWN + ": the clocked circuits' devices in the lane's power, a table "
+                               "that holds a switch's resistance and capacitance; read for power only"),
+    "rx_slicer_noise_v": (1e-3, "V", "assumption", "each comparator's input noise at most, RMS, which sizes it in the lane's power; read for power "
+                                                   "only"),
+    "rx_slicer_decision_ui": (0.65, "UI", "assumption", "the time in which a direct first tap's comparator decides, which sizes it in the lane's "
+                              "power, rx_dfe_feedback_delay_ui's; about the least these devices reach within rx_dfe_loading_c_f; read for "
+                              "power only"),
     # the clock recovery
     "cdr_detector": ("bb", "", "design", _OWN + ": a bang-bang phase detector"),
     "cdr_corner_hz": (4e6, "Hz", "assumption", "the loop's tracking corner; the OCI names a clock recovery, not its bandwidth, and 4 MHz "
@@ -803,6 +841,21 @@ DESIGN = {
     "cdr_latency_ui": (16, "UI", "assumption", "the loop's latency from a decision to the interpolator, one update"),
     "cdr_damping": (1.0, "", "assumption", "the loop's damping, critically damped"),
     "cdr_pi_steps_per_ui": (64, "", "assumption", "a phase interpolator of 64 steps per UI"),
+    "cdr_pi_model": ("system", "", "design", _OWN + ": the phase interpolator: 'system', its step alone, every code at its phase; 'circuit', "
+                     "its circuit's table of phases, and its jitter beside rx_clock_rj_ui"),
+    "cdr_pi_topology": ("current_summing", "", "design", _OWN + ": " + _AT_CIRCUIT + "'current_summing', two weighted pairs on one pair of "
+                        "loads; 'cmos', inverters of two clocks tied together, whose table's devices have a switch's resistance and "
+                        "capacitance per width"),
+    "cdr_pi_weights": ("linear", "", "design", _OWN + ": " + _AT_CIRCUIT + "the current-summing one's two weights per code, 'linear' or "
+                                               "'sinusoidal'"),
+    "cdr_pi_always_on": (False, "", "design", _OWN + ": " + _AT_CIRCUIT + "the current-summing one's weights as the difference of two "
+                                              "tails, every pair on at every code, at twice the current; False, the quadrant's two pairs"),
+    "cdr_pi_tau_turn": (0.2, "", "assumption", _AT_CIRCUIT + "its output's time constant over its clock's period, slicer_interleave UI"),
+    "cdr_pi_swing_v": (0.1, "V", "assumption", _AT_CIRCUIT + "the current-summing one's output amplitude, differential: its jitter "
+                                                  "falls as it rises, and its current rises"),
+    "cdr_pi_v_star_v": (0.2, "V", "assumption", _AT_CIRCUIT + "its pairs' V* at the full tail"),
+    "cdr_pi_loading_c_f": (10e-15, "F", "assumption", _AT_CIRCUIT + "what its output drives a side beside its own drains"),
+    "cdr_pi_device_table": (None, "", "design", _OWN + ": " + _AT_CIRCUIT + "its own device table over rx_device_table; None, that"),
     "cdr_mode": ("live", "", "design", _OWN + ": the clock recovery's mode: 'live', the loop closed in the time "
                                               "domain on its own decisions; 'locked', its linear model at its lock (the detector's gain "
                                               "and lock from the design's S-curve), the transmitter's jitter followed through H and "

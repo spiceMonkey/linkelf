@@ -205,6 +205,31 @@ under whole pulses). Every count lies some two decades below the target.
 
 The search takes about a minute and a half at 32 samples per UI, the run with its sensitivity some two minutes.
 
+Where the optical models come from
+----------------------------------
+
+The source of every value is in the profile, beside it. In short:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 42 38
+
+   * - Model
+     - Published source
+     - Fitted or assumed
+   * - Silicon Mach-Zehnder
+     - Liu et al., arXiv 2611.35453 (2026): the doping and the bias; commercial modulators' data: V_pi L and the EO bandwidth
+     - fitted: the junction's resistance and the unloaded line; assumed: the phase shifter's loss and the static extinction; the length is the design's
+   * - Laser
+     - uncooled 1311 nm DFB data sheets: its power; J. Johnson, ITU-T workshop, July 2026: an industry model's RIN and linewidth
+     - assumed: its coupling into the chip
+   * - Fiber
+     - IEEE P802.3dj D3.3 Clause 180: the reach
+     - the design's: a nominal fiber's loss and dispersion
+   * - Germanium photodiode
+     - a waveguide photodiode at 1310 nm published in 2025: its responsivity; Khairi et al. (2024): its bandwidth
+     - the design's: its capacitance and shunt resistance
+
 What it leaves out
 ------------------
 

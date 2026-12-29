@@ -33,6 +33,8 @@ the driver's impedance, the reflections and the termination, and the block runs 
 a measured response of driver and modulator characterized together, the drive straight in. The bias is added at the curve, as from a bias
 tee at the device, so the network and the electrode carry the drive alone. With none of them the drive reaches the curve as it is.
 
+*Reference:* G. P. Agrawal, *Fiber-Optic Communication Systems*, 4th ed.; the chirp, F. Koyama and K. Iga, J. Lightwave Technol. 6(1), 1988.
+
 Knobs
 -----
 

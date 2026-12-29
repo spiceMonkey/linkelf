@@ -51,6 +51,22 @@ applied phase is that of the code :math:`c = \mathrm{round}(\phi_n / \Delta)` fr
 
 one lookup per update, :math:`\Delta` its step in UI and N its codes per turn; the table wraps, as the loop's phase is unbounded under
 a frequency offset. An ideal interpolator rounds exactly as ``pi_steps_per_ui`` does.
+
+The table can come from the interpolator's circuit
+(:meth:`PhaseInterpolator.from_circuit <linkelf.core.signal.ams.phase_interpolator.PhaseInterpolator.from_circuit>`), each code's
+crossing solved over a period of its clock. Two circuits are modelled
+(:mod:`~linkelf.core.signal.analog.interpolator_circuit`), each built from its output's time constant and its load:
+
+- summed currents, :class:`~linkelf.core.signal.analog.interpolator_circuit.CurrentSummingInterpolator`: four differential pairs on the
+  clocks at 0, 90, 180 and 270 degrees, on one load, their tails the weights, linear or sinusoidal
+  (:doc:`/circuits/interpolator.current_summing`);
+- blended CMOS inverters, :class:`~linkelf.core.signal.analog.interpolator_circuit.CmosInterpolator`: segments of two neighbouring
+  clock phases on one node (:doc:`/circuits/interpolator.cmos_inverter`).
+
+The table carries the circuit's nonlinearity and, with a seed, its elements' mismatch. The circuit's own noise is not in it: its
+``jitter_rms_s()``, times the baud rate, is random jitter in UI for the clock path below. :ref:`sphx_glr_auto_examples_noise_plot_interpolator_circuits.py`
+compares the two.
+
 ``ki=0`` is first order; ``ki > 0`` is second order and tracks a frequency offset with no steady phase error. From
 ``freeze_ui`` on, :math:`\phi` and :math:`\psi` hold.
 

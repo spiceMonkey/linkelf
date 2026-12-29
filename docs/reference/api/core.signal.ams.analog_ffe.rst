@@ -17,6 +17,8 @@ linkelf.core.signal.ams.analog_ffe
    analog_ffe_response
    decision_delay_ui
    noise_paths
+   pole_sos
+   summed_paths
 
 Constants
 ---------

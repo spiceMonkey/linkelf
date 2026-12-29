@@ -69,6 +69,8 @@ split is the charge's at every frequency, the centre node floating: a resistor R
 equal split below :math:`1/(2\pi R\, 2 c_j L)` (0.15 MHz for 1 Mohm to 15 MHz for 10 kohm on the 200G pluggable's 2.75 mm), where
 the two splits differ by 0.005 dB of OMA and 0.01 dB of extinction; that slow wander is not modelled.
 
+*Reference:* the carriers' index and loss, R. A. Soref and B. R. Bennett, IEEE J. Quantum Electron. 23(1), 1987; the phase shifter, G. T. Reed et al., Nature Photonics 4, 2010; the loaded push-pull line, D. Patel et al., Opt. Express 23(11), 2015.
+
 Knobs
 -----
 

@@ -22,7 +22,8 @@ BUILDERS = {"pam4_pluggable": "linkelf.system._designs.pam4_pluggable",
             "nrz_optical_reference": "linkelf.system._designs.nrz_optical_reference",
             "siph_pluggable": "linkelf.system._designs.siph_pluggable",
             "mrm_cpo_nrz": "linkelf.system._designs.mrm_cpo_nrz",
-            "cpx_400g": "linkelf.system._designs.cpx_400g"}
+            "cpx_400g": "linkelf.system._designs.cpx_400g",
+            "vcsel_npo": "linkelf.system._designs.vcsel_npo", "micro_led_npo": "linkelf.system._designs.micro_led_npo"}
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,21 @@ class Builder:
     solves : callable, optional
         ``solves(profile, part) -> str``: why building ``part`` at the profile solves a circuit at length (minutes), in words; empty
         where it takes stored sizes. None: a build never does.
+    tdecq_setup : callable, optional
+        ``tdecq_setup(profile) -> Profile``: the TDECQ profile an exploration's transmitter is read through where no standard's test
+        fits its rate (:attr:`tdecq_profile` empty): it judges no limit.
+    rebuilt_with : tuple of str, optional
+        ``run`` builds its link again from the profile and takes these variants alone from the link it is given: an edit of that
+        link, or another of its variants, is not in what it runs. None: it runs the link it is given.
+    run_settings : tuple of str, optional
+        The settings a run may be given and still judge the design against its target; it leaves any other out. Empty: none. None: any
+        of its link's.
+    reading : bool
+        The design's target is judged by its run's own reading, bit by bit (``values["reading"]``), not by the straight line of Q
+        through counted points, which leaves out the noise that grows with the light.
+    verdict_of : callable, optional
+        ``verdict_of(margin_db) -> str``: with :attr:`reading`, the verdict the reading's margin gives, where the run's own verdict is
+        its count's alone. None: the run's verdict is the reading's already.
     """
 
     name: str
@@ -75,6 +91,11 @@ class Builder:
     tdecq_profile: str = ""
     tdec_profile: str = ""
     solves: Callable | None = None
+    tdecq_setup: Callable | None = None
+    rebuilt_with: tuple | None = None
+    run_settings: tuple | None = None
+    reading: bool = False
+    verdict_of: Callable | None = None
 
 
 def builder_of(profile) -> Builder | None:

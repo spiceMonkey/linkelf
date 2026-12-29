@@ -1,5 +1,5 @@
-"""The 400G per lane DR link of the Open CPX type: an exploration design, 212.5 GBd PAM4 over 500 m of single-mode fiber from a
-thin-film lithium niobate (TFLN) Mach-Zehnder fed by an external laser.
+"""The 400G per lane DR link of the Open CPX type, co-packaged (CPX) or near-package optics (NPO): an exploration design, 212.5 GBd PAM4
+over 500 m of single-mode fiber from a thin-film lithium niobate (TFLN) Mach-Zehnder fed by an external laser.
 
 A design profile (kind ``"design"``) of a link for exploration, not a standard's PMD: no standard exists at 400 Gb/s per
 lane, so nothing here is judged for compliance. The link is set up as IEEE P802.3dv contribution balan_3dv_01a_2611 (Nov 2026, p. 4) sets
@@ -12,6 +12,11 @@ modulator through the module's driver, its transmit FFE tuned at TP2, p. 54), fe
 or 4 (Table 10-1, p. 54). Open CPX states no electrical value at 212.5 GBd; where the link needs one it takes the contribution's.
 :func:`~linkelf.system.build.build_link` builds it by the builder the profile names, and its run is
 :func:`~linkelf.system.run.run_system`'s (the time-domain engine only).
+
+**CPX and NPO are one design here**: the same link, set apart by the host's loss between its transmitter and the module's
+driver alone. The nominal design has 25 mm of board trace and the socket, 3.7 dB at the Nyquist frequency, 106.25 GHz; the corner
+``"c2m_5db"`` adds 5 dB, 8.7 dB in all, a module further from its host. ``c2m_loss_db`` sets any loss between. The module's driver
+restores the swing and adds no noise of its own (below), so what more loss costs here is the bandwidth.
 
 **Where each value comes from** (:data:`DESIGN`, one row per value: value, unit, status, source). The status says what kind of
 value it is: ``"source"``, a value balan_3dv_01a_2611 states for its own link; ``"measured"``, a published measurement;
@@ -27,6 +32,9 @@ TFLN that no source to hand gives. The electrode's length is fitted so the E-O r
 nominal E-O bandwidth (``mzm_length_m``); the corner ``"wide_eo"`` shortens it to 110 GHz, a wider response TFLN reaches (an
 assumption). The contribution's E-O response is its driver's and its modulator's together: here the driver is a flat gain into the
 electrode, so the whole of that response is the electrode's.
+
+**The TIA's noise** is an assumption, 20 pA/rtHz, where the contribution takes 28: ``tia_noise_a_per_rthz=28e-12`` gives its link. At 1.5 dB of
+channel loss the quieter TIA is worth 0.85 dB of the slicer's SNR.
 
 **Not modelled**: the multi-path interference the contribution counts in its channel loss (0.5 dB of its 0 to 3 dB), the laser's
 phase noise (a push-pull modulator's light carries no chirp and 500 m at 1311 nm disperses little), a dielectric loss of the
@@ -54,8 +62,8 @@ _BALAN = "IEEE P802.3dv contribution balan_3dv_01a_2611, Nov 2026, p. 4"
 _BALAN6 = "IEEE P802.3dv contribution balan_3dv_01a_2611, Nov 2026, p. 6"
 _CPX = "Open CPX Specification 1.0"
 _W1 = "IEEE P802.3dv contribution welch_3dv_01c_2611, Nov 2026"
-_TFLN = ("published TFLN modulators (typical values): a 7 mm push-pull device, V_pi 4 V at 1310 nm, extinction 32 dB, the "
-             "modulator's own loss 5.1 dB (ECOC 2025)")
+_TFLN = ("J. Declercq et al., ECOC 2025, a transfer-printed TFLN modulator, typical values: 7 mm, push-pull, V_pi 4 V at 1310 nm, "
+         "extinction 32 dB, the modulator's own loss 5.1 dB")
 _OWN = "LinkElf's 400G Open CPX type DR link for exploration, the design's own"
 
 #: Every value of the design: ``{name: (value, unit, status, source)}`` (module notes).
@@ -148,7 +156,9 @@ DESIGN = {
     # the module's receiver
     "pd_responsivity_a_per_w": (0.9, "A/W", "source", _BALAN + ": 0.9 A/W, with its shot noise"),
     "pd_bandwidth_hz": (100e9, "Hz", "source", _BALAN + ": the photodiode's fourth-order Bessel-Thomson, 100 GHz"),
-    "tia_noise_a_per_rthz": (28e-12, "A/rtHz", "source", _BALAN + ": the TIA's input noise, flat, 28 pA/rtHz"),
+    "tia_noise_a_per_rthz": (20e-12, "A/rtHz", "assumption", "the TIA's input noise, flat: quieter than " + _BALAN + "'s 28 pA/rtHz, "
+                                                             "which published linear TIAs of 48 to 66 GHz are well under (7 to 12 pA/rtHz); none "
+                                                             "to hand has this link's 92 GHz"),
     "tia_bandwidth_hz": (92e9, "Hz", "source", _BALAN + ": the TIA's fourth-order Bessel-Thomson, 92 GHz"),
     "tia_z_t_ohm": (1000.0, "ohm", "assumption", "the TIA's transimpedance, differential; the contribution gives none, and it sets "
                                                  "the TIA's noise against the host receiver's"),
@@ -179,18 +189,20 @@ DESIGN = {
 CORNERS = {
     "nominal": {},
     "wide_eo": {"mzm_length_m": 9.96e-3},       # 110 GHz E-O response (an assumption: a wider TFLN response); V_pi 2.81 V
-    "c2m_5db": {"c2m_loss_db": 5.0},            # 5 dB more on the chip-to-module channel, as lossy as the module-to-chip one (an assumption)
+    "c2m_5db": {"c2m_loss_db": 5.0},            # NPO further from its host: 5 dB more on the chip-to-module channel (an assumption)
     "slow_driver": {"driver_bandwidth_hz": 106.25e9},  # a driver at the Nyquist frequency (an assumption)
 }
 
 
-def cpx_400g_profile(**design) -> Profile:
+def cpx_400g_profile(*, corner: str = "nominal", **design) -> Profile:
     """The 400G Open CPX type DR link's profile (module notes).
 
     Parameters
     ----------
+    corner : str, default "nominal"
+        A name of :data:`CORNERS`.
     **design
-        A value of :data:`DESIGN` to change, by its name (``mzm_length_m=10e-3``, say).
+        A value of :data:`DESIGN` to change, given last, over the corner's, by its name (``mzm_length_m=10e-3``, say).
 
     Returns
     -------
@@ -201,7 +213,7 @@ def cpx_400g_profile(**design) -> Profile:
     Raises
     ------
     ValueError
-        A name that is not one of :data:`DESIGN`.
+        An unknown corner, or a name that is not one of :data:`DESIGN`.
 
     Examples
     --------
@@ -210,15 +222,17 @@ def cpx_400g_profile(**design) -> Profile:
     ('design', 212.5, 0.00024, 'fitted')
     >>> round(p.value("mzm_v_pi_l_v_m") / p.value("mzm_length_m"), 3)          # V_pi, V
     2.363
+    >>> cpx_400g_profile(corner="c2m_5db").value("c2m_loss_db")
+    5.0
     """
     unknown = sorted(set(design) - set(DESIGN))
     if unknown:
         raise ValueError(f"not values of the 400G Open CPX type link: {unknown}; they are {sorted(DESIGN)}")
-    values = {}
+    at_corner, values = corner_values(corner), {}
     for k, (v, unit, status, source) in DESIGN.items():
-        changed = k in design
-        values[k] = (design[k] if changed else v, unit, f"{'design' if changed else status}: "
-                     f"{'changed from the design' if changed else source}")
+        changed, cornered = k in design, k in at_corner
+        values[k] = (design[k] if changed else at_corner.get(k, v), unit, f"{'design' if changed or cornered else status}: "
+                     f"{'changed from the design' if changed else f'the {corner} corner' if cornered else source}")
     return design_profile(CPX_400G, values=values, source=_OWN, builder="cpx_400g")
 
 

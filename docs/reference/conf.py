@@ -50,7 +50,7 @@ sphinx_gallery_conf = {
     "doc_module": ("linkelf",),
     "backreferences_dir": "gen_modules/backreferences",
     "reference_url": {"linkelf": None},
-    "filename_pattern": r"/plot_",
+    "filename_pattern": r"[\\/]plot_",
     "within_subsection_order": "_gallery_order.TutorialsInOrder",    # the tutorials by file name, the rest by code lines
     "download_all_examples": False,
     "remove_config_comments": True,

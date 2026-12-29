@@ -13,7 +13,10 @@
   "photodiode": "Photodiode",
   "modulator": "Modulator port",
   "latch": "Latch and comparator",
-  "driver": "Driver"
+  "driver": "Driver",
+  "summer": "Equalizer summer",
+  "interpolator": "Phase interpolator",
+  "rx_ffe": "Receive FFE"
  },
  "relation_kinds": {
   "system_to_circuit": "From the system level to the circuit (the from-response design)",
@@ -710,7 +713,7 @@
      "library_id": "palermo_l18_689_2010"
     },
     {
-     "citation": "K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 2011",
+     "citation": "K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 54th IEEE International Midwest Symposium on Circuits and Systems (MWSCAS), 2011, doi 10.1109/MWSCAS.2011.6026623",
      "locator": "section III: the degenerated CTLE's power from V*, its integrated thermal noise",
      "library_id": "jung_lu_alon_2011"
     },
@@ -720,7 +723,8 @@
      "library_id": "ucb_eecs_2016_178"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "The usual continuous-time equalizer: it gives gain and drives its load."
   },
   {
    "key": "ctle.passive_rc",
@@ -953,7 +957,8 @@
      "library_id": "palermo_l18_689_2010"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "ctle.cascade",
@@ -1081,7 +1086,8 @@
      "library_id": "ucb_eecs_2016_178"
     }
    ],
-   "composite": true
+   "composite": true,
+   "choose": ""
   },
   {
    "key": "tia.shunt_feedback",
@@ -1674,7 +1680,8 @@
      "library_id": "ecen721_lecture5_ee721_tias"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "The usual low-noise receiver front end: its bandwidth and its noise come from one feedback resistor and the amplifier's gain-bandwidth product."
   },
   {
    "key": "tia.multi_stage",
@@ -2230,7 +2237,8 @@
      "library_id": "ucb_eecs_2016_178"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "tia.common_gate_input",
@@ -2712,7 +2720,8 @@
      "library_id": "razavi2023_sscm_tia"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "tia.regulated_cascode_input",
@@ -3341,7 +3350,8 @@
      "library_id": "razavi2023_sscm_tia"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "amplifier.source_follower",
@@ -3704,7 +3714,8 @@
      "library_id": "ucb_eecs_2016_178"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "amplifier.cascode",
@@ -4227,7 +4238,8 @@
      "library_id": "ucb_eecs_2016_178"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "peaking.shunt_inductive",
@@ -4695,7 +4707,8 @@
      "library_id": "ucb_eecs_2016_178"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "peaking.series_inductive",
@@ -5117,7 +5130,8 @@
      "library_id": "ecen721_2000_tia_bw_ext_inductors_mohan_jssc"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "esd.lumped",
@@ -5270,7 +5284,8 @@
      "library_id": ""
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "The protection alone, with nothing to hide its capacitance: the reference the others are measured against."
   },
   {
    "key": "esd.series_peaking",
@@ -5547,7 +5562,8 @@
      "library_id": ""
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "One coil a side, between the pad and the core: about 1.4 times the bare clamp's bandwidth from a current source; from a matched source it helps where the core holds capacitance too. The match is not restored."
   },
   {
    "key": "esd.bridged_t_coil",
@@ -5893,7 +5909,8 @@
      "library_id": ""
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "The usual choice where the clamp is most of the capacitance: 2.7 times its bandwidth at the clamp, and a match at every frequency with ideal coils and nothing at the pad or the core. Capacitance there takes from both; it needs a coupled coil."
   },
   {
    "key": "esd.distributed",
@@ -6110,7 +6127,8 @@
      "library_id": ""
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "The clamp split along a line: a match over a stated band without a coupled coil; for several inductors."
   },
   {
    "key": "photodiode.pin_equivalent_circuit",
@@ -6399,7 +6417,275 @@
      "library_id": "ecen721_lecture3_ee721_photodetectors"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
+  },
+  {
+   "key": "photodiode.surface_pin",
+   "name": "Surface-illuminated PIN photodiode, from its layers",
+   "family": "photodiode",
+   "status": "built",
+   "implementation": "linkelf.core.signal.optical.pin_photodiode.SurfacePin",
+   "summary": "A PIN diode lit through its face: its absorber's thickness and its diameter give the photocurrent's source, its transit response and its capacitance. A thicker absorber takes more light and adds less capacitance, and its carriers take longer.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.photodiode.draw_surface_pin",
+   "small_signal": "A current source R P H_tr(s) across C_j, R_s in series to the terminals; H_tr the current two drifting carriers induce, each photon's electron and hole born where the light is absorbed. Noise: the photocurrent's and the dark current's shot noise 2 q I, inside the diode.",
+   "system_parameters": [
+    {
+     "name": "R_resp",
+     "symbol": "\\mathcal{R}",
+     "unit": "A/W",
+     "meaning": "the responsivity asked for"
+    },
+    {
+     "name": "D_s",
+     "symbol": "D_s",
+     "unit": "m",
+     "meaning": "the spot's 1/e^2 diameter on the diode"
+    },
+    {
+     "name": "kappa",
+     "symbol": "\\kappa",
+     "unit": "",
+     "meaning": "the share of a Gaussian spot the disc catches"
+    },
+    {
+     "name": "P_opt",
+     "symbol": "P_{opt}",
+     "unit": "W",
+     "meaning": "the mean optical power received"
+    },
+    {
+     "name": "wavelength",
+     "symbol": "\\lambda",
+     "unit": "m",
+     "meaning": "the light's wavelength"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "d_abs",
+     "symbol": "d",
+     "unit": "m",
+     "meaning": "the absorber's thickness, the depleted layer's (no spacers here; the class takes them; not drawn)"
+    },
+    {
+     "name": "D_j",
+     "symbol": "D",
+     "unit": "m",
+     "meaning": "the junction's diameter (not drawn)"
+    },
+    {
+     "name": "alpha",
+     "symbol": "\\alpha",
+     "unit": "1/m",
+     "meaning": "the absorber's absorption (not drawn)"
+    },
+    {
+     "name": "eps_i",
+     "symbol": "\\varepsilon",
+     "unit": "F/m",
+     "meaning": "the absorber's permittivity (not drawn)"
+    },
+    {
+     "name": "v_e",
+     "symbol": "v_e",
+     "unit": "m/s",
+     "meaning": "the electrons' saturated velocity (not drawn)"
+    },
+    {
+     "name": "v_h",
+     "symbol": "v_h",
+     "unit": "m/s",
+     "meaning": "the holes' saturated velocity (not drawn)"
+    },
+    {
+     "name": "R_surf",
+     "symbol": "R_{surf}",
+     "unit": "",
+     "meaning": "the lit surface's reflectance (not drawn)"
+    },
+    {
+     "name": "eta",
+     "symbol": "\\eta",
+     "unit": "",
+     "meaning": "the carriers collected per photon absorbed (not drawn)"
+    },
+    {
+     "name": "R_ser",
+     "symbol": "R_s",
+     "unit": "ohm",
+     "meaning": "the series resistance"
+    },
+    {
+     "name": "J_dark",
+     "symbol": "J_{dark}",
+     "unit": "A/m^2",
+     "meaning": "the dark current per area (not drawn)"
+    },
+    {
+     "name": "N_i",
+     "symbol": "N",
+     "unit": "1/m^3",
+     "meaning": "the undoped layer's residual doping (not drawn)"
+    },
+    {
+     "name": "V_r",
+     "symbol": "V_R",
+     "unit": "V",
+     "meaning": "the reverse bias and the junction's own voltage (not drawn)"
+    }
+   ],
+   "derived": [
+    {
+     "name": "R_of_d",
+     "symbol": "\\mathcal{R}(d)",
+     "unit": "A/W",
+     "meaning": "the responsivity a thickness gives"
+    },
+    {
+     "name": "C_j",
+     "symbol": "C_j",
+     "unit": "F",
+     "meaning": "the junction's capacitance, its edge left out"
+    },
+    {
+     "name": "H_tr",
+     "symbol": "H_{tr}(s)",
+     "unit": "",
+     "meaning": "the transit response, the light entering from the n side, one pass"
+    },
+    {
+     "name": "Z_out",
+     "symbol": "Z_{out}(s)",
+     "unit": "ohm",
+     "meaning": "the diode's output impedance at its terminals"
+    },
+    {
+     "name": "S_shot",
+     "symbol": "S_{shot}",
+     "unit": "A^2/Hz",
+     "meaning": "the photocurrent's and the dark current's shot noise"
+    }
+   ],
+   "device_figures": [],
+   "free_variables": [
+    {
+     "name": "d_abs",
+     "trade": "more light and less capacitance against a longer transit"
+    },
+    {
+     "name": "D_j",
+     "trade": "a larger spot and looser alignment against more capacitance and dark current"
+    }
+   ],
+   "relations": [
+    {
+     "key": "thickness_from_responsivity",
+     "kind": "system_to_circuit",
+     "lhs": "d_abs",
+     "rhs": "-log(1 - R_resp / (eta * (1 - R_surf) * q_e * wavelength / (h_P * c_0))) / alpha",
+     "latex": "d = \\frac{-\\ln\\left(1 - \\frac{\\mathcal{R}}{\\frac{\\eta \\left(1 - R_{surf}\\right) q \\lambda}{h c}}\\right)}{\\alpha}",
+     "meaning": "the absorber one pass of the light needs",
+     "implemented_by": "SurfacePin.responsivity_a_per_w",
+     "note": ""
+    },
+    {
+     "key": "diameter_from_spot",
+     "kind": "system_to_circuit",
+     "lhs": "D_j",
+     "rhs": "D_s * sqrt(-log(1 - kappa) / 2)",
+     "latex": "D = D_s \\sqrt{\\frac{-\\ln\\left(1 - \\kappa\\right)}{2}}",
+     "meaning": "the disc that catches the spot",
+     "implemented_by": "SurfacePin.from_response",
+     "note": ""
+    },
+    {
+     "key": "responsivity",
+     "kind": "circuit_to_system",
+     "lhs": "R_of_d",
+     "rhs": "(eta * (1 - R_surf) * q_e * wavelength / (h_P * c_0)) * (1 - exp(-alpha * d_abs))",
+     "latex": "\\mathcal{R}(d) = \\frac{\\eta \\left(1 - R_{surf}\\right) q \\lambda}{h c} \\left(1 - e^{-\\alpha d}\\right)",
+     "meaning": "one pass through the absorber",
+     "implemented_by": "SurfacePin.responsivity_a_per_w",
+     "note": ""
+    },
+    {
+     "key": "transit",
+     "kind": "circuit_to_system",
+     "lhs": "H_tr",
+     "rhs": "(1 - alpha * d_abs / (1 - exp(-alpha * d_abs)) * (1 - exp(-alpha * d_abs - (s * d_abs / v_e))) / (alpha * d_abs + (s * d_abs / v_e))) / (s * d_abs / v_e) + (1 - exp(-(s * d_abs / v_h)) * alpha * d_abs / (1 - exp(-alpha * d_abs)) * (1 - exp((s * d_abs / v_h) - alpha * d_abs)) / (alpha * d_abs - (s * d_abs / v_h))) / (s * d_abs / v_h)",
+     "latex": "H_{tr}(s) = \\frac{1 - \\frac{\\frac{\\alpha d}{1 - e^{-\\alpha d}} \\left(1 - e^{-\\alpha d - \\frac{s d}{v_e}}\\right)}{\\alpha d + \\frac{s d}{v_e}}}{\\frac{s d}{v_e}} + \\frac{1 - \\frac{\\frac{e^{-\\frac{s d}{v_h}} \\alpha d}{1 - e^{-\\alpha d}} \\left(1 - e^{\\frac{s d}{v_h} - \\alpha d}\\right)}{\\alpha d - \\frac{s d}{v_h}}}{\\frac{s d}{v_h}}",
+     "meaning": "electrons cross the depth they were born at, holes the rest",
+     "implemented_by": "SurfacePin.transit",
+     "note": "Each term is (v / (s d)) times 1 less the transform of its carriers' arrival times; it loses digits to cancellation at low frequency, where the class takes a series."
+    },
+    {
+     "key": "junction_capacitance",
+     "kind": "circuit_to_system",
+     "lhs": "C_j",
+     "rhs": "eps_i * pi * D_j ** 2 / (4 * d_abs)",
+     "latex": "C_j = \\frac{\\varepsilon \\pi D^{2}}{4 d}",
+     "meaning": "the plate over the depleted layer",
+     "implemented_by": "SurfacePin.junction_capacitance_f",
+     "note": "The class adds the disc's edge, a few per cent to a third."
+    },
+    {
+     "key": "output_impedance",
+     "kind": "loading",
+     "lhs": "Z_out",
+     "rhs": "R_ser + 1 / (s * C_j)",
+     "latex": "Z_{out}(s) = R_s + \\frac{1}{s C_j}",
+     "meaning": "what a load or a TIA's pin sees",
+     "implemented_by": "linkelf.core.signal.optical.photodetector.photodiode_output_impedance",
+     "note": ""
+    },
+    {
+     "key": "shot_noise",
+     "kind": "noise",
+     "lhs": "S_shot",
+     "rhs": "2 * q_e * (R_resp * P_opt + J_dark * pi * D_j ** 2 / 4)",
+     "latex": "S_{shot} = 2 q \\left(\\mathcal{R} P_{opt} + \\frac{J_{dark} \\pi D^{2}}{4}\\right)",
+     "meaning": "the junction's current's shot noise",
+     "implemented_by": "linkelf.core.noise.optical.shot.shot_noise_density_a2_per_hz",
+     "note": ""
+    }
+   ],
+   "limits": [
+    {
+     "key": "responsivity_above_every_photon",
+     "condition": "R_resp >= (eta * (1 - R_surf) * q_e * wavelength / (h_P * c_0))",
+     "latex": "\\mathcal{R} \\geq \\frac{\\eta \\left(1 - R_{surf}\\right) q \\lambda}{h c}",
+     "reason": "no thickness gives more than one carrier per photon that enters",
+     "implemented_by": "SurfacePin.responsivity_a_per_w"
+    },
+    {
+     "key": "not_depleted",
+     "condition": "V_r < q_e * N_i * d_abs ** 2 / (2 * eps_i)",
+     "latex": "V_R < \\frac{q N d^{2}}{2 \\varepsilon}",
+     "reason": "the bias does not deplete the absorber: light absorbed outside the field arrives by diffusion, which has no such response",
+     "implemented_by": "SurfacePin.transit"
+    }
+   ],
+   "approximations": [
+    "Saturated velocities across the whole layer: a mean field above the one they are quoted from, 54 kV/cm for holes in InGaAs and 100 for GaAs.",
+    "One pass of the light and no spacer in the equations here; the class takes a reflecting far contact and depleted spacers.",
+    "No screening of the field by the photocurrent, no carriers trapped at the layers' interfaces, no resonance."
+   ],
+   "findings": [],
+   "references": [
+    {
+     "citation": "J. E. Bowers, C. A. Burrus, \"Ultrawide-band long-wavelength p-i-n photodetectors\", J. Lightwave Technol. 5(10), 1339 (1987)",
+     "locator": "the bandwidth and efficiency of a surface-illuminated diode; the abstract alone was read, the equations are derived here",
+     "library_id": ""
+    },
+    {
+     "citation": "M. Gokkavas et al., IEEE Photon. Technol. Lett. 13(12), 1349 (2001)",
+     "locator": "a device with its layers printed, against its diameter",
+     "library_id": ""
+    }
+   ],
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "modulator.lumped_junction",
@@ -6645,7 +6931,8 @@
      "library_id": "ecen721_2014_ring_resonator_xcvr_circuits_li_jssc"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "latch.cml_latch",
@@ -7106,7 +7393,8 @@
      "library_id": "ecen721_serial_links_chapter_palermo_2011"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "latch.strongarm",
@@ -7702,7 +7990,8 @@
      "library_id": "ecen721_serial_links_chapter_palermo_2011"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "driver.cmos_inverter",
@@ -8049,7 +8338,8 @@
      "library_id": "ecen721_lecture11_ee721_rrm_tx"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": ""
   },
   {
    "key": "driver.stacked_cmos",
@@ -8666,17 +8956,18 @@
      "library_id": "ecen721_2014_ring_resonator_xcvr_circuits_li_jssc"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "A swing past one core device's rating, from core devices: a switch and a cascode a half, up to twice the rating less a threshold; for more switches in series than an inverter."
   },
   {
    "key": "driver.sst_segmented",
    "name": "Source-series-terminated segmented driver",
    "family": "driver",
-   "status": "reference",
-   "implementation": "",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.driver_ffe_circuit.SegmentedVoltageDriver",
    "summary": "A voltage-mode driver: in each half N_seg segments in parallel, each an inverter from a regulated supply V_drv and a series resistor R_s, together matching the line R_t. Matched, the receiver sees half the supply; its static current is a quarter of a current-mode driver's for the same swing. Segments carry an FFE's taps.",
    "schematic": "linkelf.core.signal.analog.circuit_model_library.driver.draw_sst_segmented",
-   "small_signal": "Each half: the segments in parallel are R_on / N_seg and R_s / N_seg in series from V_drv (or ground) to the pad, the drains' N_seg (C_d / W) W between them, the pad's C_L, then the line R_t into the far end's R_t (a differential termination 2 R_t). Switch level; the resistors' and channels' noise 4 k T R.",
+   "small_signal": "Each half: the segments in parallel are R_on / N_seg and R_s / N_seg in series from V_drv (or ground) to the pad, the drains, each segment's pull-up's and pull-down's, 2 N_seg (C_d / W) W between them, the pad's C_L, then the line R_t into the far end's R_t (a differential termination 2 R_t). Switch level; the resistors' and channels' noise 4 k T R.",
    "system_parameters": [
     {
      "name": "V_sig",
@@ -8765,6 +9056,18 @@
      "symbol": "I_{sig}",
      "unit": "A",
      "meaning": "the static current through the line and its terminations"
+    },
+    {
+     "name": "s_o",
+     "symbol": "s",
+     "unit": "",
+     "meaning": "the output over its swing with an FFE's weights, sum_k c_k a_(n-k), from -1 to 1"
+    },
+    {
+     "name": "I_s",
+     "symbol": "I(s)",
+     "unit": "A",
+     "meaning": "the supply's current at that output"
     },
     {
      "name": "P",
@@ -8928,8 +9231,8 @@
      "key": "elmore",
      "kind": "timing",
      "lhs": "tau_E",
-     "rhs": "C_L * par(R_t, (R_on + R_s) / N_seg) + N_seg * c_d_per_w * W * par(R_on / N_seg, R_s / N_seg + R_t)",
-     "latex": "\\tau_E = C_L R_t \\parallel \\frac{R_{on} + R_s}{N_{seg}} + N_{seg} C_d/W W \\frac{R_{on}}{N_{seg}} \\parallel \\left(\\frac{R_s}{N_{seg}} + R_t\\right)",
+     "rhs": "C_L * par(R_t, (R_on + R_s) / N_seg) + 2 * N_seg * c_d_per_w * W * par(R_on / N_seg, R_s / N_seg + R_t)",
+     "latex": "\\tau_E = C_L R_t \\parallel \\frac{R_{on} + R_s}{N_{seg}} + 2 N_{seg} C_d/W W \\frac{R_{on}}{N_{seg}} \\parallel \\left(\\frac{R_s}{N_{seg}} + R_t\\right)",
      "meaning": "the first moment from the supply to the pad: each capacitance times the resistance it sees, the drains' through R_on / N_seg on one side and R_s / N_seg + R_t on the other",
      "implemented_by": "",
      "note": ""
@@ -8962,7 +9265,17 @@
      "latex": "P = V_{DD} I_{sig}",
      "meaning": "the static current drawn through the regulator from V_DD",
      "implemented_by": "",
-     "note": "Matched, P = V_DD V_sig / (2 R_t), a quarter of a current-mode driver's 2 V_DD V_sig / R_t. The pre-drivers' C V^2 f power is left out; with an FFE splitting the segments the current changes with the data."
+     "note": "Matched, P = V_DD V_sig / (2 R_t), a quarter of a current-mode driver's 2 V_DD V_sig / R_t. The pre-drivers' C V^2 f power is left out (the class counts its gates'); with an FFE splitting the segments the current is ffe_current's."
+    },
+    {
+     "key": "ffe_current",
+     "kind": "power",
+     "lhs": "I_s",
+     "rhs": "V_drv / R_t * (1 / 2 - s_o ** 2 / 4)",
+     "latex": "I(s) = \\frac{V_{drv}}{R_t} \\left(\\frac{1}{2} - \\frac{s^{2}}{4}\\right)",
+     "meaning": "the supply's current with the segments split between an FFE's taps: a share (1 + s_o) / 2 of one output's conductance up and the rest down, the other output the reverse; the segments that fight draw through each other",
+     "implemented_by": "SegmentedVoltageDriver.current_a",
+     "note": ""
     },
     {
      "key": "noise",
@@ -8978,9 +9291,9 @@
      "key": "input_capacitance",
      "kind": "loading",
      "lhs": "C_in",
-     "rhs": "N_seg * c_g_per_w * W",
-     "latex": "C_{in} = N_{seg} C_g/W W",
-     "meaning": "every segment's switch gates",
+     "rhs": "2 * N_seg * c_g_per_w * W",
+     "latex": "C_{in} = 2 N_{seg} C_g/W W",
+     "meaning": "every segment's two switches' gates, an output",
      "implemented_by": "",
      "note": ""
     },
@@ -8998,9 +9311,9 @@
    "limits": [
     {
      "key": "pad_too_slow",
-     "condition": "2 * pi * B * (R_t * C_L / 2 + r_on_w * c_d_per_w * (1 + x_s) / 2) >= 1",
-     "latex": "2 \\pi B \\left(\\frac{R_t C_L}{2} + \\frac{R_{on} W C_d/W \\left(1 + x_s\\right)}{2}\\right) \\geq 1",
-     "reason": "matched, tau_E = R_t C_L / 2 + tau_d (1 + x_s) / 2 for any N_seg and width: at or past 1 / (2 pi B) no segmentation reaches B",
+     "condition": "2 * pi * B * (R_t * C_L / 2 + r_on_w * c_d_per_w * (1 + x_s)) >= 1",
+     "latex": "2 \\pi B \\left(\\frac{R_t C_L}{2} + R_{on} W C_d/W \\left(1 + x_s\\right)\\right) \\geq 1",
+     "reason": "matched, tau_E = R_t C_L / 2 + tau_d (1 + x_s), tau_d = (R_on W) (C_d / W), for any N_seg and width: at or past 1 / (2 pi B) no segmentation reaches B",
      "implemented_by": ""
     },
     {
@@ -9026,15 +9339,17 @@
     }
    ],
    "approximations": [
-    "Switch level, one data value on every segment (no FFE split): R_on and R_s in series per segment, segments in parallel.",
+    "Switch level: R_on and R_s in series per segment, segments in parallel.",
     "The line is its impedance R_t (a lossless matched line seen from the pad); the far end a differential 2 R_t, R_t per half.",
     "The bandwidth is read from the first moment; two real poles lie behind it."
    ],
-   "findings": [],
+   "findings": [
+    "The entry first counted one drain and one gate a segment; a segment is an inverter, whose two drains hang on its node and whose two gates its pre-driver drives, as the CMOS inverter's entry has them. Corrected with the class: the devices' part of the time constant and the gates' load are twice what they read."
+   ],
    "references": [
     {
      "citation": "Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178",
-     "locator": "chapter 2, Eqs. 2.1 to 2.5: the signalling power of current-mode and voltage-mode drivers",
+     "locator": "chapter 2 and appendix A: Eqs. 2.1 to 2.5, the signalling power; Eqs. 2.6 and 2.9 to 2.12, the segmented driver with pre-emphasis; Eqs. 2.22 to 2.24, the shunt-branch driver",
      "library_id": "ucb_eecs_2016_178"
     },
     {
@@ -9043,7 +9358,7 @@
      "library_id": "ecen721_serial_links_chapter_palermo_2011"
     },
     {
-     "citation": "K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 2011",
+     "citation": "K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 54th IEEE International Midwest Symposium on Circuits and Systems (MWSCAS), 2011, doi 10.1109/MWSCAS.2011.6026623",
      "locator": "section II and Fig. 2: the source-series-terminated driver, its segments and its power",
      "library_id": "jung_lu_alon_2011"
     },
@@ -9053,14 +9368,399 @@
      "library_id": "forghani2023"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "The conventional voltage-mode driver: each output is matched on its own, in common mode as well, and its current grows as the taps cancel more of the swing."
+  },
+  {
+   "key": "driver.shunt_branch",
+   "name": "Shunt-branch segmented driver",
+   "family": "driver",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.driver_ffe_circuit.ShuntBranchDriver",
+   "summary": "A voltage-mode driver for an FFE: the segments whose taps cancel leave both rails and shunt the two outputs instead, so the output resistance still matches the line and the current falls with the output, where the conventional segmented driver's rises. A third switch a segment loads the output and the pre-drivers.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.driver.draw_shunt_branch",
+   "small_signal": "Each half: a share abs(s) of the N_seg segments from its rail, the rest from the shunt's middle, which is a virtual ground; every segment R_on and R_s in series whichever switch conducts, so R_out is R_t at every output. Three switches' drains, 3 N_seg (C_d / W) W, between R_on and R_s; the pad's C_L, the line and the far end as the segmented driver's.",
+   "system_parameters": [
+    {
+     "name": "V_sig",
+     "symbol": "V_{sig}",
+     "unit": "V",
+     "meaning": "the differential amplitude at the receiver (+-V_sig, half the peak-to-peak)"
+    },
+    {
+     "name": "R_t",
+     "symbol": "R_t",
+     "unit": "ohm",
+     "meaning": "the loading: each half's line impedance and termination"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: each pad's capacitance"
+    },
+    {
+     "name": "N_seg",
+     "symbol": "N_{seg}",
+     "unit": "",
+     "meaning": "the segments in each half (an FFE's resolution)"
+    },
+    {
+     "name": "B",
+     "symbol": "B",
+     "unit": "Hz",
+     "meaning": "the bandwidth required, read as 1 / (2 pi tau_E)"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "V_drv",
+     "symbol": "V_{drv}",
+     "unit": "V",
+     "meaning": "the segments' regulated supply"
+    },
+    {
+     "name": "R_on",
+     "symbol": "R_{on}",
+     "unit": "ohm",
+     "meaning": "each segment's switch on-resistance"
+    },
+    {
+     "name": "R_s",
+     "symbol": "R_s",
+     "unit": "ohm",
+     "meaning": "each segment's series resistor"
+    },
+    {
+     "name": "W",
+     "symbol": "W",
+     "unit": "m",
+     "meaning": "each segment's switch width"
+    }
+   ],
+   "derived": [
+    {
+     "name": "x_s",
+     "symbol": "x_s",
+     "unit": "",
+     "meaning": "the series resistor's share of a segment's resistance, R_s / (R_on + R_s)"
+    },
+    {
+     "name": "R_out",
+     "symbol": "R_{out}",
+     "unit": "ohm",
+     "meaning": "each half's output resistance"
+    },
+    {
+     "name": "tau_E",
+     "symbol": "\\tau_E",
+     "unit": "s",
+     "meaning": "the Elmore time constant from the supply to the pad"
+    },
+    {
+     "name": "f_out",
+     "symbol": "f_{out}",
+     "unit": "Hz",
+     "meaning": "the bandwidth read from tau_E"
+    },
+    {
+     "name": "s_o",
+     "symbol": "s",
+     "unit": "",
+     "meaning": "the output over its swing with an FFE's weights, sum_k c_k a_(n-k), from -1 to 1"
+    },
+    {
+     "name": "I_s",
+     "symbol": "I(s)",
+     "unit": "A",
+     "meaning": "the supply's current at that output"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the static power from the supply the regulator runs from"
+    },
+    {
+     "name": "S_rx",
+     "symbol": "S_{rx}",
+     "unit": "V^2/Hz",
+     "meaning": "the driver's resistances' noise at the receiver's differential input, below the pole"
+    },
+    {
+     "name": "C_in",
+     "symbol": "C_{in}",
+     "unit": "F",
+     "meaning": "all the segments' gates, the pre-drivers' load"
+    },
+    {
+     "name": "sigma_rout",
+     "symbol": "\\sigma_{R_{out}}",
+     "unit": "ohm",
+     "meaning": "the rms spread of each half's output resistance from its switches' threshold mismatch"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "r_on_w",
+     "symbol": "R_{on} W",
+     "unit": "ohm m",
+     "meaning": "a switch's on-resistance times its width",
+     "conditions": "the segment's switches in triode near V_DS = 0, gates driven to the core supply v_dd, n and p averaged",
+     "role": "segment switches"
+    },
+    {
+     "name": "c_d_per_w",
+     "symbol": "C_d/W",
+     "unit": "F/m",
+     "meaning": "a switch's drain capacitance per width (its junction and overlap)",
+     "conditions": "the switches' drain junction and overlap at mid-swing",
+     "role": "segment switches"
+    },
+    {
+     "name": "c_g_per_w",
+     "symbol": "C_g/W",
+     "unit": "F/m",
+     "meaning": "a logic gate's input capacitance per width",
+     "conditions": "the switches' gates at the regulated supply",
+     "role": "segment switches"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the supply the regulator for V_drv runs from",
+     "role": ""
+    },
+    {
+     "name": "v_max",
+     "symbol": "V_{max}",
+     "unit": "V",
+     "meaning": "the most voltage a device's terminals may hold for its rated lifetime",
+     "conditions": "the rated voltage of the switches' type",
+     "role": "segment switches"
+    },
+    {
+     "name": "v_th",
+     "symbol": "V_{TH}",
+     "unit": "V",
+     "meaning": "the threshold voltage",
+     "conditions": "the switches' threshold magnitude (one figure for n and p)",
+     "role": "segment switches"
+    },
+    {
+     "name": "a_vt",
+     "symbol": "A_{VT}",
+     "unit": "V m",
+     "meaning": "the threshold mismatch coefficient: sigma(V_TH) = A_VT / sqrt(W L) for one device",
+     "conditions": "the threshold mismatch coefficient of the switches' type",
+     "role": "segment switches"
+    },
+    {
+     "name": "l_ch",
+     "symbol": "L",
+     "unit": "m",
+     "meaning": "the channel length a device is drawn at (its gate area W L sets its mismatch)",
+     "conditions": "the switches' drawn length",
+     "role": "segment switches"
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "x_s",
+     "trade": "a larger resistor share makes the output resistance hold over process and voltage and its linearity better, and needs wider switches (more gate and drain capacitance)"
+    }
+   ],
+   "relations": [
+    {
+     "key": "supply",
+     "kind": "system_to_circuit",
+     "lhs": "V_drv",
+     "rhs": "2 * V_sig",
+     "latex": "V_{drv} = 2 V_{sig}",
+     "meaning": "matched (R_out = R_t), the receiver sees V_drv / 2",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "switch_resistance",
+     "kind": "system_to_circuit",
+     "lhs": "R_on",
+     "rhs": "(1 - x_s) * N_seg * R_t",
+     "latex": "R_{on} = \\left(1 - x_s\\right) N_{seg} R_t",
+     "meaning": "each segment's switch, its share of N_seg R_t",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "series_resistance",
+     "kind": "system_to_circuit",
+     "lhs": "R_s",
+     "rhs": "x_s * N_seg * R_t",
+     "latex": "R_s = x_s N_{seg} R_t",
+     "meaning": "each segment's resistor",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "width",
+     "kind": "system_to_circuit",
+     "lhs": "W",
+     "rhs": "r_on_w / R_on",
+     "latex": "W = \\frac{R_{on} W}{R_{on}}",
+     "meaning": "each segment's switch width",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "output_resistance",
+     "kind": "loading",
+     "lhs": "R_out",
+     "rhs": "(R_on + R_s) / N_seg",
+     "latex": "R_{out} = \\frac{R_{on} + R_s}{N_{seg}}",
+     "meaning": "the segments in parallel: the line's back-termination",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "swing",
+     "kind": "circuit_to_system",
+     "lhs": "V_sig",
+     "rhs": "V_drv * R_t / (R_out + R_t)",
+     "latex": "V_{sig} = \\frac{V_{drv} R_t}{R_{out} + R_t}",
+     "meaning": "the receiver's differential amplitude: V_drv across 2 R_out + 2 R_t, 2 R_t at the receiver",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "elmore",
+     "kind": "timing",
+     "lhs": "tau_E",
+     "rhs": "C_L * par(R_t, (R_on + R_s) / N_seg) + 3 * N_seg * c_d_per_w * W * par(R_on / N_seg, R_s / N_seg + R_t)",
+     "latex": "\\tau_E = C_L R_t \\parallel \\frac{R_{on} + R_s}{N_{seg}} + 3 N_{seg} C_d/W W \\frac{R_{on}}{N_{seg}} \\parallel \\left(\\frac{R_s}{N_{seg}} + R_t\\right)",
+     "meaning": "the first moment to the pad: each capacitance times the resistance it sees, three switches' drains a segment",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "bandwidth",
+     "kind": "circuit_to_system",
+     "lhs": "f_out",
+     "rhs": "1 / (2 * pi * tau_E)",
+     "latex": "f_{out} = \\frac{1}{2 \\pi \\tau_E}",
+     "meaning": "the bandwidth read from the first moment",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "ffe_current",
+     "kind": "power",
+     "lhs": "I_s",
+     "rhs": "V_drv / (2 * R_t) * abs(s_o) * (1 - abs(s_o) / 2)",
+     "latex": "I(s) = \\frac{V_{drv}}{2 R_t} \\left|s\\right| \\left(1 - \\frac{\\left|s\\right|}{2}\\right)",
+     "meaning": "the supply's current: the driving share of the segments from V_drv through the shunt and the line in parallel",
+     "implemented_by": "ShuntBranchDriver.current_a",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "S_rx",
+     "rhs": "8 * k_B * T * R_out * (R_t / (R_out + R_t)) ** 2",
+     "latex": "S_{rx} = 8 k_B T R_{out} \\left(\\frac{R_t}{R_{out} + R_t}\\right)^{2}",
+     "meaning": "each half's R_out (its channels and resistors, 4 k T R) through the divider to the receiver, two halves",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "input_capacitance",
+     "kind": "loading",
+     "lhs": "C_in",
+     "rhs": "3 * N_seg * c_g_per_w * W",
+     "latex": "C_{in} = 3 N_{seg} C_g/W W",
+     "meaning": "every segment's three switches' gates, an output",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "termination_spread",
+     "kind": "mismatch",
+     "lhs": "sigma_rout",
+     "rhs": "R_out * (1 - x_s) * a_vt / (sqrt(N_seg * W * l_ch) * (v_dd - v_th))",
+     "latex": "\\sigma_{R_{out}} = \\frac{R_{out} \\left(1 - x_s\\right) A_{VT}}{\\sqrt{N_{seg} W L} \\left(V_{DD} - V_{TH}\\right)}",
+     "meaning": "each segment's switch R_on, a share 1 - x_s of the segment, moves by sigma(V_TH) / (V_DD - V_TH) of itself; N_seg independent segments in parallel average it by 1 / sqrt(N_seg)",
+     "implemented_by": "",
+     "note": "The series resistors taken as matched (their own spread, trimmed in practice, is not in it)."
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "v_dd * I_s",
+     "latex": "P = V_{DD} I(s)",
+     "meaning": "the static current drawn through the regulator from V_DD",
+     "implemented_by": "",
+     "note": "The mean over the data, with the logic and the gates, is the class's power_w."
+    }
+   ],
+   "limits": [
+    {
+     "key": "pad_too_slow",
+     "condition": "2 * pi * B * (R_t * C_L / 2 + 3 * r_on_w * c_d_per_w * (1 + x_s) / 2) >= 1",
+     "latex": "2 \\pi B \\left(\\frac{R_t C_L}{2} + \\frac{3 R_{on} W C_d/W \\left(1 + x_s\\right)}{2}\\right) \\geq 1",
+     "reason": "matched, tau_E = R_t C_L / 2 + 3 tau_d (1 + x_s) / 2 for any N_seg and width: at or past 1 / (2 pi B) no segmentation reaches B",
+     "implemented_by": ""
+    },
+    {
+     "key": "supply_too_low",
+     "condition": "2 * V_sig > v_dd",
+     "latex": "2 V_{sig} > V_{DD}",
+     "reason": "the regulated supply 2 V_sig above the supply it is regulated from",
+     "implemented_by": ""
+    },
+    {
+     "key": "past_rated_voltage",
+     "condition": "2 * V_sig > v_max",
+     "latex": "2 V_{sig} > V_{max}",
+     "reason": "the switches would hold more than their rated voltage",
+     "implemented_by": ""
+    },
+    {
+     "key": "share_out_of_range",
+     "condition": "(x_s < 0) or (x_s >= 1)",
+     "latex": "\\left(x_s < 0\\right) \\quad\\mathrm{or}\\quad \\left(x_s \\geq 1\\right)",
+     "reason": "the resistor's share of a segment lies in [0, 1): a switch needs some on-resistance",
+     "implemented_by": ""
+    }
+   ],
+   "approximations": [
+    "Switch level: R_on and R_s in series per segment, segments in parallel.",
+    "The line is its impedance R_t (a lossless matched line seen from the pad); the far end a differential 2 R_t, R_t per half.",
+    "The bandwidth is read from the first moment; two real poles lie behind it."
+   ],
+   "findings": [],
+   "references": [
+    {
+     "citation": "Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178",
+     "locator": "chapter 2 and appendix A: Eqs. 2.1 to 2.5, the signalling power; Eqs. 2.6 and 2.9 to 2.12, the segmented driver with pre-emphasis; Eqs. 2.22 to 2.24, the shunt-branch driver",
+     "library_id": "ucb_eecs_2016_178"
+    },
+    {
+     "citation": "S. Palermo, \"Electrical Links\" (serial links chapter), 2011",
+     "locator": "Fig. 9.3 and its text: current-mode and voltage-mode output stages, the voltage-mode driver's quarter of the current for the same swing",
+     "library_id": "ecen721_serial_links_chapter_palermo_2011"
+    }
+   ],
+   "composite": false,
+   "choose": "The least signalling power at any de-emphasis, by more the stronger it is, since its current falls with the output; for a third switch per segment to drive and an output matched in differential mode only."
   },
   {
    "key": "driver.current_mode",
    "name": "Current-mode (CML) driver",
    "family": "driver",
-   "status": "reference",
-   "implementation": "",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.driver_ffe_circuit.CurrentModeFfeDriver",
    "summary": "A differential pair steering its tail current I_T between two back-termination resistors R_D into the line: swing and impedance set apart (the current and the resistors), at four times a matched voltage-mode driver's static power.",
    "schematic": "linkelf.core.signal.analog.circuit_model_library.driver.draw_current_mode",
    "small_signal": "Steered: the conducting device is a cascode on the ideal tail, so the tail's whole current, and its noise, reach its side; each output is R_D in parallel with the line's R_t, on C_L and the pair's own drain C_dd = rho_dd g_m / w_T. Around balance each device's g_m = I_T / V*.",
@@ -9396,7 +10096,2879 @@
      "library_id": "ecen721_serial_links_chapter_palermo_2011"
     }
    ],
-   "composite": false
+   "composite": false,
+   "choose": "A supply current that does not move with the data or the taps; for the most signalling power of the three and a swing that a low supply limits. What drives its pairs' gates is not in its power figures; their load is given."
+  },
+  {
+   "key": "driver.laser_current_steering",
+   "name": "Current-steering laser driver",
+   "family": "driver",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.laser_driver_circuit.CurrentSteeringLaserDriver",
+   "summary": "A pair steers a tail between the laser and a dummy leg; a second source brings the rest of the laser's bias. With no termination the whole tail modulates the laser and the laser's own resistance sets the speed; a termination buys speed with tail.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.laser_driver.draw_laser_current_steering",
+   "small_signal": "A current source with G across it (the termination, the steered leg over the half of the time it conducts, the bias source) and the devices' drains, then the package's r and L, then the laser: R_d with C_2 across. The steered device is a cascode on the tail, so the tail's noise passes whole and its own does not.",
+   "system_parameters": [
+    {
+     "name": "I_m",
+     "symbol": "I_m",
+     "unit": "A",
+     "meaning": "the laser's modulation current, peak to peak, settled"
+    },
+    {
+     "name": "I_b",
+     "symbol": "I_b",
+     "unit": "A",
+     "meaning": "its bias, the mean"
+    },
+    {
+     "name": "V_lo",
+     "symbol": "V_{lo}",
+     "unit": "V",
+     "meaning": "the laser's voltage at I_b - I_m / 2, from its own V(I)"
+    },
+    {
+     "name": "V_hi",
+     "symbol": "V_{hi}",
+     "unit": "V",
+     "meaning": "and at I_b + I_m / 2"
+    },
+    {
+     "name": "R_d",
+     "symbol": "R_d",
+     "unit": "ohm",
+     "meaning": "the loading: the laser's dV/dI at its bias"
+    },
+    {
+     "name": "C_2",
+     "symbol": "C_2",
+     "unit": "F",
+     "meaning": "the loading: the laser's capacitance and the package's at its end"
+    },
+    {
+     "name": "C_p",
+     "symbol": "C_p",
+     "unit": "F",
+     "meaning": "the loading: the driver's pad"
+    },
+    {
+     "name": "r_s",
+     "symbol": "r_s",
+     "unit": "ohm",
+     "meaning": "the loading: the package's series resistance"
+    },
+    {
+     "name": "L_s",
+     "symbol": "L_s",
+     "unit": "H",
+     "meaning": "the loading: the package's series inductance"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "I_T",
+     "symbol": "I_T",
+     "unit": "A",
+     "meaning": "the tail"
+    },
+    {
+     "name": "I_B",
+     "symbol": "I_B",
+     "unit": "A",
+     "meaning": "the bias source"
+    },
+    {
+     "name": "R_bt",
+     "symbol": "R_{bt}",
+     "unit": "ohm",
+     "meaning": "the back termination, returned to the output's mean level"
+    },
+    {
+     "name": "V_S",
+     "symbol": "V_S",
+     "unit": "V",
+     "meaning": "the laser's supply"
+    },
+    {
+     "name": "V_D",
+     "symbol": "V_D",
+     "unit": "V",
+     "meaning": "the dummy leg's supply"
+    }
+   ],
+   "derived": [
+    {
+     "name": "D",
+     "symbol": "D",
+     "unit": "V",
+     "meaning": "the voltage swing the laser and the package ask at the output"
+    },
+    {
+     "name": "C_o",
+     "symbol": "C_o",
+     "unit": "F",
+     "meaning": "the driver's own capacitance at its output"
+    },
+    {
+     "name": "C_1",
+     "symbol": "C_1",
+     "unit": "F",
+     "meaning": "the capacitance at the driver's end"
+    },
+    {
+     "name": "tau_1",
+     "symbol": "\\tau_1",
+     "unit": "s",
+     "meaning": "the first moment of the laser's current after a step of the port's source"
+    },
+    {
+     "name": "t_e",
+     "symbol": "t_e",
+     "unit": "s",
+     "meaning": "its 20 to 80 % edge, by one pole of that time constant"
+    },
+    {
+     "name": "S_n",
+     "symbol": "S_n",
+     "unit": "A^2/Hz",
+     "meaning": "the noise as a current at the output, the light bright"
+    },
+    {
+     "name": "P_o",
+     "symbol": "P_o",
+     "unit": "W",
+     "meaning": "the power from the output stage's supplies, the laser's with it"
+    },
+    {
+     "name": "G",
+     "symbol": "G",
+     "unit": "S",
+     "meaning": "the conductance across the output"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "omega_T",
+     "symbol": "\\omega_T",
+     "unit": "rad/s",
+     "meaning": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi)",
+     "conditions": "small-signal, at the pair's V* and channel length",
+     "role": "the pair and the bias source"
+    },
+    {
+     "name": "rho_dd",
+     "symbol": "\\rho_{dd}",
+     "unit": "",
+     "meaning": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio",
+     "conditions": "at V*, the drain at the output's mid level",
+     "role": "the pair and the bias source"
+    },
+    {
+     "name": "gamma_n",
+     "symbol": "\\gamma_n",
+     "unit": "",
+     "meaning": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m",
+     "conditions": "white drain-current noise in saturation",
+     "role": "the tail and the bias source"
+    },
+    {
+     "name": "a_v0",
+     "symbol": "A_{v0}",
+     "unit": "V/V",
+     "meaning": "the intrinsic gain g_m r_o = g_m / g_ds",
+     "conditions": "g_m r_o at V*, the drain at the output's mid level",
+     "role": "every device"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the bias of the sources, and the pair's at balance",
+     "role": "every device"
+    },
+    {
+     "name": "v_max",
+     "symbol": "V_{max}",
+     "unit": "V",
+     "meaning": "the most voltage a device's terminals may hold for its rated lifetime",
+     "conditions": "the rating of the device whose drain is the output",
+     "role": "the pair, or its cascode"
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "R_bt",
+     "trade": "a smaller one discharges the node faster and takes more of the tail, whose drains then load the node more"
+    }
+   ],
+   "relations": [
+    {
+     "key": "voltage_swing",
+     "kind": "loading",
+     "lhs": "D",
+     "rhs": "V_hi - V_lo + r_s * I_m",
+     "latex": "D = V_{hi} - V_{lo} + r_s I_m",
+     "meaning": "the laser's own V(I) at its two levels, and the package's drop",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "tail",
+     "kind": "system_to_circuit",
+     "lhs": "I_T",
+     "rhs": "I_m + D * G",
+     "latex": "I_T = I_m + D G",
+     "meaning": "the laser's share and what the conductance takes as the output swings by D",
+     "implemented_by": "CurrentSteeringLaserDriver.from_response",
+     "note": "G holds the devices' own share, which follows the tail: the class solves the two together."
+    },
+    {
+     "key": "bias_source",
+     "kind": "system_to_circuit",
+     "lhs": "I_B",
+     "rhs": "I_b - I_T / 2",
+     "latex": "I_B = I_b - \\frac{I_T}{2}",
+     "meaning": "the tail brings half of itself on average; past I_T = 2 I_b the class lets the termination feed the rest",
+     "implemented_by": "CurrentSteeringLaserDriver.bias_source_a",
+     "note": ""
+    },
+    {
+     "key": "supply",
+     "kind": "system_to_circuit",
+     "lhs": "V_S",
+     "rhs": "V_hi + r_s * (I_b + I_m / 2) + (1 + sqrt(2)) * v_star",
+     "latex": "V_S = V_{hi} + r_s \\left(I_b + \\frac{I_m}{2}\\right) + \\left(1 + \\sqrt{2}\\right) V^{*}",
+     "meaning": "in the bright level the laser drops the most; the tail's V* and the steered device's sqrt(2) V* stand under it, and a cascode's V* in the class",
+     "implemented_by": "CurrentSteeringLaserDriver.supply_v",
+     "note": ""
+    },
+    {
+     "key": "conductance",
+     "kind": "loading",
+     "lhs": "G",
+     "rhs": "1 / R_bt + 2 / (a_v0 * v_star) * (I_T / (2 * (1 + a_v0 + sqrt(2))) + I_B)",
+     "latex": "G = \\frac{1}{R_{bt}} + \\frac{2}{A_{v0} V^{*}} \\left(\\frac{I_T}{2 \\left(1 + A_{v0} + \\sqrt{2}\\right)} + I_B\\right)",
+     "meaning": "a source's r_o is a_v0 V* / (2 I); the steered device stacks on the tail's",
+     "implemented_by": "CurrentSteeringLaserDriver.conductance_s",
+     "note": ""
+    },
+    {
+     "key": "drains",
+     "kind": "loading",
+     "lhs": "C_o",
+     "rhs": "rho_dd / omega_T * (I_T + 2 * I_B) / v_star",
+     "latex": "C_o = \\frac{\\frac{\\rho_{dd}}{\\omega_T} \\left(I_T + 2 I_B\\right)}{V^{*}}",
+     "meaning": "the pair's device, sized for the tail at balance, and the bias source's",
+     "implemented_by": "CurrentSteeringLaserDriver.c_port_f",
+     "note": ""
+    },
+    {
+     "key": "driver_node",
+     "kind": "loading",
+     "lhs": "C_1",
+     "rhs": "C_o + C_p",
+     "latex": "C_1 = C_o + C_p",
+     "meaning": "the devices and the pad",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "modulation",
+     "kind": "circuit_to_system",
+     "lhs": "I_m",
+     "rhs": "I_T - D * G",
+     "latex": "I_m = I_T - D G",
+     "meaning": "the tail less what the conductance takes",
+     "implemented_by": "CurrentSteeringLaserDriver.response_given",
+     "note": ""
+    },
+    {
+     "key": "first_moment",
+     "kind": "circuit_to_system",
+     "lhs": "tau_1",
+     "rhs": "(C_1 * (r_s + R_d) + C_2 * R_d * (1 + G * r_s) + G * L_s) / (1 + G * (r_s + R_d))",
+     "latex": "\\tau_1 = \\frac{C_1 \\left(r_s + R_d\\right) + C_2 R_d \\left(1 + G r_s\\right) + G L_s}{1 + G \\left(r_s + R_d\\right)}",
+     "meaning": "each capacitance through the resistance it sees and the inductance over the loop's: with G = 0 the laser's own R_d discharges them all",
+     "implemented_by": "CurrentSteeringLaserDriver.tau_s",
+     "note": ""
+    },
+    {
+     "key": "edge",
+     "kind": "timing",
+     "lhs": "t_e",
+     "rhs": "log(4) * tau_1",
+     "latex": "t_e = \\ln\\left(4\\right) \\tau_1",
+     "meaning": "a single pole's edge; the pre-driver's time constant adds to tau_1 in the class",
+     "implemented_by": "LaserDriverCircuit.edge_s",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "S_n",
+     "rhs": "4 * k_B * T * (gamma_n * 2 * (I_T + I_B) / v_star + 1 / R_bt)",
+     "latex": "S_n = 4 k_B T \\left(\\frac{\\gamma_n \\cdot 2 \\left(I_T + I_B\\right)}{V^{*}} + \\frac{1}{R_{bt}}\\right)",
+     "meaning": "the tail's and the bias source's channels and the termination, with the tail through the laser",
+     "implemented_by": "CurrentSteeringLaserDriver.noise_a2_per_hz",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P_o",
+     "rhs": "V_S * I_b + V_D * I_T / 2",
+     "latex": "P_o = V_S I_b + \\frac{V_D I_T}{2}",
+     "meaning": "the laser's mean current from its supply, half the tail from the dummy's",
+     "implemented_by": "CurrentSteeringLaserDriver.power_w",
+     "note": ""
+    }
+   ],
+   "limits": [
+    {
+     "key": "tail_past_the_bias",
+     "condition": "I_m + D * G > 2 * I_b",
+     "latex": "I_m + D G > 2 I_b",
+     "reason": "the tail brings more than the laser's bias on average, and with no termination nothing takes the rest",
+     "implemented_by": ""
+    },
+    {
+     "key": "past_rated_voltage",
+     "condition": "V_hi - V_lo + r_s * I_m + (1 + sqrt(2)) * v_star > v_max",
+     "latex": "V_{hi} - V_{lo} + r_s I_m + \\left(1 + \\sqrt{2}\\right) V^{*} > V_{max}",
+     "reason": "in the dim level the off device holds the floor and the whole swing",
+     "implemented_by": ""
+    }
+   ],
+   "approximations": [
+    "No cascode: the class adds one, or two that share the swing, whichever takes the least power, with their drains, headroom, inner node and share of the output resistance.",
+    "The termination's direct current is 0: it returns to the output's mean level.",
+    "Settled levels are exact from V(I); the speed is that of the laser's slope at its bias."
+   ],
+   "findings": [
+    "The bias source was first given what the laser's curved V(I) adds at the port about its bias; its current is nominal at the output's mean level, and Kirchhoff's law at the output showed it counted twice."
+   ],
+   "references": [
+    {
+     "citation": "J. Proesel, C. Schow, A. Rylyakov, \"25Gb/s 3.6pJ/b and 15Gb/s 1.37pJ/b VCSEL-Based Optical Links in 90nm CMOS\", ISSCC, 2012",
+     "locator": "figure 24.5.1: a pair steering 8 mA between the laser and a dummy, a 55 ohm termination with a coil",
+     "library_id": "ecen721_2012_25gbps_vcsel_link_proesel_isscc"
+    },
+    {
+     "citation": "S. Palermo, \"VCSEL TX\", ECEN 721 Optical Interconnects Circuits and Systems, lecture 8, Texas A&M University",
+     "locator": "current-mode and voltage-mode VCSEL drivers",
+     "library_id": "ecen721_lecture8_ee721_vcsel_tx"
+    }
+   ],
+   "composite": false,
+   "choose": "A swing that does not hang on the laser's resistance, and a laser of a low one; for a slow edge where the resistance is high and no termination helps, a dummy leg's current, and a supply above the laser's highest voltage by its devices' headroom."
+  },
+  {
+   "key": "driver.laser_push_pull",
+   "name": "Push-pull laser driver",
+   "family": "driver",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.laser_driver_circuit.PushPullLaserDriver",
+   "summary": "A CMOS stage drives the laser's cathode between ground and its own rail; a slow loop holds the laser's far supply where the mean current is its bias. The laser's whole current goes through the stage in both levels, so the devices are sized by what they carry at the voltage they are left, not by a resistance.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.laser_driver.draw_laser_push_pull",
+   "small_signal": "A voltage source behind one resistance, the mean of what each half shows at its own level, with the output devices' drains, then the package's r and L, then the laser: R_d with C_2 across. It holds within a few percent of the swing where the pull-down could give twice the bright current as an edge starts.",
+   "system_parameters": [
+    {
+     "name": "I_m",
+     "symbol": "I_m",
+     "unit": "A",
+     "meaning": "the laser's modulation current, peak to peak, settled"
+    },
+    {
+     "name": "I_b",
+     "symbol": "I_b",
+     "unit": "A",
+     "meaning": "its bias, the mean"
+    },
+    {
+     "name": "V_lo",
+     "symbol": "V_{lo}",
+     "unit": "V",
+     "meaning": "the laser's voltage at I_b - I_m / 2, from its own V(I)"
+    },
+    {
+     "name": "V_hi",
+     "symbol": "V_{hi}",
+     "unit": "V",
+     "meaning": "and at I_b + I_m / 2"
+    },
+    {
+     "name": "R_d",
+     "symbol": "R_d",
+     "unit": "ohm",
+     "meaning": "the loading: the laser's dV/dI at its bias"
+    },
+    {
+     "name": "C_2",
+     "symbol": "C_2",
+     "unit": "F",
+     "meaning": "the loading: the laser's capacitance and the package's at its end"
+    },
+    {
+     "name": "C_p",
+     "symbol": "C_p",
+     "unit": "F",
+     "meaning": "the loading: the driver's pad"
+    },
+    {
+     "name": "r_s",
+     "symbol": "r_s",
+     "unit": "ohm",
+     "meaning": "the loading: the package's series resistance"
+    },
+    {
+     "name": "L_s",
+     "symbol": "L_s",
+     "unit": "H",
+     "meaning": "the loading: the package's series inductance"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "V_x",
+     "symbol": "V_x",
+     "unit": "V",
+     "meaning": "the output in the bright level, over ground (not drawn)"
+    },
+    {
+     "name": "V_y",
+     "symbol": "V_y",
+     "unit": "V",
+     "meaning": "the output in the dim level, over the rail (not drawn)"
+    },
+    {
+     "name": "V_sw",
+     "symbol": "V_{sw}",
+     "unit": "V",
+     "meaning": "the stage's rail"
+    },
+    {
+     "name": "W_n",
+     "symbol": "W_n",
+     "unit": "m",
+     "meaning": "the pull-down's width"
+    },
+    {
+     "name": "W_p",
+     "symbol": "W_p",
+     "unit": "m",
+     "meaning": "the pull-up's width"
+    },
+    {
+     "name": "V_S",
+     "symbol": "V_S",
+     "unit": "V",
+     "meaning": "the laser's lifted supply"
+    }
+   ],
+   "derived": [
+    {
+     "name": "D",
+     "symbol": "D",
+     "unit": "V",
+     "meaning": "the voltage swing the laser and the package ask at the output"
+    },
+    {
+     "name": "C_o",
+     "symbol": "C_o",
+     "unit": "F",
+     "meaning": "the driver's own capacitance at its output"
+    },
+    {
+     "name": "C_1",
+     "symbol": "C_1",
+     "unit": "F",
+     "meaning": "the capacitance at the driver's end"
+    },
+    {
+     "name": "tau_1",
+     "symbol": "\\tau_1",
+     "unit": "s",
+     "meaning": "the first moment of the laser's current after a step of the port's source"
+    },
+    {
+     "name": "t_e",
+     "symbol": "t_e",
+     "unit": "s",
+     "meaning": "its 20 to 80 % edge, by one pole of that time constant"
+    },
+    {
+     "name": "S_n",
+     "symbol": "S_n",
+     "unit": "A^2/Hz",
+     "meaning": "the noise as a current at the output, the light bright"
+    },
+    {
+     "name": "P_o",
+     "symbol": "P_o",
+     "unit": "W",
+     "meaning": "the power from the output stage's supplies, the laser's with it"
+    },
+    {
+     "name": "E_v",
+     "symbol": "E_v",
+     "unit": "V",
+     "meaning": "the overdrive at which velocity saturation halves the mobility, solved from r_sw_w's saturated current"
+    },
+    {
+     "name": "I_x",
+     "symbol": "I_x",
+     "unit": "A",
+     "meaning": "what the pull-down sinks at V_x"
+    },
+    {
+     "name": "R_x",
+     "symbol": "R_x",
+     "unit": "ohm",
+     "meaning": "the pull-down's dV/dI at the bright level"
+    },
+    {
+     "name": "R_y",
+     "symbol": "R_y",
+     "unit": "ohm",
+     "meaning": "the pull-up's dV/dI at the dim level"
+    },
+    {
+     "name": "R_out",
+     "symbol": "R_{out}",
+     "unit": "ohm",
+     "meaning": "the port's resistance"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "r_on_w",
+     "symbol": "R_{on} W",
+     "unit": "ohm m",
+     "meaning": "a switch's on-resistance times its width",
+     "conditions": "in triode near V_DS = 0, the gate at v_dd, n and p averaged",
+     "role": "both devices"
+    },
+    {
+     "name": "a_v0",
+     "symbol": "A_{v0}",
+     "unit": "V/V",
+     "meaning": "the intrinsic gain g_m r_o = g_m / g_ds",
+     "conditions": "g_m r_o at V*",
+     "role": "both devices"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the bias a_v0 is read at",
+     "role": "both devices"
+    },
+    {
+     "name": "c_d_per_w",
+     "symbol": "C_d/W",
+     "unit": "F/m",
+     "meaning": "a switch's drain capacitance per width (its junction and overlap)",
+     "conditions": "the drain's junction and overlap at mid-swing",
+     "role": "both devices"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the supply r_on_w is quoted at, and the gate drive",
+     "role": "both devices"
+    },
+    {
+     "name": "v_th",
+     "symbol": "V_{TH}",
+     "unit": "V",
+     "meaning": "the threshold voltage",
+     "conditions": "the threshold magnitude",
+     "role": "both devices"
+    },
+    {
+     "name": "v_max",
+     "symbol": "V_{max}",
+     "unit": "V",
+     "meaning": "the most voltage a device's terminals may hold for its rated lifetime",
+     "conditions": "the rating of the devices",
+     "role": "both devices"
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "V_x",
+     "trade": "a lower one saves the laser's supply and asks for a wider pull-down, whose gate then costs more energy than the supply saves"
+    },
+    {
+     "name": "V_y",
+     "trade": "a higher one means a narrower pull-up and a lower rail; past a diode's drop its body conducts"
+    }
+   ],
+   "relations": [
+    {
+     "key": "voltage_swing",
+     "kind": "loading",
+     "lhs": "D",
+     "rhs": "V_hi - V_lo + r_s * I_m",
+     "latex": "D = V_{hi} - V_{lo} + r_s I_m",
+     "meaning": "the laser's own V(I) at its two levels, and the package's drop",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "supply",
+     "kind": "system_to_circuit",
+     "lhs": "V_S",
+     "rhs": "V_hi + r_s * (I_b + I_m / 2) + V_x",
+     "latex": "V_S = V_{hi} + r_s \\left(I_b + \\frac{I_m}{2}\\right) + V_x",
+     "meaning": "where the loop settles: the bright level's current through all of it to ground",
+     "implemented_by": "PushPullLaserDriver.supply_v",
+     "note": ""
+    },
+    {
+     "key": "rail",
+     "kind": "system_to_circuit",
+     "lhs": "V_sw",
+     "rhs": "V_x + D - V_y",
+     "latex": "V_{sw} = V_x + D - V_y",
+     "meaning": "the dim level's current flows into the rail, so the output stands above it",
+     "implemented_by": "PushPullLaserDriver.rail_v",
+     "note": ""
+    },
+    {
+     "key": "pull_down",
+     "kind": "system_to_circuit",
+     "lhs": "W_n",
+     "rhs": "(I_b + I_m / 2) / ((v_dd - v_th - V_x / 2) * V_x / (1 + V_x / E_v) * (1 + 2 * V_x / (a_v0 * v_star)) / (r_on_w * (v_dd - v_th)))",
+     "latex": "W_n = \\frac{I_b + \\frac{I_m}{2}}{\\frac{\\frac{\\left(V_{DD} - V_{TH} - \\frac{V_x}{2}\\right) V_x}{1 + \\frac{V_x}{E_v}} \\left(1 + \\frac{2 V_x}{A_{v0} V^{*}}\\right)}{R_{on} W \\left(V_{DD} - V_{TH}\\right)}}",
+     "meaning": "the bright level's current at V_x, in triode",
+     "implemented_by": "PushPullLaserDriver.from_response",
+     "note": ""
+    },
+    {
+     "key": "pull_up",
+     "kind": "system_to_circuit",
+     "lhs": "W_p",
+     "rhs": "(I_b - I_m / 2) / ((V_x + D - v_th - V_y / 2) * V_y / (1 + V_y / E_v) * (1 + 2 * V_y / (a_v0 * v_star)) / (r_on_w * (v_dd - v_th)))",
+     "latex": "W_p = \\frac{I_b - \\frac{I_m}{2}}{\\frac{\\frac{\\left(V_x + D - V_{TH} - \\frac{V_y}{2}\\right) V_y}{1 + \\frac{V_y}{E_v}} \\left(1 + \\frac{2 V_y}{A_{v0} V^{*}}\\right)}{R_{on} W \\left(V_{DD} - V_{TH}\\right)}}",
+     "meaning": "the dim level's current into the rail: the output is the device's source, its gate at ground",
+     "implemented_by": "PushPullLaserDriver.from_response",
+     "note": ""
+    },
+    {
+     "key": "bright_current",
+     "kind": "circuit_to_system",
+     "lhs": "I_x",
+     "rhs": "W_n * ((v_dd - v_th - V_x / 2) * V_x / (1 + V_x / E_v) * (1 + 2 * V_x / (a_v0 * v_star)) / (r_on_w * (v_dd - v_th)))",
+     "latex": "I_x = W_n \\frac{\\frac{\\left(V_{DD} - V_{TH} - \\frac{V_x}{2}\\right) V_x}{1 + \\frac{V_x}{E_v}} \\left(1 + \\frac{2 V_x}{A_{v0} V^{*}}\\right)}{R_{on} W \\left(V_{DD} - V_{TH}\\right)}",
+     "meaning": "what the width carries: the bright level",
+     "implemented_by": "SwitchLaw.density",
+     "note": ""
+    },
+    {
+     "key": "bright_resistance",
+     "kind": "loading",
+     "lhs": "R_x",
+     "rhs": "1 / ((I_b + I_m / 2) * ((v_dd - v_th - V_x) / ((v_dd - v_th - V_x / 2) * V_x) - 1 / (E_v + V_x) + 2 / (a_v0 * v_star + 2 * V_x)))",
+     "latex": "R_x = \\frac{1}{\\left(I_b + \\frac{I_m}{2}\\right) \\left(\\frac{V_{DD} - V_{TH} - V_x}{\\left(V_{DD} - V_{TH} - \\frac{V_x}{2}\\right) V_x} - \\frac{1}{E_v + V_x} + \\frac{2}{A_{v0} V^{*} + 2 V_x}\\right)}",
+     "meaning": "the triode current's slope",
+     "implemented_by": "PushPullLaserDriver.r_levels_ohm",
+     "note": ""
+    },
+    {
+     "key": "dim_resistance",
+     "kind": "loading",
+     "lhs": "R_y",
+     "rhs": "1 / ((I_b - I_m / 2) * ((V_x + D - v_th) / ((V_x + D - v_th - V_y / 2) * V_y) - 1 / (E_v + V_y) + 2 / (a_v0 * v_star + 2 * V_y)))",
+     "latex": "R_y = \\frac{1}{\\left(I_b - \\frac{I_m}{2}\\right) \\left(\\frac{V_x + D - V_{TH}}{\\left(V_x + D - V_{TH} - \\frac{V_y}{2}\\right) V_y} - \\frac{1}{E_v + V_y} + \\frac{2}{A_{v0} V^{*} + 2 V_y}\\right)}",
+     "meaning": "the same, its gate drive moving with the output",
+     "implemented_by": "PushPullLaserDriver.r_levels_ohm",
+     "note": ""
+    },
+    {
+     "key": "port_resistance",
+     "kind": "loading",
+     "lhs": "R_out",
+     "rhs": "(R_x + R_y) / 2",
+     "latex": "R_{out} = \\frac{R_x + R_y}{2}",
+     "meaning": "one resistance for both levels",
+     "implemented_by": "PushPullLaserDriver.r_out_ohm",
+     "note": ""
+    },
+    {
+     "key": "drains",
+     "kind": "loading",
+     "lhs": "C_o",
+     "rhs": "c_d_per_w * (W_n + W_p)",
+     "latex": "C_o = C_d/W \\left(W_n + W_p\\right)",
+     "meaning": "both devices' drains",
+     "implemented_by": "PushPullLaserDriver.c_port_f",
+     "note": ""
+    },
+    {
+     "key": "driver_node",
+     "kind": "loading",
+     "lhs": "C_1",
+     "rhs": "C_o + C_p",
+     "latex": "C_1 = C_o + C_p",
+     "meaning": "the devices and the pad",
+     "implemented_by": "",
+     "note": ""
+    },
+    {
+     "key": "first_moment",
+     "kind": "circuit_to_system",
+     "lhs": "tau_1",
+     "rhs": "(C_1 * R_out * (r_s + R_d) + C_2 * R_d * (r_s + R_out) + L_s) / (R_out + r_s + R_d)",
+     "latex": "\\tau_1 = \\frac{C_1 R_{out} \\left(r_s + R_d\\right) + C_2 R_d \\left(r_s + R_{out}\\right) + L_s}{R_{out} + r_s + R_d}",
+     "meaning": "each capacitance through the resistance it sees and the inductance over the loop's",
+     "implemented_by": "PushPullLaserDriver.tau_s",
+     "note": ""
+    },
+    {
+     "key": "edge",
+     "kind": "timing",
+     "lhs": "t_e",
+     "rhs": "log(4) * tau_1",
+     "latex": "t_e = \\ln\\left(4\\right) \\tau_1",
+     "meaning": "a single pole's edge; the pre-driver's time constant adds to tau_1 in the class",
+     "implemented_by": "LaserDriverCircuit.edge_s",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "S_n",
+     "rhs": "4 * k_B * T / R_x",
+     "latex": "S_n = \\frac{4 k_B T}{R_x}",
+     "meaning": "the pull-down's in the bright level, a resistance",
+     "implemented_by": "PushPullLaserDriver.noise_a2_per_hz",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P_o",
+     "rhs": "V_S * I_b",
+     "latex": "P_o = V_S I_b",
+     "meaning": "all of the laser's current comes from the lifted supply; the dim level's goes into the rail, V_sw (I_b / 2 - I_m / 4) of it",
+     "implemented_by": "PushPullLaserDriver.power_w",
+     "note": ""
+    }
+   ],
+   "limits": [
+    {
+     "key": "laser_asks_more_than_the_devices_hold",
+     "condition": "V_hi - V_lo + r_s * I_m >= v_max",
+     "latex": "V_{hi} - V_{lo} + r_s I_m \\geq V_{max}",
+     "reason": "the laser's own voltage swing reaches the rating: nothing is left for the pull-down",
+     "implemented_by": ""
+    },
+    {
+     "key": "past_rated_voltage",
+     "condition": "V_x + D > v_max",
+     "latex": "V_x + D > V_{max}",
+     "reason": "the off pull-down holds the output's dim level",
+     "implemented_by": ""
+    }
+   ],
+   "approximations": [
+    "An inverter; the class goes on to a switch and a cascode a half where the swing is past one device, by the same law.",
+    "Both devices in triode at their levels, one law for n and p.",
+    "The loop that holds the lifted supply is ideal, and the rail sinks what flows into it."
+   ],
+   "findings": [
+    "The stage was first sized by its devices' resistance near no voltage: an 8.6 um pull-down for 6.7 mA, of which a transistor-level transient found 4.5 mA to be the most it sinks there. Its eye, 65 % by the linear port, was all but closed."
+   ],
+   "references": [
+    {
+     "citation": "S. Palermo, \"VCSEL TX\", ECEN 721 Optical Interconnects Circuits and Systems, lecture 8, Texas A&M University",
+     "locator": "current-mode and voltage-mode VCSEL drivers",
+     "library_id": "ecen721_lecture8_ee721_vcsel_tx"
+    },
+    {
+     "citation": "J. Proesel, C. Schow, A. Rylyakov, \"25Gb/s 3.6pJ/b and 15Gb/s 1.37pJ/b VCSEL-Based Optical Links in 90nm CMOS\", ISSCC, 2012",
+     "locator": "figure 24.5.1: a pair steering 8 mA between the laser and a dummy, a 55 ohm termination with a coil",
+     "library_id": "ecen721_2012_25gbps_vcsel_link_proesel_isscc"
+    }
+   ],
+   "composite": false,
+   "choose": "The least power, near half of a terminated steering stage's, for an eye close to its, where the laser's voltage swing fits within what the devices hold; for a rail that must sink current and an output that is a resistance only near its levels."
+  },
+  {
+   "key": "summer.resistive",
+   "name": "Resistively loaded current summer",
+   "family": "summer",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.summer_circuit.ResistiveSummer",
+   "summary": "A DFE's summing node: a cursor pair and one hard-steered pair per tap share a resistive load a side. The time constant, the taps' full scale and the load set R_D and every current; the pairs' own drains set a time constant no current can beat.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.summer.draw_resistive_summer",
+   "small_signal": "Each side of the node R_D in parallel with C = C_L + one drain of every pair. The cursor pair drives g_m v_in / 2 into each side; a tap's pair, steered hard, passes its tail current to one side. Noise: each R_D, each cursor device's channel, and each tap's tail source whole on the side it drives.",
+   "system_parameters": [
+    {
+     "name": "tau",
+     "symbol": "\\tau",
+     "unit": "s",
+     "meaning": "the node's time constant, which settles the feedback"
+    },
+    {
+     "name": "G",
+     "symbol": "G",
+     "unit": "V/V",
+     "meaning": "the cursor path's gain, 1 in a DFE block"
+    },
+    {
+     "name": "B",
+     "symbol": "B",
+     "unit": "V",
+     "meaning": "the taps' full scales at the node, their sum, differential"
+    },
+    {
+     "name": "b",
+     "symbol": "b",
+     "unit": "V",
+     "meaning": "the taps as applied at the node, the sum of their sizes, differential"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: each side's capacitance that is not the summer's own (the samplers' inputs, the wiring)"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "g_m",
+     "symbol": "g_m",
+     "unit": "S",
+     "meaning": "each cursor device's transconductance at balance"
+    },
+    {
+     "name": "R_D",
+     "symbol": "R_D",
+     "unit": "ohm",
+     "meaning": "each side's load"
+    },
+    {
+     "name": "I_T",
+     "symbol": "I_T",
+     "unit": "A",
+     "meaning": "the cursor pair's tail current"
+    },
+    {
+     "name": "I_1",
+     "symbol": "I_1",
+     "unit": "A",
+     "meaning": "a tap's full-scale tail current, tap 1's drawn"
+    }
+   ],
+   "derived": [
+    {
+     "name": "B_1",
+     "symbol": "B_1",
+     "unit": "V",
+     "meaning": "tap 1's full scale at the node, differential"
+    },
+    {
+     "name": "Vs_tap",
+     "symbol": "V^*_{tap}",
+     "unit": "V",
+     "meaning": "the taps' pairs' V* at balance, half the full-scale current in each device, which sizes them"
+    },
+    {
+     "name": "Vs_tail",
+     "symbol": "V^*_{tail}",
+     "unit": "V",
+     "meaning": "the taps' tail sources' V*"
+    },
+    {
+     "name": "C",
+     "symbol": "C",
+     "unit": "F",
+     "meaning": "each side's whole capacitance"
+    },
+    {
+     "name": "C_in",
+     "symbol": "C_{in}",
+     "unit": "F",
+     "meaning": "each cursor gate's load"
+    },
+    {
+     "name": "sigma_n",
+     "symbol": "\\sigma_n",
+     "unit": "V",
+     "meaning": "the noise at the slicer, differential rms"
+    },
+    {
+     "name": "V_low",
+     "symbol": "V_{low}",
+     "unit": "V",
+     "meaning": "the lowest output, every current on one side"
+    },
+    {
+     "name": "V_1dB",
+     "symbol": "V_{1dB}",
+     "unit": "V",
+     "meaning": "the input at which the cursor pair's gain is 1 dB down"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the power with the taps applied"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "omega_T",
+     "symbol": "\\omega_T",
+     "unit": "rad/s",
+     "meaning": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi)",
+     "conditions": "small-signal, at the pairs' V* and channel length",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_dd",
+     "symbol": "\\rho_{dd}",
+     "unit": "",
+     "meaning": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio",
+     "conditions": "at the pairs' V*, the drain at the node's common mode",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_gd",
+     "symbol": "\\rho_{gd}",
+     "unit": "",
+     "meaning": "C_gd / C_gg, the gate-drain (Miller) part of the gate capacitance",
+     "conditions": "at the cursor pair's V*, the drain at the node's common mode",
+     "role": "the cursor pair"
+    },
+    {
+     "name": "gamma_n",
+     "symbol": "\\gamma_n",
+     "unit": "",
+     "meaning": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m",
+     "conditions": "the white drain-current noise in saturation at each device's V*",
+     "role": "the cursor pair, the taps' tails"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the cursor pair's bias, I_T / g_m",
+     "role": "the cursor pair"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the summer's supply",
+     "role": ""
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "v_star",
+     "trade": "a larger V* keeps the cursor pair linear over the signal and the ISI not yet removed, for more current and less headroom"
+    },
+    {
+     "name": "Vs_tap",
+     "trade": "a larger V* makes the taps' pairs smaller, so less self-loading, and asks a larger swing of the latch that steers them"
+    },
+    {
+     "name": "Vs_tail",
+     "trade": "a larger V* lowers the taps' tail noise and takes headroom"
+    }
+   ],
+   "relations": [
+    {
+     "key": "load_resistor",
+     "kind": "system_to_circuit",
+     "lhs": "R_D",
+     "rhs": "(tau - rho_dd / omega_T * (G + B / Vs_tap)) / C_L",
+     "latex": "R_D = \\frac{\\tau - \\frac{\\rho_{dd}}{\\omega_T} \\left(G + \\frac{B}{V^*_{tap}}\\right)}{C_L}",
+     "meaning": "what the settling leaves after the summer's own drains, over the external load",
+     "implemented_by": "ResistiveSummer.from_response",
+     "note": ""
+    },
+    {
+     "key": "transconductance",
+     "kind": "system_to_circuit",
+     "lhs": "g_m",
+     "rhs": "G / R_D",
+     "latex": "g_m = \\frac{G}{R_D}",
+     "meaning": "the cursor pair from the gain",
+     "implemented_by": "ResistiveSummer.from_response",
+     "note": ""
+    },
+    {
+     "key": "tap_current",
+     "kind": "system_to_circuit",
+     "lhs": "I_1",
+     "rhs": "B_1 / R_D",
+     "latex": "I_1 = \\frac{B_1}{R_D}",
+     "meaning": "tap 1's tail from its full scale, all of it on one side",
+     "implemented_by": "ResistiveSummer.from_response",
+     "note": ""
+    },
+    {
+     "key": "tail",
+     "kind": "system_to_circuit",
+     "lhs": "I_T",
+     "rhs": "g_m * v_star",
+     "latex": "I_T = g_m V^{*}",
+     "meaning": "the cursor pair's tail at its V*",
+     "implemented_by": "ResistiveSummer.power_w",
+     "note": ""
+    },
+    {
+     "key": "node_capacitance",
+     "kind": "loading",
+     "lhs": "C",
+     "rhs": "C_L + rho_dd / omega_T * (g_m + B / (R_D * Vs_tap))",
+     "latex": "C = C_L + \\frac{\\rho_{dd}}{\\omega_T} \\left(g_m + \\frac{B}{R_D V^*_{tap}}\\right)",
+     "meaning": "the external load, the cursor pair's drain and every tap's pair's, each pair sized at its full scale",
+     "implemented_by": "ResistiveSummer.node_c_f",
+     "note": ""
+    },
+    {
+     "key": "input_capacitance",
+     "kind": "loading",
+     "lhs": "C_in",
+     "rhs": "g_m / omega_T * (1 + rho_gd * G)",
+     "latex": "C_{in} = \\frac{g_m}{\\omega_T} \\left(1 + \\rho_{gd} G\\right)",
+     "meaning": "C_gs and the Miller-multiplied C_gd",
+     "implemented_by": "ResistiveSummer.input_load_f",
+     "note": ""
+    },
+    {
+     "key": "settling",
+     "kind": "circuit_to_system",
+     "lhs": "tau",
+     "rhs": "R_D * C",
+     "latex": "\\tau = R_D C",
+     "meaning": "the node's pole",
+     "implemented_by": "ResistiveSummer.response",
+     "note": ""
+    },
+    {
+     "key": "gain",
+     "kind": "circuit_to_system",
+     "lhs": "G",
+     "rhs": "g_m * R_D",
+     "latex": "G = g_m R_D",
+     "meaning": "the cursor path's gain",
+     "implemented_by": "ResistiveSummer.gain",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "sigma_n",
+     "rhs": "sqrt(2 * k_B * T / C * (1 + gamma_n * G + gamma_n * b / Vs_tail))",
+     "latex": "\\sigma_n = \\sqrt{\\frac{2 k_B T}{C} \\left(1 + \\gamma_n G + \\frac{\\gamma_n b}{V^*_{tail}}\\right)}",
+     "meaning": "the loads, the cursor pair and the taps' tails (2 b / (V*_tail R_D) their transconductance), each through the node's pole",
+     "implemented_by": "linkelf.core.noise.devices.summer_circuit_noise_v2",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "v_dd * (I_T + b / R_D)",
+     "latex": "P = V_{DD} \\left(I_T + \\frac{b}{R_D}\\right)",
+     "meaning": "the tails, each always on",
+     "implemented_by": "ResistiveSummer.power_w",
+     "note": ""
+    },
+    {
+     "key": "one_db",
+     "kind": "large_signal",
+     "lhs": "V_1dB",
+     "rhs": "2 * v_star * sqrt(1 - 10 ** (-1 / 10))",
+     "latex": "V_{1dB} = 2 V^{*} \\sqrt{1 - 10^{\\frac{-1}{10}}}",
+     "meaning": "a square-law pair's gain, sqrt(1 - (x / V*)^2 / 4) of its small-signal gain, 1 dB down",
+     "implemented_by": "ResistiveSummer.cursor_law",
+     "note": "The pair sees the whole sample, the ISI the DFE removes after it included."
+    },
+    {
+     "key": "lowest_output",
+     "kind": "large_signal",
+     "lhs": "V_low",
+     "rhs": "v_dd - G * v_star - B",
+     "latex": "V_{low} = V_{DD} - G V^{*} - B",
+     "meaning": "every current on one side, below the supply",
+     "implemented_by": "ResistiveSummer.from_response",
+     "note": ""
+    }
+   ],
+   "limits": [
+    {
+     "key": "self_loading",
+     "condition": "rho_dd / omega_T * (G + B / Vs_tap) >= tau",
+     "latex": "\\frac{\\rho_{dd}}{\\omega_T} \\left(G + \\frac{B}{V^*_{tap}}\\right) \\geq \\tau",
+     "reason": "the summer's own drains are slower than the settling asked: more current brings larger devices in proportion",
+     "implemented_by": "ResistiveSummer.from_response"
+    },
+    {
+     "key": "no_headroom",
+     "condition": "v_dd - G * v_star - B < Vs_tail",
+     "latex": "V_{DD} - G V^{*} - B < V^*_{tail}",
+     "reason": "every current on one side takes the node below what the tail sources need to stay in saturation",
+     "implemented_by": "ResistiveSummer.from_response"
+    }
+   ],
+   "approximations": [
+    "The devices' output resistance is left out, and each pair's capacitance is read at balance, whatever it is steered to.",
+    "The input is a held sample, settled when the slicer decides.",
+    "The noise is drawn white from UI to UI: a resistive summer's is correlated by exp(-T / tau), 0.25 % at six time constants a UI.",
+    "The cursor pair's noise is read at balance: 4 % more noise power at a signal of V*, by the square law.",
+    "The latch that steers the taps, its clock-to-Q and its finite swing are not part of the entry (the latch entries)."
+   ],
+   "findings": [],
+   "references": [
+    {
+     "citation": "C. Thakkar, \"Design of Multi-Gb/s Multi-Coefficient Mixed-Signal Equalizers\", UC Berkeley technical report UCB/EECS-2014-189, 2014",
+     "locator": "Eqs. 2.1 to 2.12 (pp. 30-33), the resistively loaded summer and its self-loading limit; Eqs. 3.1 to 3.16 (pp. 51-60), the current-integrating summer",
+     "library_id": "thakkar2014"
+    },
+    {
+     "citation": "Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178",
+     "locator": "Eqs. 4.2 to 4.4 (p. 81) and p. 83: a DFE's summer as a stage built from its response, its load and its own drains",
+     "library_id": "ucb_eecs_2016_178"
+    }
+   ],
+   "composite": false,
+   "choose": "The simple summer: it settles through its own time constant, so the feedback's residue and its noise follow from it, and it needs no clock."
+  },
+  {
+   "key": "summer.integrating",
+   "name": "Current-integrating summer",
+   "family": "summer",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.summer_circuit.IntegratingSummer",
+   "summary": "The same pairs with no load resistor: the node is reset to the supply, then their currents integrate on its capacitance over a window. For the same load it takes a fraction of a resistive summer's current, and its noise is higher.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.summer.draw_integrating_summer",
+   "small_signal": "Each side a capacitance C = (1 + k_reset)(C_L + one drain of every pair), reset, then charged by the pairs' currents for W: an ampere of differential current gives W / C. Noise: the reset's k T / C a side, each cursor device's channel and each tap's tail source, integrated over W.",
+   "system_parameters": [
+    {
+     "name": "W_int",
+     "symbol": "W",
+     "unit": "s",
+     "meaning": "the window it integrates over"
+    },
+    {
+     "name": "G",
+     "symbol": "G",
+     "unit": "V/V",
+     "meaning": "the cursor path's gain, 1 in a DFE block"
+    },
+    {
+     "name": "B",
+     "symbol": "B",
+     "unit": "V",
+     "meaning": "the taps' full scales at the node, their sum, differential"
+    },
+    {
+     "name": "b",
+     "symbol": "b",
+     "unit": "V",
+     "meaning": "the taps as applied at the node, the sum of their sizes, differential"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: each side's capacitance that is not the summer's own (the samplers' inputs, the wiring)"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "g_m",
+     "symbol": "g_m",
+     "unit": "S",
+     "meaning": "each cursor device's transconductance at balance"
+    },
+    {
+     "name": "I_T",
+     "symbol": "I_T",
+     "unit": "A",
+     "meaning": "the cursor pair's tail current"
+    },
+    {
+     "name": "I_1",
+     "symbol": "I_1",
+     "unit": "A",
+     "meaning": "a tap's full-scale tail current, tap 1's drawn"
+    },
+    {
+     "name": "k_reset",
+     "symbol": "k_{reset}",
+     "unit": "",
+     "meaning": "the reset switches' capacitance over the rest of the node's (not drawn)"
+    }
+   ],
+   "derived": [
+    {
+     "name": "B_1",
+     "symbol": "B_1",
+     "unit": "V",
+     "meaning": "tap 1's full scale at the node, differential"
+    },
+    {
+     "name": "Vs_tap",
+     "symbol": "V^*_{tap}",
+     "unit": "V",
+     "meaning": "the taps' pairs' V* at balance, half the full-scale current in each device, which sizes them"
+    },
+    {
+     "name": "Vs_tail",
+     "symbol": "V^*_{tail}",
+     "unit": "V",
+     "meaning": "the taps' tail sources' V*"
+    },
+    {
+     "name": "C",
+     "symbol": "C",
+     "unit": "F",
+     "meaning": "each side's whole capacitance"
+    },
+    {
+     "name": "C_in",
+     "symbol": "C_{in}",
+     "unit": "F",
+     "meaning": "each cursor gate's load"
+    },
+    {
+     "name": "sigma_n",
+     "symbol": "\\sigma_n",
+     "unit": "V",
+     "meaning": "the noise at the slicer, differential rms"
+    },
+    {
+     "name": "V_low",
+     "symbol": "V_{low}",
+     "unit": "V",
+     "meaning": "the lowest output, every current on one side"
+    },
+    {
+     "name": "V_1dB",
+     "symbol": "V_{1dB}",
+     "unit": "V",
+     "meaning": "the input at which the cursor pair's gain is 1 dB down"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the power with the taps applied"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "omega_T",
+     "symbol": "\\omega_T",
+     "unit": "rad/s",
+     "meaning": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi)",
+     "conditions": "small-signal, at the pairs' V* and channel length",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_dd",
+     "symbol": "\\rho_{dd}",
+     "unit": "",
+     "meaning": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio",
+     "conditions": "at the pairs' V*, the drain at the node's common mode",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_gd",
+     "symbol": "\\rho_{gd}",
+     "unit": "",
+     "meaning": "C_gd / C_gg, the gate-drain (Miller) part of the gate capacitance",
+     "conditions": "at the cursor pair's V*, the drain at the node's common mode",
+     "role": "the cursor pair"
+    },
+    {
+     "name": "gamma_n",
+     "symbol": "\\gamma_n",
+     "unit": "",
+     "meaning": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m",
+     "conditions": "the white drain-current noise in saturation at each device's V*",
+     "role": "the cursor pair, the taps' tails"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the cursor pair's bias, I_T / g_m",
+     "role": "the cursor pair"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the summer's supply",
+     "role": ""
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "v_star",
+     "trade": "a larger V* keeps the cursor pair linear over the signal and the ISI not yet removed, for more current and less headroom"
+    },
+    {
+     "name": "Vs_tap",
+     "trade": "a larger V* makes the taps' pairs smaller, so less self-loading, and asks a larger swing of the latch that steers them"
+    },
+    {
+     "name": "Vs_tail",
+     "trade": "a larger V* lowers the taps' tail noise and takes headroom"
+    }
+   ],
+   "relations": [
+    {
+     "key": "node_from_response",
+     "kind": "system_to_circuit",
+     "lhs": "C",
+     "rhs": "(1 + k_reset) * C_L / (1 - (1 + k_reset) * rho_dd / (omega_T * W_int) * (G + B / Vs_tap))",
+     "latex": "C = \\frac{\\left(1 + k_{reset}\\right) C_L}{1 - \\frac{\\left(1 + k_{reset}\\right) \\rho_{dd}}{\\omega_T W} \\left(G + \\frac{B}{V^*_{tap}}\\right)}",
+     "meaning": "each side's capacitance with the drains the gain and the taps ask for",
+     "implemented_by": "IntegratingSummer.from_response",
+     "note": ""
+    },
+    {
+     "key": "transconductance",
+     "kind": "system_to_circuit",
+     "lhs": "g_m",
+     "rhs": "G * C / W_int",
+     "latex": "g_m = \\frac{G C}{W}",
+     "meaning": "the cursor pair from the gain",
+     "implemented_by": "IntegratingSummer.from_response",
+     "note": ""
+    },
+    {
+     "key": "tap_current",
+     "kind": "system_to_circuit",
+     "lhs": "I_1",
+     "rhs": "B_1 * C / W_int",
+     "latex": "I_1 = \\frac{B_1 C}{W}",
+     "meaning": "tap 1's tail from its full scale over the whole window",
+     "implemented_by": "IntegratingSummer.from_response",
+     "note": ""
+    },
+    {
+     "key": "tail",
+     "kind": "system_to_circuit",
+     "lhs": "I_T",
+     "rhs": "g_m * v_star",
+     "latex": "I_T = g_m V^{*}",
+     "meaning": "the cursor pair's tail at its V*",
+     "implemented_by": "IntegratingSummer.power_w",
+     "note": ""
+    },
+    {
+     "key": "node_capacitance",
+     "kind": "loading",
+     "lhs": "C",
+     "rhs": "(1 + k_reset) * (C_L + rho_dd / omega_T * (g_m + B * C / (W_int * Vs_tap)))",
+     "latex": "C = \\left(1 + k_{reset}\\right) \\left(C_L + \\frac{\\rho_{dd}}{\\omega_T} \\left(g_m + \\frac{B C}{W V^*_{tap}}\\right)\\right)",
+     "meaning": "the external load, every pair's drain and the reset switch",
+     "implemented_by": "IntegratingSummer.node_c_f",
+     "note": ""
+    },
+    {
+     "key": "input_capacitance",
+     "kind": "loading",
+     "lhs": "C_in",
+     "rhs": "g_m / omega_T * (1 + rho_gd * G)",
+     "latex": "C_{in} = \\frac{g_m}{\\omega_T} \\left(1 + \\rho_{gd} G\\right)",
+     "meaning": "C_gs and the Miller-multiplied C_gd",
+     "implemented_by": "IntegratingSummer.input_load_f",
+     "note": ""
+    },
+    {
+     "key": "gain",
+     "kind": "circuit_to_system",
+     "lhs": "G",
+     "rhs": "g_m * W_int / C",
+     "latex": "G = \\frac{g_m W}{C}",
+     "meaning": "the cursor path's gain over the whole window",
+     "implemented_by": "IntegratingSummer.gain",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "sigma_n",
+     "rhs": "sqrt(2 * k_B * T / C * (1 + 2 * gamma_n * G + 2 * gamma_n * b / Vs_tail))",
+     "latex": "\\sigma_n = \\sqrt{\\frac{2 k_B T}{C} \\left(1 + 2 \\gamma_n G + \\frac{2 \\gamma_n b}{V^*_{tail}}\\right)}",
+     "meaning": "the reset, the cursor pair and the taps' tails, white currents integrated over the window",
+     "implemented_by": "linkelf.core.noise.devices.summer_circuit_noise_v2",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "v_dd * (I_T + b * C / W_int)",
+     "latex": "P = V_{DD} \\left(I_T + \\frac{b C}{W}\\right)",
+     "meaning": "the tails, each taken as always on",
+     "implemented_by": "IntegratingSummer.power_w",
+     "note": "An upper bound where the tails are gated during the reset; the reset's clock is not counted."
+    },
+    {
+     "key": "one_db",
+     "kind": "large_signal",
+     "lhs": "V_1dB",
+     "rhs": "2 * v_star * sqrt(1 - 10 ** (-1 / 10))",
+     "latex": "V_{1dB} = 2 V^{*} \\sqrt{1 - 10^{\\frac{-1}{10}}}",
+     "meaning": "a square-law pair's gain, sqrt(1 - (x / V*)^2 / 4) of its small-signal gain, 1 dB down",
+     "implemented_by": "IntegratingSummer.cursor_law",
+     "note": "The pair sees the whole sample, the ISI the DFE removes after it included."
+    },
+    {
+     "key": "lowest_output",
+     "kind": "large_signal",
+     "lhs": "V_low",
+     "rhs": "v_dd - G * v_star - B",
+     "latex": "V_{low} = V_{DD} - G V^{*} - B",
+     "meaning": "every current on one side, below the supply",
+     "implemented_by": "IntegratingSummer.from_response",
+     "note": ""
+    }
+   ],
+   "limits": [
+    {
+     "key": "self_loading",
+     "condition": "(1 + k_reset) * rho_dd / omega_T * (G + B / Vs_tap) >= W_int",
+     "latex": "\\frac{\\left(1 + k_{reset}\\right) \\rho_{dd}}{\\omega_T} \\left(G + \\frac{B}{V^*_{tap}}\\right) \\geq W",
+     "reason": "the summer's own drains take more charge than the window gives: more current brings larger devices in proportion",
+     "implemented_by": "IntegratingSummer.from_response"
+    },
+    {
+     "key": "no_headroom",
+     "condition": "v_dd - G * v_star - B < Vs_tail",
+     "latex": "V_{DD} - G V^{*} - B < V^*_{tail}",
+     "reason": "every current on one side takes the node below what the tail sources need to stay in saturation",
+     "implemented_by": "IntegratingSummer.from_response"
+    }
+   ],
+   "approximations": [
+    "The devices' output resistance is left out, and each pair's capacitance is read at balance, whatever it is steered to.",
+    "The input is a held sample, settled when the slicer decides.",
+    "The reset takes no time: a window of 1 UI needs interleaved summers, of which one is counted.",
+    "The input is held through the window: a moving input is averaged over it, a loss at high frequency that is not modelled.",
+    "The cursor pair's noise is read at balance: 4 % more noise power at a signal of V*, by the square law.",
+    "The latch that steers the taps, its clock-to-Q and its finite swing are not part of the entry (the latch entries)."
+   ],
+   "findings": [],
+   "references": [
+    {
+     "citation": "C. Thakkar, \"Design of Multi-Gb/s Multi-Coefficient Mixed-Signal Equalizers\", UC Berkeley technical report UCB/EECS-2014-189, 2014",
+     "locator": "Eqs. 2.1 to 2.12 (pp. 30-33), the resistively loaded summer and its self-loading limit; Eqs. 3.1 to 3.16 (pp. 51-60), the current-integrating summer",
+     "library_id": "thakkar2014"
+    },
+    {
+     "citation": "Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178",
+     "locator": "Eqs. 4.2 to 4.4 (p. 81) and p. 83: a DFE's summer as a stage built from its response, its load and its own drains",
+     "library_id": "ucb_eecs_2016_178"
+    }
+   ],
+   "composite": false,
+   "choose": "Less current for the same gain and range where its window is longer than the settling summer's time constant by more than its reset switches take (three times less at half a UI against a sixth); for more noise, a clock and a reset each UI, so a half-rate or slower receiver."
+  },
+  {
+   "key": "interpolator.current_summing",
+   "name": "Current-summing quadrature interpolator",
+   "family": "interpolator",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.interpolator_circuit.CurrentSummingInterpolator",
+   "summary": "Four differential pairs on the clocks at 0, 90, 180 and 270 degrees share one load; their tails are the weights that set the output's phase. Linear weights are easy to make and miss the phase by up to 4.07 degrees of the clock; sinusoidal ones do not, and hold the amplitude.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.interpolator.draw_current_summing",
+   "small_signal": "Pairs inside their linear range: each a transconductance in proportion to its tail, on the load R_D in parallel with C a side, C the external load and one drain of every pair. The output is a_I times one clock and a_Q times the other, through one pole.",
+   "system_parameters": [
+    {
+     "name": "tau",
+     "symbol": "\\tau",
+     "unit": "s",
+     "meaning": "the output's time constant"
+    },
+    {
+     "name": "V_sw",
+     "symbol": "V_{sw}",
+     "unit": "V",
+     "meaning": "the output's differential amplitude with one clock at its full weight"
+    },
+    {
+     "name": "f_clk",
+     "symbol": "f_{clk}",
+     "unit": "Hz",
+     "meaning": "the clocks' frequency"
+    },
+    {
+     "name": "x_q",
+     "symbol": "x",
+     "unit": "",
+     "meaning": "the way through a quadrant, 0 to 1"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: each side's capacitance that is not the interpolator's own"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "R_D",
+     "symbol": "R_D",
+     "unit": "ohm",
+     "meaning": "each side's load"
+    },
+    {
+     "name": "I_T",
+     "symbol": "I_T",
+     "unit": "A",
+     "meaning": "a tail at its full weight, which sizes its pair"
+    },
+    {
+     "name": "g_m",
+     "symbol": "g_m",
+     "unit": "S",
+     "meaning": "a pair's device's transconductance at its full tail"
+    }
+   ],
+   "derived": [
+    {
+     "name": "k_1",
+     "symbol": "k_1",
+     "unit": "",
+     "meaning": "the fundamental of a pair's current at its full tail over that tail"
+    },
+    {
+     "name": "a_I",
+     "symbol": "|a_I|",
+     "unit": "",
+     "meaning": "the weight on the nearer clock"
+    },
+    {
+     "name": "a_Q",
+     "symbol": "|a_Q|",
+     "unit": "",
+     "meaning": "the weight on the later clock"
+    },
+    {
+     "name": "phi",
+     "symbol": "\\phi",
+     "unit": "rad",
+     "meaning": "the output's phase past the nearer clock"
+    },
+    {
+     "name": "A_o",
+     "symbol": "A",
+     "unit": "V",
+     "meaning": "the output's amplitude at the code"
+    },
+    {
+     "name": "C",
+     "symbol": "C",
+     "unit": "F",
+     "meaning": "each side's whole capacitance"
+    },
+    {
+     "name": "sigma_n",
+     "symbol": "\\sigma_n",
+     "unit": "V",
+     "meaning": "the output's noise, differential rms, pairs inside their range"
+    },
+    {
+     "name": "sigma_t",
+     "symbol": "\\sigma_t",
+     "unit": "s",
+     "meaning": "the rms jitter that noise leaves at the crossing"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the power with the two tails of the quadrant on"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "omega_T",
+     "symbol": "\\omega_T",
+     "unit": "rad/s",
+     "meaning": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi)",
+     "conditions": "small-signal, at the pairs' V* and channel length",
+     "role": "the pairs"
+    },
+    {
+     "name": "rho_dd",
+     "symbol": "\\rho_{dd}",
+     "unit": "",
+     "meaning": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio",
+     "conditions": "at the pairs' V*, the drain at the output's common mode",
+     "role": "the pairs"
+    },
+    {
+     "name": "gamma_n",
+     "symbol": "\\gamma_n",
+     "unit": "",
+     "meaning": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m",
+     "conditions": "the white drain-current noise in saturation at each device's V*",
+     "role": "the pairs, the tails"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the pairs' bias at the full tail, I_T / g_m",
+     "role": "the pairs"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the interpolator's supply",
+     "role": ""
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "tau",
+     "trade": "a slower output takes out more of the harmonics of pairs driven past V*, for more current at the same swing"
+    },
+    {
+     "name": "v_star",
+     "trade": "a larger V* takes a larger clock before the pairs switch, smaller devices, and headroom"
+    }
+   ],
+   "relations": [
+    {
+     "key": "linear_near",
+     "kind": "circuit_to_system",
+     "lhs": "a_I",
+     "rhs": "1 - x_q",
+     "latex": "|a_I| = 1 - x",
+     "meaning": "linear weights: the nearer clock's (sinusoidal: cos(x pi / 2))",
+     "implemented_by": "linkelf.core.signal.analog.interpolator_circuit.summing_weights",
+     "note": ""
+    },
+    {
+     "key": "linear_far",
+     "kind": "circuit_to_system",
+     "lhs": "a_Q",
+     "rhs": "x_q",
+     "latex": "|a_Q| = x",
+     "meaning": "linear weights: the later clock's (sinusoidal: sin(x pi / 2))",
+     "implemented_by": "linkelf.core.signal.analog.interpolator_circuit.summing_weights",
+     "note": ""
+    },
+    {
+     "key": "phase",
+     "kind": "circuit_to_system",
+     "lhs": "phi",
+     "rhs": "atan(a_Q / a_I)",
+     "latex": "\\phi = \\tan^{-1}\\left(\\frac{|a_Q|}{|a_I|}\\right)",
+     "meaning": "the angle of the two weights: x pi / 2 with sinusoidal ones; with linear ones off by up to 4.07 degrees, at x = 0.24 and 0.76",
+     "implemented_by": "CurrentSummingInterpolator.phases_turn",
+     "note": "Pairs inside their linear range. Driven past V* their currents carry harmonics and, by the square law, a weight that goes from sqrt(I) to I with the drive: the class solves the waveform."
+    },
+    {
+     "key": "amplitude",
+     "kind": "circuit_to_system",
+     "lhs": "A_o",
+     "rhs": "V_sw * sqrt(a_I ** 2 + a_Q ** 2)",
+     "latex": "A = V_{sw} \\sqrt{{|a_I|}^{2} + {|a_Q|}^{2}}",
+     "meaning": "the amplitude: V_sw / sqrt(2) midway with linear weights",
+     "implemented_by": "CurrentSummingInterpolator.amplitude_v",
+     "note": ""
+    },
+    {
+     "key": "tail",
+     "kind": "system_to_circuit",
+     "lhs": "I_T",
+     "rhs": "V_sw * sqrt(1 + (2 * pi * f_clk * tau) ** 2) / (k_1 * R_D)",
+     "latex": "I_T = \\frac{V_{sw} \\sqrt{1 + \\left(2 \\pi f_{clk} \\tau\\right)^{2}}}{k_1 R_D}",
+     "meaning": "the tail whose fundamental gives the swing through the output's pole",
+     "implemented_by": "CurrentSummingInterpolator.from_response",
+     "note": ""
+    },
+    {
+     "key": "load",
+     "kind": "system_to_circuit",
+     "lhs": "R_D",
+     "rhs": "(tau - 4 * rho_dd / omega_T * V_sw * sqrt(1 + (2 * pi * f_clk * tau) ** 2) / (k_1 * v_star)) / C_L",
+     "latex": "R_D = \\frac{\\tau - \\frac{\\frac{4 \\rho_{dd}}{\\omega_T} V_{sw} \\sqrt{1 + \\left(2 \\pi f_{clk} \\tau\\right)^{2}}}{k_1 V^{*}}}{C_L}",
+     "meaning": "what the time constant leaves after the four pairs' own drains, over the external load",
+     "implemented_by": "CurrentSummingInterpolator.from_response",
+     "note": ""
+    },
+    {
+     "key": "transconductance",
+     "kind": "system_to_circuit",
+     "lhs": "g_m",
+     "rhs": "I_T / v_star",
+     "latex": "g_m = \\frac{I_T}{V^{*}}",
+     "meaning": "each device at its full tail",
+     "implemented_by": "CurrentSummingInterpolator.node_c_f",
+     "note": ""
+    },
+    {
+     "key": "node_capacitance",
+     "kind": "loading",
+     "lhs": "C",
+     "rhs": "C_L + 4 * rho_dd * g_m / omega_T",
+     "latex": "C = C_L + \\frac{4 \\rho_{dd} g_m}{\\omega_T}",
+     "meaning": "the external load and one drain of each of the four pairs",
+     "implemented_by": "CurrentSummingInterpolator.node_c_f",
+     "note": ""
+    },
+    {
+     "key": "settling",
+     "kind": "circuit_to_system",
+     "lhs": "tau",
+     "rhs": "R_D * C",
+     "latex": "\\tau = R_D C",
+     "meaning": "the output's pole",
+     "implemented_by": "CurrentSummingInterpolator.tau_s",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "sigma_n",
+     "rhs": "sqrt(2 * k_B * T / C * (1 + gamma_n * g_m * R_D * (a_I + a_Q)))",
+     "latex": "\\sigma_n = \\sqrt{\\frac{2 k_B T}{C} \\left(1 + \\gamma_n g_m R_D \\left(|a_I| + |a_Q|\\right)\\right)}",
+     "meaning": "the loads and the two pairs at balance, through the pole",
+     "implemented_by": "CurrentSummingInterpolator.noise_rms_v",
+     "note": "Pairs inside their range whose g_m goes as their tail. Steered, a pair's own noise falls and its tail's comes through: the class averages both over the clock."
+    },
+    {
+     "key": "jitter",
+     "kind": "noise",
+     "lhs": "sigma_t",
+     "rhs": "sigma_n / (2 * pi * f_clk * A_o)",
+     "latex": "\\sigma_t = \\frac{\\sigma_n}{2 \\pi f_{clk} A}",
+     "meaning": "the noise over a sinusoid's slope at its crossing",
+     "implemented_by": "CurrentSummingInterpolator.jitter_rms_s",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "v_dd * I_T * (a_I + a_Q)",
+     "latex": "P = V_{DD} I_T \\left(|a_I| + |a_Q|\\right)",
+     "meaning": "the two tails that are on; 2 I_T with all four always on",
+     "implemented_by": "CurrentSummingInterpolator.power_w",
+     "note": ""
+    }
+   ],
+   "limits": [
+    {
+     "key": "self_loading",
+     "condition": "4 * rho_dd / omega_T * V_sw * sqrt(1 + (2 * pi * f_clk * tau) ** 2) / (k_1 * v_star) >= tau",
+     "latex": "\\frac{\\frac{4 \\rho_{dd}}{\\omega_T} V_{sw} \\sqrt{1 + \\left(2 \\pi f_{clk} \\tau\\right)^{2}}}{k_1 V^{*}} \\geq \\tau",
+     "reason": "the four pairs' own drains are slower than the time constant asked: more current brings larger pairs in proportion",
+     "implemented_by": "CurrentSummingInterpolator.from_response"
+    }
+   ],
+   "approximations": [
+    "The equations hold for pairs inside their linear range; the class solves any drive, period by period.",
+    "The class also refuses an output with no headroom: the most either side carries, read off the solved currents, against a tail's V* and the pair's steered device over it.",
+    "The clocks are sinusoids a quarter period apart, with no error of their own.",
+    "The output's crossing alone is asked of the buffer after it, which limits the amplitude."
+   ],
+   "findings": [
+    "How hard the clocks drive the pairs matters as much as the weights. A pair of one width driven gently has a g_m that goes as the square root of its tail. With only the quadrant's two tails on, that bends the phase toward the quadrant's middle: sinusoidal weights then miss by up to 12.8 degrees, and near V*, on a node of 0.2 of a period, linear ones are the straighter (0.90 steps of 128 against 1.84), their own error bending the other way. With all four pairs always on, a weight is a difference of two pairs, the bend is mostly gone and sinusoidal weights are the straighter (0.20 against 1.60), at twice the current. Well past V* the pairs switch and the clocks' harmonics bend either."
+   ],
+   "references": [
+    {
+     "citation": "R. Kreienkamp, U. Langmann, C. Zimmermann, T. Aoyama and H. Siedhoff, \"A 10-Gb/s CMOS Clock and Data Recovery Circuit With an Analog Phase Interpolator\", IEEE Journal of Solid-State Circuits, vol. 40, no. 3, pp. 736-743, 2005",
+     "locator": "section III, Eqs. 1 to 3, Figs. 3 and 4: four pairs on one load, the circular and the triangular weights",
+     "library_id": "kreienkamp2005_jssc"
+    },
+    {
+     "citation": "S. Palermo, \"CDRs\", lecture 18 of ECEN 689, High-Speed Links Circuits and Systems, Texas A&M University, 2011",
+     "locator": "slides 30 to 36: sinusoidal and linear weights, tail-current and voltage-mode summation",
+     "library_id": ""
+    },
+    {
+     "citation": "E. J. Arenas et al., \"A 128 Steps Phase Interpolator Implementation using Coarse and Fine Control Technique\", Research Square preprint rs-4871170, 2024",
+     "locator": "Eqs. 1 to 6, Table 1, Fig. 5: the linear code's nonlinearity at 128 codes and a corrected code's",
+     "library_id": "arenas2024_rs"
+    }
+   ],
+   "composite": false,
+   "choose": "Clocks of a small swing and a static supply current; its linearity rests on the weights and on how hard the clocks drive the pairs, and it needs four quadrature phases and a buffer back to full swing."
+  },
+  {
+   "key": "interpolator.cmos_inverter",
+   "name": "CMOS inverter interpolator",
+   "family": "interpolator",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.interpolator_circuit.CmosInterpolator",
+   "summary": "Inverter segments of two neighbouring clock phases drive one node: the share on the later phase moves the crossing between them. Its linearity is set by the phases' spacing over the node's time constant and by the clocks' own edges.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.interpolator.draw_cmos_inverters",
+   "small_signal": "A segment is a switch of resistance to a rail, so every code shows one resistance R and a source between the two clocks: tau dv/dt + v = (1 - alpha) A(t) + alpha A(t - dt), tau = R C, C the external load and both sides' n and p drains.",
+   "system_parameters": [
+    {
+     "name": "tau",
+     "symbol": "\\tau",
+     "unit": "s",
+     "meaning": "the output's time constant"
+    },
+    {
+     "name": "dt_s",
+     "symbol": "\\Delta t",
+     "unit": "s",
+     "meaning": "the spacing of the two clock phases"
+    },
+    {
+     "name": "alpha",
+     "symbol": "\\alpha",
+     "unit": "",
+     "meaning": "the share of the segments on the later phase, 0 to 1"
+    },
+    {
+     "name": "f_clk",
+     "symbol": "f_{clk}",
+     "unit": "Hz",
+     "meaning": "the clocks' frequency"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: the output's capacitance that is not the interpolator's own"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "R",
+     "symbol": "R",
+     "unit": "ohm",
+     "meaning": "the output's resistance, every segment that is on together (not drawn: the switches' own)"
+    },
+    {
+     "name": "W",
+     "symbol": "W",
+     "unit": "m",
+     "meaning": "each switch's width, one side's segments together"
+    }
+   ],
+   "derived": [
+    {
+     "name": "t_x",
+     "symbol": "t_x",
+     "unit": "s",
+     "meaning": "the crossing of mid-rail after the earlier edge, both edges past"
+    },
+    {
+     "name": "S_x",
+     "symbol": "S_x",
+     "unit": "V/s",
+     "meaning": "the slope at that crossing"
+    },
+    {
+     "name": "C",
+     "symbol": "C",
+     "unit": "F",
+     "meaning": "the output's whole capacitance"
+    },
+    {
+     "name": "C_in",
+     "symbol": "C_{in}",
+     "unit": "F",
+     "meaning": "one side's gates, all its segments on"
+    },
+    {
+     "name": "sigma_n",
+     "symbol": "\\sigma_n",
+     "unit": "V",
+     "meaning": "the output's rms noise"
+    },
+    {
+     "name": "sigma_t",
+     "symbol": "\\sigma_t",
+     "unit": "s",
+     "meaning": "the rms jitter that noise leaves at the crossing"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the power at a code that takes one clock alone"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "r_sw_w",
+     "symbol": "R_{sw} W",
+     "unit": "ohm m",
+     "meaning": "a switch's effective switching resistance times its width: the mean of V/I while it pulls its node from the rail to mid-swing, (3/4) V_DD / I_dsat to first order",
+     "conditions": "the switches' switching resistance, the mean of V/I while one pulls the node to mid-rail, n and p averaged",
+     "role": "the segments"
+    },
+    {
+     "name": "c_d_per_w",
+     "symbol": "C_d/W",
+     "unit": "F/m",
+     "meaning": "a switch's drain capacitance per width (its junction and overlap)",
+     "conditions": "the switches' drain junction and overlap at mid-swing",
+     "role": "the segments"
+    },
+    {
+     "name": "c_g_per_w",
+     "symbol": "C_g/W",
+     "unit": "F/m",
+     "meaning": "a logic gate's input capacitance per width",
+     "conditions": "the switches' gates at the supply",
+     "role": "the segments"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the interpolator's supply, its output's swing",
+     "role": ""
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "tau",
+     "trade": "a slower node blends the two edges into a straighter phase, and crosses with less slope, so more jitter; past half a period's worth it no longer settles"
+    },
+    {
+     "name": "dt_s",
+     "trade": "a closer spacing is straighter and needs more clock phases"
+    }
+   ],
+   "relations": [
+    {
+     "key": "crossing",
+     "kind": "circuit_to_system",
+     "lhs": "t_x",
+     "rhs": "tau * log(2 * (1 - alpha + alpha * exp(dt_s / tau)))",
+     "latex": "t_x = \\tau \\ln\\left(2 \\left(1 - \\alpha + \\alpha e^{\\frac{\\Delta t}{\\tau}}\\right)\\right)",
+     "meaning": "the two exponentials' sum at mid-rail, for steps, from a settled rail",
+     "implemented_by": "CmosInterpolator.phases_turn",
+     "note": "Where the crossing is past the later edge. Before it, t = -tau ln(1 - 1 / (2 (1 - alpha))). The class solves the periodic clocks, ramped or not, exactly."
+    },
+    {
+     "key": "slope",
+     "kind": "circuit_to_system",
+     "lhs": "S_x",
+     "rhs": "v_dd / (2 * tau)",
+     "latex": "S_x = \\frac{V_{DD}}{2 \\tau}",
+     "meaning": "the node still half the supply from its rail, over tau",
+     "implemented_by": "CmosInterpolator.slope_v_per_s",
+     "note": "Past both edges."
+    },
+    {
+     "key": "resistance",
+     "kind": "system_to_circuit",
+     "lhs": "R",
+     "rhs": "(tau - 4 * r_sw_w * c_d_per_w) / C_L",
+     "latex": "R = \\frac{\\tau - 4 R_{sw} W C_d/W}{C_L}",
+     "meaning": "what the time constant leaves after the switches' own drains, over the external load",
+     "implemented_by": "CmosInterpolator.from_response",
+     "note": ""
+    },
+    {
+     "key": "width",
+     "kind": "system_to_circuit",
+     "lhs": "W",
+     "rhs": "r_sw_w / R",
+     "latex": "W = \\frac{R_{sw} W}{R}",
+     "meaning": "each kind of switch on each side: either side can take every segment",
+     "implemented_by": "CmosInterpolator.width_m",
+     "note": ""
+    },
+    {
+     "key": "node_capacitance",
+     "kind": "loading",
+     "lhs": "C",
+     "rhs": "C_L + 4 * c_d_per_w * W",
+     "latex": "C = C_L + 4 C_d/W W",
+     "meaning": "the external load and both sides' n and p drains",
+     "implemented_by": "CmosInterpolator.node_c_f",
+     "note": ""
+    },
+    {
+     "key": "input_capacitance",
+     "kind": "loading",
+     "lhs": "C_in",
+     "rhs": "2 * c_g_per_w * W",
+     "latex": "C_{in} = 2 C_g/W W",
+     "meaning": "one side's n and p gates",
+     "implemented_by": "CmosInterpolator.input_load_f",
+     "note": ""
+    },
+    {
+     "key": "settling",
+     "kind": "circuit_to_system",
+     "lhs": "tau",
+     "rhs": "R * C",
+     "latex": "\\tau = R C",
+     "meaning": "the output's pole",
+     "implemented_by": "CmosInterpolator.tau_s",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "sigma_n",
+     "rhs": "sqrt(k_B * T / C)",
+     "latex": "\\sigma_n = \\sqrt{\\frac{k_B T}{C}}",
+     "meaning": "one resistance on the node",
+     "implemented_by": "CmosInterpolator.noise_rms_v",
+     "note": ""
+    },
+    {
+     "key": "jitter",
+     "kind": "noise",
+     "lhs": "sigma_t",
+     "rhs": "sigma_n / S_x",
+     "latex": "\\sigma_t = \\frac{\\sigma_n}{S_x}",
+     "meaning": "the noise over the slope at the crossing",
+     "implemented_by": "CmosInterpolator.jitter_rms_s",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "C * v_dd ** 2 * f_clk",
+     "latex": "P = C {V_{DD}}^{2} f_{clk}",
+     "meaning": "the node's charge once a period",
+     "implemented_by": "CmosInterpolator.power_w",
+     "note": "A node that settles, alpha 0. Between, the two sides fight while they disagree: the class adds it."
+    }
+   ],
+   "limits": [
+    {
+     "key": "self_loading",
+     "condition": "4 * r_sw_w * c_d_per_w >= tau",
+     "latex": "4 R_{sw} W C_d/W \\geq \\tau",
+     "reason": "the switches' own drains are slower than the time constant asked, at any width",
+     "implemented_by": "CmosInterpolator.from_response"
+    }
+   ],
+   "approximations": [
+    "Switch level: a segment is one resistance to a rail over the whole swing, n and p alike.",
+    "The closed forms take steps and a node that settles in half a period; the class takes ramps and the last edge's memory.",
+    "The clocks are evenly spaced, with no error of their own."
+   ],
+   "findings": [
+    "Weinlader's Eq. 3.2, as printed, multiplies the current's ramp by the step's exponential; the node's response to a ramp is their convolution, (t - tau (1 - e^(-t / tau))) / t_r while it ramps, which the class uses. The conclusion drawn from it, that edges as slow as twice the spacing straighten the phase, holds."
+   ],
+   "references": [
+    {
+     "citation": "D. K. Weinlader, \"Precision CMOS Receivers for VLSI Testing Applications\", PhD dissertation, Stanford University, 2001",
+     "locator": "section 3.1 and appendix A, Eq. 3.1, Figs. A.2 to A.6: two buffers on one node, their crossing and its linearity against the spacing over the time constant",
+     "library_id": "weinlader_thesis"
+    },
+    {
+     "citation": "S. Palermo, \"CDRs\", lecture 18 of ECEN 689, High-Speed Links Circuits and Systems, Texas A&M University, 2011",
+     "locator": "slides 30 to 36: sinusoidal and linear weights, tail-current and voltage-mode summation",
+     "library_id": ""
+    }
+   ],
+   "composite": false,
+   "choose": "Full-swing clocks in and out and no static bias, so its power goes with the rate; its linearity rests on closely spaced phases and slow edges, and its supply's noise reaches the phase (not modelled)."
+  },
+  {
+   "key": "rx_ffe.lc_line",
+   "name": "Receive FFE on a line of coils",
+   "family": "rx_ffe",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.rx_ffe_circuit.LcLineFfe",
+   "summary": "A tapped line of constant-k sections, series coils and shunt capacitances ended in the line's impedance, with a differential pair per tap on one resistive load: the pairs' gates are part of the line's capacitance, and their tails set the weights.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.rx_ffe.draw_lc_line",
+   "small_signal": "A ladder of n sections a cell between two matches, the taps' voltages along it; each tap's pair a transconductance onto R_D in parallel with C_S a side. One side of a differential circuit is drawn, one device of each pair.",
+   "system_parameters": [
+    {
+     "name": "D",
+     "symbol": "D",
+     "unit": "s",
+     "meaning": "a cell's delay toward DC, every cell alike here"
+    },
+    {
+     "name": "tau_s",
+     "symbol": "\\tau_s",
+     "unit": "s",
+     "meaning": "the summer's time constant"
+    },
+    {
+     "name": "B",
+     "symbol": "B",
+     "unit": "",
+     "meaning": "the taps' largest weights, their sum"
+    },
+    {
+     "name": "B_1",
+     "symbol": "B_1",
+     "unit": "",
+     "meaning": "the main tap's largest weight"
+    },
+    {
+     "name": "b",
+     "symbol": "b",
+     "unit": "",
+     "meaning": "the weights applied, the sum of their sizes"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: each side's capacitance that is not the summer's own"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "Z_0",
+     "symbol": "Z_0",
+     "unit": "ohm",
+     "meaning": "the line's impedance a side and its end's, a design choice"
+    },
+    {
+     "name": "n",
+     "symbol": "n",
+     "unit": "",
+     "meaning": "the sections of a cell (not drawn as a value: two are drawn)"
+    },
+    {
+     "name": "L",
+     "symbol": "L",
+     "unit": "H",
+     "meaning": "each section's coil"
+    },
+    {
+     "name": "C",
+     "symbol": "C",
+     "unit": "F",
+     "meaning": "each section's shunt capacitance, the taps' gates in it"
+    },
+    {
+     "name": "R_D",
+     "symbol": "R_D",
+     "unit": "ohm",
+     "meaning": "each side's load of the summer"
+    },
+    {
+     "name": "g_m",
+     "symbol": "g_m",
+     "unit": "S",
+     "meaning": "the main tap's pair, each device at its largest weight"
+    },
+    {
+     "name": "I_T",
+     "symbol": "I_T",
+     "unit": "A",
+     "meaning": "its tail there"
+    }
+   ],
+   "derived": [
+    {
+     "name": "C_g",
+     "symbol": "C_g",
+     "unit": "F",
+     "meaning": "each side of the main tap's pair's gate"
+    },
+    {
+     "name": "C_S",
+     "symbol": "C_S",
+     "unit": "F",
+     "meaning": "each side of the summer, its own drains in it"
+    },
+    {
+     "name": "sigma_n",
+     "symbol": "\\sigma_n",
+     "unit": "V",
+     "meaning": "the summer's own noise at its output, differential rms"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the summer's power at the weights applied, by slices"
+    },
+    {
+     "name": "Vs_tail",
+     "symbol": "V^*_{tail}",
+     "unit": "V",
+     "meaning": "the V* a tail source needs"
+    },
+    {
+     "name": "f_c",
+     "symbol": "f_c",
+     "unit": "Hz",
+     "meaning": "the frequency the sections stop at"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "omega_T",
+     "symbol": "\\omega_T",
+     "unit": "rad/s",
+     "meaning": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi)",
+     "conditions": "small-signal, at the pairs' V* and channel length",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_dd",
+     "symbol": "\\rho_{dd}",
+     "unit": "",
+     "meaning": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio",
+     "conditions": "at the pairs' V*, the drain at the node's common mode",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_gd",
+     "symbol": "\\rho_{gd}",
+     "unit": "",
+     "meaning": "C_gd / C_gg, the gate-drain (Miller) part of the gate capacitance",
+     "conditions": "at the pairs' V*, the drain at the node's common mode",
+     "role": "every pair"
+    },
+    {
+     "name": "gamma_n",
+     "symbol": "\\gamma_n",
+     "unit": "",
+     "meaning": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m",
+     "conditions": "the white drain-current noise in saturation at each device's V*",
+     "role": "every pair"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the pairs' bias, I / g_m at balance",
+     "role": "every pair"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the supply",
+     "role": ""
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "Z_0",
+     "trade": "a lower impedance absorbs larger gates and asks more of the stage before the line"
+    },
+    {
+     "name": "n",
+     "trade": "more sections raise the stop frequency, for more and smaller coils"
+    },
+    {
+     "name": "v_star",
+     "trade": "a larger V* keeps every pair linear over the whole signal, which each sees before the sum, for more current and less headroom"
+    }
+   ],
+   "relations": [
+    {
+     "key": "coil",
+     "kind": "system_to_circuit",
+     "lhs": "L",
+     "rhs": "Z_0 * D / n",
+     "latex": "L = \\frac{Z_0 D}{n}",
+     "meaning": "a section's share of the delay, at the line's impedance",
+     "implemented_by": "LcLineFfe.coil_h",
+     "note": ""
+    },
+    {
+     "key": "shunt",
+     "kind": "system_to_circuit",
+     "lhs": "C",
+     "rhs": "D / (Z_0 * n)",
+     "latex": "C = \\frac{D}{Z_0 n}",
+     "meaning": "the same share, the other element",
+     "implemented_by": "LcLineFfe.section_c_f",
+     "note": ""
+    },
+    {
+     "key": "cell_delay",
+     "kind": "circuit_to_system",
+     "lhs": "D",
+     "rhs": "n * sqrt(L * C)",
+     "latex": "D = n \\sqrt{L C}",
+     "meaning": "toward DC",
+     "implemented_by": "LcLineFfe.line_response",
+     "note": ""
+    },
+    {
+     "key": "stop",
+     "kind": "circuit_to_system",
+     "lhs": "f_c",
+     "rhs": "1 / (pi * sqrt(L * C))",
+     "latex": "f_c = \\frac{1}{\\pi \\sqrt{L C}}",
+     "meaning": "n / (pi D): the delay bends before it and nothing passes after",
+     "implemented_by": "LcLineFfe.stop_hz",
+     "note": ""
+    },
+    {
+     "key": "load",
+     "kind": "system_to_circuit",
+     "lhs": "R_D",
+     "rhs": "(tau_s - rho_dd * B / omega_T) / C_L",
+     "latex": "R_D = \\frac{\\tau_s - \\frac{\\rho_{dd} B}{\\omega_T}}{C_L}",
+     "meaning": "what the summer's settling leaves after its own drains, over the load",
+     "implemented_by": "LcLineFfe.from_response",
+     "note": ""
+    },
+    {
+     "key": "transconductance",
+     "kind": "system_to_circuit",
+     "lhs": "g_m",
+     "rhs": "B_1 / R_D",
+     "latex": "g_m = \\frac{B_1}{R_D}",
+     "meaning": "the main tap's pair at its largest weight",
+     "implemented_by": "LcLineFfe.tap_g_m_s",
+     "note": ""
+    },
+    {
+     "key": "tail",
+     "kind": "system_to_circuit",
+     "lhs": "I_T",
+     "rhs": "g_m * v_star",
+     "latex": "I_T = g_m V^{*}",
+     "meaning": "its tail there",
+     "implemented_by": "LcLineFfe.tap_currents_a",
+     "note": ""
+    },
+    {
+     "key": "tap_gate",
+     "kind": "loading",
+     "lhs": "C_g",
+     "rhs": "g_m / omega_T * (1 + rho_gd * B_1)",
+     "latex": "C_g = \\frac{g_m}{\\omega_T} \\left(1 + \\rho_{gd} B_1\\right)",
+     "meaning": "what the main tap asks of the line, its gate-drain part seen through its gain",
+     "implemented_by": "LcLineFfe.tap_gate_f",
+     "note": ""
+    },
+    {
+     "key": "summer_capacitance",
+     "kind": "loading",
+     "lhs": "C_S",
+     "rhs": "C_L + rho_dd * B / (R_D * omega_T)",
+     "latex": "C_S = C_L + \\frac{\\rho_{dd} B}{R_D \\omega_T}",
+     "meaning": "the load and one drain of every pair",
+     "implemented_by": "LcLineFfe.summer_c_f",
+     "note": ""
+    },
+    {
+     "key": "settling",
+     "kind": "circuit_to_system",
+     "lhs": "tau_s",
+     "rhs": "R_D * C_S",
+     "latex": "\\tau_s = R_D C_S",
+     "meaning": "the summer's pole",
+     "implemented_by": "LcLineFfe.summer_tau_s",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "sigma_n",
+     "rhs": "sqrt(2 * k_B * T / C_S * (1 + gamma_n * b))",
+     "latex": "\\sigma_n = \\sqrt{\\frac{2 k_B T}{C_S} \\left(1 + \\gamma_n b\\right)}",
+     "meaning": "the loads and every pair at balance, through the summer's pole; the line's own noise is beside it",
+     "implemented_by": "LcLineFfe.noise_v2_per_hz",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "v_dd * b * v_star / R_D",
+     "latex": "P = \\frac{V_{DD} b V^{*}}{R_D}",
+     "meaning": "every tail at the weights applied",
+     "implemented_by": "LcLineFfe.power_w",
+     "note": "By slices of pair and tail. A pair of fixed width with its tail turned down takes (c / B_i)^2 of its full tail at a weight c, and compresses sooner; that holds in strong inversion, down to about a third of its range at a V* of 0.2 V."
+    }
+   ],
+   "limits": [
+    {
+     "key": "self_loading",
+     "condition": "rho_dd * B / omega_T >= tau_s",
+     "latex": "\\frac{\\rho_{dd} B}{\\omega_T} \\geq \\tau_s",
+     "reason": "the summer's own drains are slower than the settling asked, whatever its current",
+     "implemented_by": "LcLineFfe.from_response"
+    },
+    {
+     "key": "gate_past_the_line",
+     "condition": "g_m / omega_T * (1 + rho_gd * B_1) > C",
+     "latex": "\\frac{g_m}{\\omega_T} \\left(1 + \\rho_{gd} B_1\\right) > C",
+     "reason": "the main tap's gate is more than a whole section's capacitance: the line cannot absorb it (at either end of the line the room is half a section's)",
+     "implemented_by": "LcLineFfe"
+    },
+    {
+     "key": "no_headroom",
+     "condition": "v_dd - B * v_star < Vs_tail + sqrt(2) * v_star",
+     "latex": "V_{DD} - B V^{*} < V^*_{tail} + \\sqrt{2} V^{*}",
+     "reason": "every tail on one side leaves the output below a tail's V* and the steered device over it",
+     "implemented_by": "LcLineFfe.from_response"
+    }
+   ],
+   "approximations": [
+    "Every pair sees the whole signal and compresses it on its own tap, before the sum.",
+    "Every cell alike here; the class takes each cell's own delay.",
+    "The noise is at balance.",
+    "The coils are uncoupled, with a series resistance from their Q at one frequency, which near DC moves a long line's delay.",
+    "Coils of no loss ring at the stop frequency: a line of five taps or more wants their Q.",
+    "The line's end is a resistance, which matches toward DC and less toward the stop frequency, where the taps ring."
+   ],
+   "findings": [],
+   "references": [
+    {
+     "citation": "C. Thakkar, \"Design of Multi-Gb/s Multi-Coefficient Mixed-Signal Equalizers\", UC Berkeley technical report UCB/EECS-2014-189, 2014",
+     "locator": "chapter 4 (pp. 69-70, 83-85): the analog delays of a receive FFE and its weights; Eqs. 2.2 and 2.11 (pp. 31-32), a node's self-loading",
+     "library_id": "thakkar2014"
+    },
+    {
+     "citation": "O. J. Zobel, \"Theory and Design of Uniform and Composite Electric Wave-Filters\", Bell System Technical Journal, vol. 2, no. 1, pp. 1-46, 1923",
+     "locator": "the constant-k ladder: its impedance, its delay toward DC and its stop frequency",
+     "library_id": ""
+    },
+    {
+     "citation": "Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178",
+     "locator": "Eqs. 4.2 to 4.4 (p. 81): a stage built from its response, its load and its own drains",
+     "library_id": "ucb_eecs_2016_178"
+    }
+   ],
+   "composite": false,
+   "choose": "The delays a high rate needs: its bandwidth grows with its sections and its line takes no current. For a coil a section on each side, their loss, a fixed rate, and a stage before it that drives the line's impedance."
+  },
+  {
+   "key": "rx_ffe.buffer_line",
+   "name": "Receive FFE on a line of buffers",
+   "family": "rx_ffe",
+   "status": "built",
+   "implementation": "linkelf.core.signal.analog.rx_ffe_circuit.BufferLineFfe",
+   "summary": "A tapped line of resistively loaded differential pairs, m equal ones a cell, whose poles are the delay, with a differential pair per tap on one resistive load. What the devices can drive bounds the bandwidth a cell has at its delay: the entry's stage limit says where.",
+   "schematic": "linkelf.core.signal.analog.circuit_model_library.rx_ffe.draw_buffer_line",
+   "small_signal": "A cell is m equal poles of gain a; each stage a transconductance onto R_b and the node's capacitance; each tap's pair a transconductance onto R_D in parallel with C_S a side. One side is drawn, one device of each pair.",
+   "system_parameters": [
+    {
+     "name": "D",
+     "symbol": "D",
+     "unit": "s",
+     "meaning": "a cell's delay toward DC, every cell alike here"
+    },
+    {
+     "name": "tau_s",
+     "symbol": "\\tau_s",
+     "unit": "s",
+     "meaning": "the summer's time constant"
+    },
+    {
+     "name": "B",
+     "symbol": "B",
+     "unit": "",
+     "meaning": "the taps' largest weights, their sum"
+    },
+    {
+     "name": "B_1",
+     "symbol": "B_1",
+     "unit": "",
+     "meaning": "the main tap's largest weight"
+    },
+    {
+     "name": "b",
+     "symbol": "b",
+     "unit": "",
+     "meaning": "the weights applied, the sum of their sizes"
+    },
+    {
+     "name": "C_L",
+     "symbol": "C_L",
+     "unit": "F",
+     "meaning": "the loading: each side's capacitance that is not the summer's own"
+    },
+    {
+     "name": "a",
+     "symbol": "a",
+     "unit": "V/V",
+     "meaning": "a stage's gain, the cell's to the power 1 / m"
+    }
+   ],
+   "circuit_parameters": [
+    {
+     "name": "m",
+     "symbol": "m",
+     "unit": "",
+     "meaning": "the stages of a cell (one drawn, the box the rest)"
+    },
+    {
+     "name": "g_b",
+     "symbol": "g_b",
+     "unit": "S",
+     "meaning": "each device of the last cell's stages"
+    },
+    {
+     "name": "R_b",
+     "symbol": "R_b",
+     "unit": "ohm",
+     "meaning": "their load a side"
+    },
+    {
+     "name": "R_D",
+     "symbol": "R_D",
+     "unit": "ohm",
+     "meaning": "each side's load of the summer"
+    },
+    {
+     "name": "g_m",
+     "symbol": "g_m",
+     "unit": "S",
+     "meaning": "the main tap's pair, each device at its largest weight"
+    },
+    {
+     "name": "I_T",
+     "symbol": "I_T",
+     "unit": "A",
+     "meaning": "its tail there"
+    }
+   ],
+   "derived": [
+    {
+     "name": "C_g",
+     "symbol": "C_g",
+     "unit": "F",
+     "meaning": "each side of the main tap's pair's gate"
+    },
+    {
+     "name": "C_S",
+     "symbol": "C_S",
+     "unit": "F",
+     "meaning": "each side of the summer, its own drains in it"
+    },
+    {
+     "name": "sigma_n",
+     "symbol": "\\sigma_n",
+     "unit": "V",
+     "meaning": "the summer's own noise at its output, differential rms"
+    },
+    {
+     "name": "P",
+     "symbol": "P",
+     "unit": "W",
+     "meaning": "the summer's power at the weights applied, by slices"
+    },
+    {
+     "name": "Vs_tail",
+     "symbol": "V^*_{tail}",
+     "unit": "V",
+     "meaning": "the V* a tail source needs"
+    },
+    {
+     "name": "tau_b",
+     "symbol": "\\tau_b",
+     "unit": "s",
+     "meaning": "a stage's time constant"
+    },
+    {
+     "name": "f_c",
+     "symbol": "f_c",
+     "unit": "Hz",
+     "meaning": "a cell's -3 dB bandwidth"
+    },
+    {
+     "name": "C_b",
+     "symbol": "C_b",
+     "unit": "F",
+     "meaning": "each side of a stage's output"
+    },
+    {
+     "name": "P_b",
+     "symbol": "P_b",
+     "unit": "W",
+     "meaning": "the last cell's power"
+    },
+    {
+     "name": "sigma_b",
+     "symbol": "\\sigma_b",
+     "unit": "V",
+     "meaning": "one stage's own noise at its output, differential rms"
+    }
+   ],
+   "device_figures": [
+    {
+     "name": "omega_T",
+     "symbol": "\\omega_T",
+     "unit": "rad/s",
+     "meaning": "the transit frequency g_m / C_gg (f_T = omega_T / 2 pi)",
+     "conditions": "small-signal, at the pairs' V* and channel length",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_dd",
+     "symbol": "\\rho_{dd}",
+     "unit": "",
+     "meaning": "C_dd / C_gg, the drain's own capacitance (its junction and C_gd, gate and source at AC ground) over the gate's: the drain-to-gate capacitance ratio",
+     "conditions": "at the pairs' V*, the drain at the node's common mode",
+     "role": "every pair"
+    },
+    {
+     "name": "rho_gd",
+     "symbol": "\\rho_{gd}",
+     "unit": "",
+     "meaning": "C_gd / C_gg, the gate-drain (Miller) part of the gate capacitance",
+     "conditions": "at the pairs' V*, the drain at the node's common mode",
+     "role": "every pair"
+    },
+    {
+     "name": "gamma_n",
+     "symbol": "\\gamma_n",
+     "unit": "",
+     "meaning": "the channel noise coefficient: the drain current noise 4 k T gamma_n g_m",
+     "conditions": "the white drain-current noise in saturation at each device's V*",
+     "role": "every pair"
+    },
+    {
+     "name": "v_star",
+     "symbol": "V^{*}",
+     "unit": "V",
+     "meaning": "2 I_D / g_m, the inverse of the current efficiency (the overdrive of a square-law device)",
+     "conditions": "the pairs' bias, I / g_m at balance",
+     "role": "every pair"
+    },
+    {
+     "name": "v_dd",
+     "symbol": "V_{DD}",
+     "unit": "V",
+     "meaning": "the supply the topology runs from",
+     "conditions": "the supply",
+     "role": ""
+    }
+   ],
+   "free_variables": [
+    {
+     "name": "m",
+     "trade": "more stages widen a cell as the root of their number, until each cannot drive its like"
+    },
+    {
+     "name": "v_star",
+     "trade": "a larger V* keeps every pair linear over the whole signal, which each sees before the sum, for more current and less headroom"
+    }
+   ],
+   "relations": [
+    {
+     "key": "stage_delay",
+     "kind": "system_to_circuit",
+     "lhs": "tau_b",
+     "rhs": "D / m",
+     "latex": "\\tau_b = \\frac{D}{m}",
+     "meaning": "a stage's share of the cell's delay: its pole",
+     "implemented_by": "BufferLineFfe.stage_tau_s",
+     "note": ""
+    },
+    {
+     "key": "stage",
+     "kind": "system_to_circuit",
+     "lhs": "g_b",
+     "rhs": "C_g / (tau_b / a - rho_dd / omega_T)",
+     "latex": "g_b = \\frac{C_g}{\\frac{\\tau_b}{a} - \\frac{\\rho_{dd}}{\\omega_T}}",
+     "meaning": "the last cell's: its tap's gate to drive, and its own drain",
+     "implemented_by": "BufferLineFfe.stage_g_m_s",
+     "note": "The cells before it drive the next cell's first gate as well."
+    },
+    {
+     "key": "stage_load",
+     "kind": "system_to_circuit",
+     "lhs": "R_b",
+     "rhs": "a / g_b",
+     "latex": "R_b = \\frac{a}{g_b}",
+     "meaning": "its gain",
+     "implemented_by": "BufferLineFfe.stage_r_ohm",
+     "note": ""
+    },
+    {
+     "key": "stage_node",
+     "kind": "loading",
+     "lhs": "C_b",
+     "rhs": "C_g + rho_dd * g_b / omega_T",
+     "latex": "C_b = C_g + \\frac{\\rho_{dd} g_b}{\\omega_T}",
+     "meaning": "the tap's gate, or the next stage's padded to it, and a drain",
+     "implemented_by": "BufferLineFfe",
+     "note": ""
+    },
+    {
+     "key": "cell_bandwidth",
+     "kind": "circuit_to_system",
+     "lhs": "f_c",
+     "rhs": "sqrt(2 ** (1 / m) - 1) * m / (2 * pi * D)",
+     "latex": "f_c = \\frac{\\sqrt{2^{\\frac{1}{m}} - 1} m}{2 \\pi D}",
+     "meaning": "m equal poles whose delays add to D",
+     "implemented_by": "BufferLineFfe.cell_bandwidths_hz",
+     "note": ""
+    },
+    {
+     "key": "stage_noise",
+     "kind": "noise",
+     "lhs": "sigma_b",
+     "rhs": "sqrt(2 * k_B * T / C_b * (1 + gamma_n * a))",
+     "latex": "\\sigma_b = \\sqrt{\\frac{2 k_B T}{C_b} \\left(1 + \\gamma_n a\\right)}",
+     "meaning": "one stage's, before the stages and the weights after it",
+     "implemented_by": "BufferLineFfe",
+     "note": ""
+    },
+    {
+     "key": "line_power",
+     "kind": "power",
+     "lhs": "P_b",
+     "rhs": "v_dd * m * g_b * v_star",
+     "latex": "P_b = V_{DD} m g_b V^{*}",
+     "meaning": "the last cell's tails",
+     "implemented_by": "BufferLineFfe.power_w",
+     "note": ""
+    },
+    {
+     "key": "load",
+     "kind": "system_to_circuit",
+     "lhs": "R_D",
+     "rhs": "(tau_s - rho_dd * B / omega_T) / C_L",
+     "latex": "R_D = \\frac{\\tau_s - \\frac{\\rho_{dd} B}{\\omega_T}}{C_L}",
+     "meaning": "what the summer's settling leaves after its own drains, over the load",
+     "implemented_by": "BufferLineFfe.from_response",
+     "note": ""
+    },
+    {
+     "key": "transconductance",
+     "kind": "system_to_circuit",
+     "lhs": "g_m",
+     "rhs": "B_1 / R_D",
+     "latex": "g_m = \\frac{B_1}{R_D}",
+     "meaning": "the main tap's pair at its largest weight",
+     "implemented_by": "BufferLineFfe.tap_g_m_s",
+     "note": ""
+    },
+    {
+     "key": "tail",
+     "kind": "system_to_circuit",
+     "lhs": "I_T",
+     "rhs": "g_m * v_star",
+     "latex": "I_T = g_m V^{*}",
+     "meaning": "its tail there",
+     "implemented_by": "BufferLineFfe.tap_currents_a",
+     "note": ""
+    },
+    {
+     "key": "tap_gate",
+     "kind": "loading",
+     "lhs": "C_g",
+     "rhs": "g_m / omega_T * (1 + rho_gd * B_1)",
+     "latex": "C_g = \\frac{g_m}{\\omega_T} \\left(1 + \\rho_{gd} B_1\\right)",
+     "meaning": "what the main tap asks of the line, its gate-drain part seen through its gain",
+     "implemented_by": "BufferLineFfe.tap_gate_f",
+     "note": ""
+    },
+    {
+     "key": "summer_capacitance",
+     "kind": "loading",
+     "lhs": "C_S",
+     "rhs": "C_L + rho_dd * B / (R_D * omega_T)",
+     "latex": "C_S = C_L + \\frac{\\rho_{dd} B}{R_D \\omega_T}",
+     "meaning": "the load and one drain of every pair",
+     "implemented_by": "BufferLineFfe.summer_c_f",
+     "note": ""
+    },
+    {
+     "key": "settling",
+     "kind": "circuit_to_system",
+     "lhs": "tau_s",
+     "rhs": "R_D * C_S",
+     "latex": "\\tau_s = R_D C_S",
+     "meaning": "the summer's pole",
+     "implemented_by": "BufferLineFfe.summer_tau_s",
+     "note": ""
+    },
+    {
+     "key": "noise",
+     "kind": "noise",
+     "lhs": "sigma_n",
+     "rhs": "sqrt(2 * k_B * T / C_S * (1 + gamma_n * b))",
+     "latex": "\\sigma_n = \\sqrt{\\frac{2 k_B T}{C_S} \\left(1 + \\gamma_n b\\right)}",
+     "meaning": "the loads and every pair at balance, through the summer's pole; the line's own noise is beside it",
+     "implemented_by": "BufferLineFfe.noise_v2_per_hz",
+     "note": ""
+    },
+    {
+     "key": "power",
+     "kind": "power",
+     "lhs": "P",
+     "rhs": "v_dd * b * v_star / R_D",
+     "latex": "P = \\frac{V_{DD} b V^{*}}{R_D}",
+     "meaning": "every tail at the weights applied",
+     "implemented_by": "BufferLineFfe.power_w",
+     "note": "By slices of pair and tail. A pair of fixed width with its tail turned down takes (c / B_i)^2 of its full tail at a weight c, and compresses sooner; that holds in strong inversion, down to about a third of its range at a V* of 0.2 V."
+    }
+   ],
+   "limits": [
+    {
+     "key": "self_loading",
+     "condition": "rho_dd * B / omega_T >= tau_s",
+     "latex": "\\frac{\\rho_{dd} B}{\\omega_T} \\geq \\tau_s",
+     "reason": "the summer's own drains are slower than the settling asked, whatever its current",
+     "implemented_by": "BufferLineFfe.from_response"
+    },
+    {
+     "key": "stage_self_loading",
+     "condition": "tau_b <= a * (rho_dd + 1 + rho_gd * a) / omega_T",
+     "latex": "\\tau_b \\leq \\frac{a \\left(\\rho_{dd} + 1 + \\rho_{gd} a\\right)}{\\omega_T}",
+     "reason": "a stage of these devices cannot drive its like in its share of the delay, whatever its current",
+     "implemented_by": "BufferLineFfe"
+    },
+    {
+     "key": "no_headroom",
+     "condition": "v_dd - B * v_star < Vs_tail + sqrt(2) * v_star",
+     "latex": "V_{DD} - B V^{*} < V^*_{tail} + \\sqrt{2} V^{*}",
+     "reason": "every tail on one side leaves the output below a tail's V* and the steered device over it",
+     "implemented_by": "BufferLineFfe.from_response"
+    }
+   ],
+   "approximations": [
+    "Every pair sees the whole signal and compresses it on its own tap, before the sum.",
+    "Every cell alike here; the class takes each cell's own delay.",
+    "The noise is at balance.",
+    "Every stage of a cell is alike, the inner ones padded to the last one's load.",
+    "The buffers have the taps' V* and law, and compress before them."
+   ],
+   "findings": [],
+   "references": [
+    {
+     "citation": "C. Thakkar, \"Design of Multi-Gb/s Multi-Coefficient Mixed-Signal Equalizers\", UC Berkeley technical report UCB/EECS-2014-189, 2014",
+     "locator": "chapter 4 (pp. 69-70, 83-85): the analog delays of a receive FFE and its weights; Eqs. 2.2 and 2.11 (pp. 31-32), a node's self-loading",
+     "library_id": "thakkar2014"
+    },
+    {
+     "citation": "Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178",
+     "locator": "Eqs. 4.2 to 4.4 (p. 81): a stage built from its response, its load and its own drains",
+     "library_id": "ucb_eecs_2016_178"
+    }
+   ],
+   "composite": false,
+   "choose": "No coil and a high-impedance input, where the delay is long against the devices' own: a low rate, or a fraction of a UI. Its bandwidth grows only as the root of its stages and stops at what the devices can drive; its power grows with them, its noise is a line of coils' several times over, and every stage compresses the signal again."
   }
  ]
 }

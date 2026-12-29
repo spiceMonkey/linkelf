@@ -12,6 +12,7 @@ linkelf.mcp_server.judging
    pmd_name
    plan
    memory
+   need
    estimate
    gather
    snippet

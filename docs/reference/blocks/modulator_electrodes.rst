@@ -128,6 +128,8 @@ single-ended electrode they are its own values, with the driver's ``r_ohm`` its 
 with no network. So today's form, a drive into the modulator behind one pole (``bandwidth_hz``), is an ideal driver into a
 :class:`~linkelf.blocks.optical.LumpedElectrode` whose :math:`R_s C_j` puts the pole there, and the two give the same output.
 
+*Reference:* R. C. Alferness, IEEE Trans. Microwave Theory Tech. 30(8), 1982; G. K. Gopalakrishnan et al., J. Lightwave Technol. 12, 1994; D. Patel et al., Opt. Express 23(11), 2015.
+
 Knobs
 -----
 

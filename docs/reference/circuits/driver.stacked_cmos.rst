@@ -8,6 +8,8 @@ Stacked high-swing CMOS driver
 
 A cascode stack: in each half a thin-oxide switch at its rail, driven by its pre-driver over the core supply, and a thin-oxide cascode between it and the output whose gate sits at a fixed bias, so the output swings past one device's rating with every device's \|V_GS\|, \|V_GD\|, \|V_DS\| and \|V_GB\| within it: a ring modulator's driver past the core supply, up to 2 v_max - v_th. Built as :class:\`~linkelf.core.signal.analog.driver_circuit.StackedCmosDriver\` (a cascode), whose closed form these equations are.
 
+**When to choose it.** A swing past one core device's rating, from core devices: a switch and a cascode a half, up to twice the rating less a threshold; for more switches in series than an inverter.
+
 Schematic
 ---------
 

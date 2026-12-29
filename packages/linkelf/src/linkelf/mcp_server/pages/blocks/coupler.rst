@@ -27,6 +27,8 @@ or the matrix given as ``jones``. The rotation by the misalignment :math:`\theta
 second component, where a TE modulator after it drops it and a photodetector still counts it; one component and two then give
 the same result behind a polarization-selective block. An attenuator scales every component by :math:`10^{-L/20}`.
 
+*Reference:* the Jones calculus, R. C. Jones, J. Opt. Soc. Am. 31(7), 1941; each loss is a value given, no device model.
+
 Knobs
 -----
 

@@ -158,7 +158,7 @@ def _tx_paths(pulse: np.ndarray, m: int, ffe: DriverFfe) -> list:
     n = int(np.size(ffe.taps))
     skew = ffe.skews_ui
     fs = 1.0 / ffe.timebase.dt_s
-    tail = pole_tail_samples(ffe.pole_hz, fs) if ffe.pole_hz is not None else 0
+    tail = pole_tail_samples(ffe.pole_in_run_hz, fs) if ffe.pole_in_run_hz is not None else 0
     reach = int(math.ceil(float(np.max(np.abs(skew))) * m)) + 1
     w0 = np.r_[np.asarray(pulse, dtype=float), np.zeros(n * m + reach + tail)]
     if ffe.node_sos is not None:

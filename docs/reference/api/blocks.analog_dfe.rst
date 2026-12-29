@@ -10,6 +10,7 @@ linkelf.blocks.analog_dfe
    :toctree: generated
 
    AnalogDfe
+   StatedSummer
 
 Methods
 -------
@@ -23,3 +24,5 @@ Methods
    AnalogDfe.cancels
    AnalogDfe.jitter_var_v2
    AnalogDfe.summer_noise_source
+   AnalogDfe.with_circuit
+   AnalogDfe.figures

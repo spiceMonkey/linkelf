@@ -36,6 +36,66 @@ instantaneous noiseless current of the junction, :math:`i_j = R \sum_p |E_p|^2 +
 current passes the diode's response as the signal does, so at the output its one-sided density is
 :math:`2 q i_j |H_{pd}(f)|^2`.
 
+**From a device.** The figures above can come from a diode's geometry in place of a data sheet:
+
+- light along a waveguide: the germanium diodes of :mod:`linkelf.core.signal.optical.waveguide_photodiode`;
+- light through the face, as from a fiber or a VCSEL: :class:`~linkelf.core.signal.optical.pin_photodiode.SurfacePin`. Its absorber's
+  thickness d and its diameter D give everything: the responsivity
+  :math:`(q\lambda/hc)(1 - e^{-\alpha d})`, twice through with a reflecting contact; the capacitance
+  :math:`\varepsilon \pi D^2 / 4d` with its edge's; and the transit response, each photon's electron and hole drifting from where the
+  light was absorbed. A thicker absorber takes more light and holds less charge, and its carriers take longer, so into a load the
+  bandwidth has a best thickness. :meth:`~linkelf.core.signal.optical.pin_photodiode.SurfacePin.from_response` takes the thickest
+  absorber that meets a bandwidth at the diameter a spot needs, or says why none does;
+- blue light in a standard process's own silicon, as from a :doc:`micro-LED <micro_led>`: :class:`~linkelf.core.signal.optical.lateral_photodiode.LateralPin`, thin p and n fingers side by side. Silicon takes blue light within 0.2 to
+  0.3 um of its surface, so its films set the light it takes, the gap between the fingers the carriers' path, and the capacitance is that of thin lines, a few femtofarads where a plate's would be tens.
+  :meth:`~linkelf.core.signal.optical.lateral_photodiode.LateralPin.from_response` takes the widest gap that meets a bandwidth.
+
+All give the block with ``photodetector(name, timebase, r_sh_ohm=...)``. :mod:`linkelf.profiles.photodiode` holds published
+surface-illuminated diodes, each value marked by where it comes from. The model against them, from the layers and diameters printed but
+where the table says a layer is derived:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Device
+     - Published
+     - Model
+   * - 1060 nm InGaAs, 52 fF and 30 GHz (2027 abstract; its layers derived from these two)
+     - about 0.6 A/W, an estimate
+     - 0.57 A/W; 0.34 to 0.67 over what is not published (below)
+   * - 850 nm GaAs, 0.75 um, 20 um across, coated (2018)
+     - 26 GHz, about 0.3 A/W
+     - 27.9 GHz, 0.34 A/W; its capacitance's slope against area gives 0.74 um
+   * - 850 nm GaAs, layers printed (2001)
+     - 10 um: 31 to 34 GHz; 20 um: 19 to 23; 40 um: 14 to 16; 60 um: 9 to 12
+     - 33.9, 31.9, 20.6 and 11.5 GHz
+   * - 1.85 um of InGaAs, 143 fF (1995)
+     - above 14.8 GHz
+     - 13.0 GHz; its transit alone 17.1
+   * - 2.5 um of InGaAs on GaAs, 60 um, 0.5 pF (2006)
+     - 8 GHz, 0.6 A/W
+     - 5.4 GHz; 0.99 A/W coated, 0.68 bare
+
+It holds where a device is limited by its transit alone or by its capacitance alone. Between the two, on the 2001 device's 20 to 50 um
+sizes, it is 28 to 52 % fast: that paper gives neither its pads' capacitance nor its series resistance, and the model has neither, which could
+explain the larger sizes but not the 20 um one. On the 2006 device it is a third slow. So a bandwidth from the layers alone can be off by half, and a
+measured capacitance or bandwidth should replace it where there is one.
+
+The 1060 nm device's series resistance, its holes' velocity and its alloy are not published. Over 0 to 25 ohm, 4.0 to 4.8e4 m/s (its mean field, 52
+kV/cm, lies at the low end of the measured range) and 1.0 to 2.0e6 /m of absorption: with its published 52 fF and 30 GHz held, 0.34 to 0.67
+A/W; with the catalogue's layers held, 24 to 33 GHz into 50 ohm and 0.43 to 0.65 A/W. The velocities quoted for GaAs hold above 100
+kV/cm, twice the field of the devices here: electrons are faster there and holes slower.
+:meth:`~linkelf.core.signal.optical.pin_photodiode.SurfacePin.check` says so for each.
+
+Of the lateral diodes, one is published with figures: a 30 um square with 2.5 um gaps in 130 nm of silicon over a buried oxide, below 10 fF and about 50 % efficient at 420 nm (B. Pezeshki et al., paper F3A.1, OFC 2021). The model gives 7.8 fF; and 37 % under a quarter wave of oxide or 26 % bare,
+since what covers the silicon is not printed, with nothing collected from under the fingers (52 % with all of it); its carriers' transit alone is 11 GHz at an assumed 3 V.
+
+Of the 15 um one, 2.5 um gaps in the substrate of a 130 nm process (B. Pezeshki, CS MANTECH 2022), the model gives 0.21 A/W. The paper says about 1 uA with no attenuation, and its error ratios end at 9.3 uW: 0.11 A/W, if that is the same light and it was measured at the photodiode. Assumed in both, as neither source prints it: 3 V of bias, the
+built-in voltage, the silicon's doping, a quarter wave of oxide over it, every carrier made between the fingers collected (``quantum_efficiency`` 1) and none from under them; in the 15 um one its fingers' 1 um too.
+
+*Reference:* G. P. Agrawal, *Fiber-Optic Communication Systems*, 4th ed.; E. Säckinger, *Broadband Circuits for Optical Fiber Communication*. The published photodiodes of the catalogue, each value with its own source: :mod:`linkelf.profiles.photodiode`.
+
 Knobs
 -----
 
@@ -174,6 +234,12 @@ Validation
 - Tests: the whole front end, the photodiode's port, a bond and a TIA referred to its pin,
   against a nodal solve, and the warnings where a front end is given twice.
 
+- Tests: the lateral silicon device, alone: its films against the reflections' recursion, its fingers' capacitance against a solved field, its transit against carriers drawn, a bandwidth's
+  gap and back, its refusals, the block it gives, and the published devices.
+- Tests: the surface-illuminated device below, alone: its transit response against every carrier's
+  induced current, by quadrature and followed in time; its edge capacitance against an exact solve; the geometry from a response and
+  back; its refusals; the block it gives; and the published devices.
+
 Not modelled
 ------------
 
@@ -202,3 +268,12 @@ Example
 >>> out = pd.process(x, pd.init_state(tb, np.random.default_rng(1))).out
 >>> out.unit, np.round(out.values * 1e3, 9).tolist()
 ('A', [0.80001, 0.80001, 0.80001])
+
+From a device: a 1060 nm diode for 25 GHz into 50 ohm with a 10 fF pad, its spot 14 um across.
+
+>>> from linkelf.core.signal.optical.pin_photodiode import SurfacePin
+>>> d = SurfacePin.from_response(bandwidth_hz=25e9, spot_m=14e-6, load_ohm=50.0, c_extra_f=10e-15, bias_v=4.0)
+>>> round(d.absorber_m * 1e6, 2), round(d.diameter_m * 1e6, 1), round(d.responsivity_a_per_w, 2), round(d.c_pd_f * 1e15, 1)
+(0.93, 21.2, 0.65, 49.3)
+>>> d.photodetector("pd", tb, r_sh_ohm=1e6).c_pd_f == d.c_pd_f
+True

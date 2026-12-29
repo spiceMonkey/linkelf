@@ -1,0 +1,164 @@
+{
+ "about": "Graded-index multimode fibers by what they are made for, for linkelf.core.signal.optical.multimode's GradedIndexFiber. Every value carries its mark: given (printed), read (off a figure), derived, fitted (by the model, to the two bandwidths beside it) or assumed. SI units, attenuation in dB/km by wavelength in nm. Read by linkelf.profiles.multimode_fiber.",
+ "sources": {
+  "li2026": "M.-J. Li, 'Recent progress in multimode fibers', Photonics 13, 408 (2026), DOI 10.3390/photonics13050408",
+  "kise2015": "T. Kise et al., 'The development of the 1060 nm 28 Gb/s VCSEL and the characteristics of the multi-mode fiber link', a technical review, no. 46, 2015",
+  "om4sheet": "an OM4 fiber's published data sheet, 2022",
+  "this file": "assumed here: the model needs a value and no source on this fiber gives one",
+  "castro2026": "J. M. Castro et al., 'Proposed options for a 1060 nm optimized MMF', IEEE P802.3ds task force, January 2026, slide 3: the bandwidth guidance of IEC 60793-2-10:2019 as drawn there"
+ },
+ "fibers": {
+  "om4": {
+   "about": "a 50 um fiber sold for 850 nm, as slow away from it as the grade's guidance allows: a worst case, not a typical fiber",
+   "values": {
+    "design_wavelength_m": {
+     "value": 8.5e-07,
+     "mark": "given",
+     "source": "li2026",
+     "note": "what it is specified at first"
+    },
+    "bandwidth_hz_m": {
+     "value": 4700000000000.0,
+     "mark": "given",
+     "source": "li2026",
+     "note": "effective modal bandwidth at the design wavelength, the grade's minimum"
+    },
+    "second_wavelength_m": {
+     "value": 9.53e-07,
+     "mark": "read",
+     "source": "castro2026"
+    },
+    "second_bandwidth_hz_m": {
+     "value": 1460000000000.0,
+     "mark": "read",
+     "source": "castro2026",
+     "note": "the end of the guidance curve"
+    },
+    "core_radius_m": {
+     "value": 2.5e-05,
+     "mark": "given",
+     "source": "om4sheet"
+    },
+    "numerical_aperture": {
+     "value": 0.2,
+     "mark": "given",
+     "source": "om4sheet"
+    },
+    "launch_spot_m": {
+     "value": 4e-05,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "wider than a centred laser's, on purpose: 11 % of the light within 4.5 um and 92 % within 19 um, inside the 10 Gb/s launch's limits; with a 30 um spot no profile falls as fast as the guidance"
+    }
+   },
+   "attenuation_db_per_km": {
+    "850": {
+     "value": 2.3,
+     "mark": "given",
+     "source": "li2026"
+    },
+    "980": {
+     "value": 1.2,
+     "mark": "given",
+     "source": "li2026"
+    },
+    "1060": {
+     "value": 0.9,
+     "mark": "given",
+     "source": "li2026"
+    }
+   }
+  },
+  "om5": {
+   "about": "a 50 um wideband fiber, 850 to 953 nm, at both of its grade's specified bandwidths: a worst case, not a typical fiber",
+   "values": {
+    "design_wavelength_m": {
+     "value": 8.5e-07,
+     "mark": "given",
+     "source": "li2026",
+     "note": "what it is specified at first"
+    },
+    "bandwidth_hz_m": {
+     "value": 4700000000000.0,
+     "mark": "given",
+     "source": "li2026",
+     "note": "effective modal bandwidth at the design wavelength, the grade's minimum"
+    },
+    "second_wavelength_m": {
+     "value": 9.53e-07,
+     "mark": "given",
+     "source": "li2026"
+    },
+    "second_bandwidth_hz_m": {
+     "value": 2470000000000.0,
+     "mark": "given",
+     "source": "li2026",
+     "note": "the grade's minimum there"
+    },
+    "core_radius_m": {
+     "value": 2.5e-05,
+     "mark": "given",
+     "source": "li2026"
+    },
+    "numerical_aperture": {
+     "value": 0.2,
+     "mark": "given",
+     "source": "om4sheet"
+    },
+    "launch_spot_m": {
+     "value": 4e-05,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "wider than a centred laser's, on purpose: 11 % of the light within 4.5 um and 92 % within 19 um, inside the 10 Gb/s launch's limits; with a 30 um spot no profile falls as fast as the guidance"
+    }
+   },
+   "attenuation_db_per_km": {
+    "850": {
+     "value": 2.3,
+     "mark": "given",
+     "source": "li2026",
+     "note": "the OM4 fiber's"
+    }
+   }
+  },
+  "made_for_1060nm": {
+   "about": "a 50 um fiber whose profile is made for 1060 nm, at the bandwidth its paper gives as a minimum",
+   "values": {
+    "design_wavelength_m": {
+     "value": 1.06e-06,
+     "mark": "given",
+     "source": "kise2015"
+    },
+    "bandwidth_hz_m": {
+     "value": 4000000000000.0,
+     "mark": "given",
+     "source": "kise2015",
+     "note": "'more than 4,000 MHz km'; the delay scatter is fitted to it: the average over fibers with that scatter, of which single ones run from 3,000 to 8,000"
+    },
+    "core_radius_m": {
+     "value": 2.5e-05,
+     "mark": "given",
+     "source": "kise2015"
+    },
+    "numerical_aperture": {
+     "value": 0.2,
+     "mark": "given",
+     "source": "om4sheet"
+    },
+    "launch_spot_m": {
+     "value": 3e-05,
+     "mark": "assumed",
+     "source": "this file",
+     "note": "a laser's launch through a lens: 16 % of the light within 4.5 um and 96 % within 19 um, inside the 10 Gb/s launch's limits of 30 % at most and 86 % at least"
+    }
+   },
+   "attenuation_db_per_km": {
+    "1060": {
+     "value": 1.0,
+     "mark": "given",
+     "source": "kise2015"
+    }
+   }
+  }
+ }
+}

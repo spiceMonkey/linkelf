@@ -66,6 +66,8 @@ SHUNT_FEEDBACK = CircuitEntry(
     family="tia",
     status="built",
     implementation=ShuntFeedbackTia,
+    choose="The usual low-noise receiver front end: its bandwidth and its noise come from one feedback resistor and the "
+           "amplifier's gain-bandwidth product.",
     summary="A voltage amplifier of DC gain A0 and one pole f_A with R_F (and C_F) from its output to its inverting input, the summing "
             "node, where the photodiode's current and every capacitance (C_T = C_PD + C_in) meet. The closed loop is a second-order "
             "low-pass whose R_T, f0 and Q follow from the circuit; from the response and C_T, the circuit follows in closed form. An "

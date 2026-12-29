@@ -40,6 +40,7 @@ import numpy as np
 
 from linkelf.core.noise import declarations as NS
 from linkelf.core.noise.streams import noise_read, noise_source_stream
+from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.operators.filters import Zpk, allpole_zpk, bessel_thomson_3db_zpk, sos_chunk, zpk_response
 from linkelf.core.signal.analog.filters import ctle_zpk
 from linkelf.core.signal.analog.circuit_contract import (Figure, LinearPath, OutputCurvePath, SampleGrid,
@@ -47,6 +48,7 @@ from linkelf.core.signal.analog.circuit_contract import (Figure, LinearPath, Out
 from linkelf.core.signal.analog.ctle_circuit import PassiveRcCtle, SourceDegeneratedCtle
 from linkelf.core.signal.analog.ctle_contract import CtleCircuit, CtleFigures, CtleLoading
 from linkelf.core.signal.analog.driver_circuit import QuotedLoad
+from linkelf.core.signal.analog.driver_ffe_contract import DriverFfeCircuit, DriverFfeFigures, DriverFfeLoading, DriverFfeResponse
 from linkelf.core.signal.analog.tia_circuit import (GainStages, OutputBuffer, QuotedSource, ShuntFeedbackTia,
                                                     natural_frequency_for_bandwidth, q_for_peaking)
 from linkelf.core.signal.analog.tia_contract import TiaCircuit, TiaFigures, TiaLoading, TiaResponse
@@ -63,7 +65,7 @@ from linkelf.blocks.stages import Filter, Source, Stage, TransferCurve
 from linkelf.blocks.tx_dsp import TxFfe
 from linkelf.warn import _warn_outside, LevelDoubleCountWarning, LinkElfWarning, NotFromCircuitWarning
 
-__all__ = ["Tia", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "DriverFfe", "CtleStage", "Ctle", "CTLE_DISCRETIZATIONS", "CtleNoiseDoubleCountWarning",
+__all__ = ["Tia", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "LaserDriver", "DriverFfe", "StatedDriverFfe", "CtleStage", "Ctle", "CTLE_DISCRETIZATIONS", "CtleNoiseDoubleCountWarning",
            "CtleNonlinearityDoubleCountWarning", "CtleOverloadWarning", "StatedFigures", "TxFrontEndDoubleCountWarning"]
 
 
@@ -123,6 +125,10 @@ class TxFrontEndDoubleCountWarning(LevelDoubleCountWarning):
     - a transmitter whose :class:`DriverFfe` holds its output node's pole (``pole_hz``) followed directly by a :class:`TxDriver`'s
       response: the driver right after it is that output stage, whose response already holds the node's pole.
       Keep one;
+    - a transmitter's noise per symbol (``snr_tx_db``, ``noise_rms_v``) beside the noise of its :class:`DriverFfe`'s circuit:
+      a transmitter's total holds its driver's. Keep one;
+    - a :class:`DriverFfe`'s circuit, built on its pad's capacitance and matched to its line (``loading``), beside a capacitance on the port or
+      on the first shunt element right after its transmitter (the pad counted twice), or driving a port of another resistance;
     - a :class:`TxDriver` whose figures were quoted with its own output capacitance on its pad (``quoted_load`` with ``holds_c_out``,
       :class:`~linkelf.core.signal.analog.driver_circuit.QuotedLoad`) beside a capacitance on its output port (its ``output_port``, a
       :class:`~linkelf.blocks.network.TxPort` right after it, or the source of the section after it) or on the first shunt element of
@@ -1891,8 +1897,180 @@ class SwitchingDriver(Block):
 
 
 @dataclass
+class LaserDriver(Block):
+    """What drives a directly modulated laser, as its circuit: a current-steering stage or a voltage-mode push-pull one, over the contract
+    :class:`~linkelf.core.signal.analog.laser_driver_contract.LaserDriverCircuit`, built from the laser's swing, bias and edge on the laser itself and its package.
+
+    It follows a :class:`~linkelf.blocks.transmitter.PamTransmitter` of two levels, which keeps the jitter, and stands before a :class:`~linkelf.blocks.optical.Vcsel` that takes its port and
+    its package (:meth:`laser_port`): the driver's resistance, its capacitance and coil, the bump or the bond wire and the laser's junction are then one circuit, solved together. As a
+    :class:`SwitchingDriver`'s, its output switches on its input's decisions, each edge at the time the transmitter's samples say, through one pole: the time constants of its pre-driver's last stage and its inner node together.
+
+    Its output is what its port's waveform is: a Norton port's source current in A about the bias, a Thevenin port's half its open-circuit voltage in V. The two levels are the ones
+    that settle the laser at its swing about its bias, so they are not quite symmetric: the laser's voltage follows a curve.
+
+    Parameters
+    ----------
+    name : str
+    timebase : TimeBase
+    circuit : LaserDriverCircuit
+        :class:`~linkelf.core.signal.analog.laser_driver_circuit.CurrentSteeringLaserDriver`, :class:`~linkelf.core.signal.analog.laser_driver_circuit.PushPullLaserDriver` or another.
+    input_levels_v : (float, float), default (-0.5, 0.5)
+        The transmitter's two levels, low first, the high one for more light.
+    circuit_noise : bool, default True
+        Draw the circuit's own noise, at each level's density. Off, the run is the noiseless one to the bit.
+
+    Raises
+    ------
+    ValueError
+        A circuit that is not of the contract, input levels that do not rise.
+
+    Notes
+    -----
+    Not modelled: the loop that holds the bias, the supplies' noise, an edge whose resistance moves with the gate, more than two levels, an FFE.
+
+    Examples
+    --------
+    >>> from linkelf.blocks.optical import Vcsel
+    >>> from linkelf.core.signal.analog.laser_driver_circuit import PushPullLaserDriver
+    >>> from linkelf.core.signal.analog.laser_driver_contract import LaserDriverResponse, LaserLoad
+    >>> from linkelf.devices import load_device_table
+    >>> from linkelf.profiles.vcsel import laser_package, vcsel_law
+    >>> tb, law = TimeBase(ui_s=1 / 32e9, samples_per_ui=32), vcsel_law("micro_1060nm_3um")
+    >>> c = PushPullLaserDriver.from_response(LaserDriverResponse(3.4e-3, 5e-3, 32e9), LaserLoad(law, laser_package()), **PushPullLaserDriver.device_from_table(load_device_table("example_finfet")))
+    >>> d = LaserDriver("drv", tb, c)
+    >>> laser = Vcsel("vcsel", tb, law, 5e-3, **d.laser_port())
+    >>> [round(float(abs(e)) ** 2 * 1e3, 3) for e in laser.steady_field(d.levels)]                # mW: 0.73 W/A about the bias
+    [1.643, 4.125]
+    """
+
+    name: str
+    timebase: TimeBase
+    circuit: object = None
+    input_levels_v: tuple = (-0.5, 0.5)
+    circuit_noise: bool = True
+    views = frozenset({"process"})
+    KNOBS = (Knob("circuit_noise", "flag"),)
+    curve_slot = False                       # its curve is its two levels, the circuit's own, not one to replace
+    noise_dependent = False
+    #: its process view draws its own noise
+    realizes_noise = True
+
+    def __post_init__(self):
+        from linkelf.core.signal.analog.laser_driver_contract import LaserDriverCircuit
+
+        if not isinstance(self.circuit, LaserDriverCircuit):
+            raise ValueError(f"{self.name}: circuit is a LaserDriverCircuit (a CurrentSteeringLaserDriver, a PushPullLaserDriver or another), not {type(self.circuit).__name__}")
+        lo, hi = (float(v) for v in self.input_levels_v)
+        if not hi > lo:
+            raise ValueError(f"{self.name}: input_levels_v rise, low first, not {self.input_levels_v!r}")
+        self.input_levels_v = (lo, hi)
+
+    @property
+    def output_port(self):
+        """Its port, the :class:`~linkelf.blocks.network.TxPort` the laser's block takes: its devices alone, the pad the package's."""
+        from linkelf.blocks.network import TxPort
+
+        return TxPort(f"{self.name}_out", r_ohm=float(self.circuit.r_port_ohm), c_f=float(self.circuit.c_port_f), kind=self.circuit.kind)
+
+    def laser_port(self) -> dict:
+        """What the :class:`~linkelf.blocks.optical.Vcsel` after it takes: ``drive_port``, ``package`` and ``peaking_h``."""
+        return {"drive_port": self.output_port, "package": self.circuit.loading.package, "peaking_h": float(self.circuit.peaking_h)}
+
+    @property
+    def _per_source(self) -> float:
+        """Its output per unit of its circuit's source."""
+        return 1.0 if self.circuit.kind == "norton" else 0.5
+
+    @property
+    def output_domain(self) -> str:
+        """``"A"`` for a Norton port, ``"V"`` for a Thevenin one."""
+        return "A" if self.circuit.kind == "norton" else "V"
+
+    @property
+    def levels(self) -> tuple:
+        """Its output's two levels, low light first, in ``output_domain``."""
+        return tuple(self._per_source * float(x) for x in self.circuit.source_levels)
+
+    def figures(self):
+        """Its circuit's figures (:meth:`~linkelf.core.signal.analog.laser_driver_contract.LaserDriverCircuit.figures`)."""
+        return self.circuit.figures()
+
+    def quiet(self) -> "LaserDriver":
+        """The same driver with no noise."""
+        return dataclasses.replace(self, circuit_noise=False)
+
+    def _noise_levels(self) -> tuple:
+        """Its noise at its output at the two levels, one-sided, its output's unit squared per Hz."""
+        if not (self.circuit_noise and self.circuit.has_noise):
+            return 0.0, 0.0
+        scale = 1.0 if self.circuit.kind == "norton" else (0.5 * float(self.circuit.r_port_ohm)) ** 2
+        return tuple(scale * sum(v[k] for v in self.circuit.noise_a2_per_hz().values()) for k in (0, 1))
+
+    def noise_declarations(self) -> tuple:
+        """Its noise over the data, half the time at each level, as a declaration at its output; none without."""
+        mean = sum(self._noise_levels()) / 2
+        if not mean:
+            return ()
+        what = "current" if self.circuit.kind == "norton" else "voltage"
+        return (NS.NoiseDeclaration(f"{self.name}.circuit_noise", what, NS.FlatDensity(mean), NS.Node(self.name, "output"), referred="output"),)
+
+    def no_through(self) -> str:
+        return "a laser driver's output is its levels, not its input"
+
+    def rails(self, x):
+        """Its static curve: the level its output settles at for an input held, by the side of the input's midpoint it is on."""
+        x = np.asarray(x, dtype=float)
+        lo, hi = self.levels
+        return 0.5 * (lo + hi) + 0.5 * (hi - lo) * np.sign(x - 0.5 * sum(self.input_levels_v))
+
+    def stages(self) -> tuple:
+        noise = self.noise_declarations()
+        return (Source("decisions", what="the transmitter's two levels, its edges read to the fraction of a sample"),
+                TransferCurve("levels", self.forward, curve=self.rails, takes="the transmitter's level, V", gives=f"the drive, {self.output_domain}")) + (
+                    (Source("circuit noise", what="noise", declares=noise),) if noise else ())
+
+    def init_state(self, timebase: TimeBase, rng: np.random.Generator):
+        return {"switch": None, "noise": rng.spawn(1)[0].bit_generator.state if any(self._noise_levels()) else None}
+
+    def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
+        from linkelf.core.signal.analog.driver_contract import switching_chunk
+
+        if chunk.kind != "waveform":
+            raise ValueError(f"{self.name} takes the transmitter's waveform, not a {chunk.kind} chunk")
+        state = dict(state)
+        side, state["switch"] = switching_chunk(chunk.values, int(chunk.start), state["switch"], levels_in=self.input_levels_v, amplitude=1.0,
+                                                tau_samples=float(self.circuit.tau_before_s) / self.timebase.dt_s, delay_rise_samples=0.0, delay_fall_samples=0.0)
+        lo, hi = self.levels
+        y = 0.5 * (lo + hi) + 0.5 * (hi - lo) * side
+        if state["noise"] is not None:
+            rng = np.random.Generator(np.random.PCG64())
+            rng.bit_generator.state = state["noise"]
+            n_lo, n_hi = self._noise_levels()
+            y = y + np.sqrt(0.5 / self.timebase.dt_s * np.maximum(n_lo + 0.5 * (1 + side) * (n_hi - n_lo), 0.0)) * rng.standard_normal(chunk.n)
+            state["noise"] = rng.bit_generator.state
+        return ProcessResult(out=Chunk(y, chunk.start, chunk.timebase, "waveform", self.output_domain), state=state, consumed=chunk.n)
+
+
+class StatedDriverFfe(NamedTuple):
+    """The stated figures a :class:`DriverFfe`'s circuit took over (:meth:`DriverFfe.with_circuit`), compared in
+    :meth:`DriverFfe.figures`.
+
+    Attributes
+    ----------
+    pole_hz : float, optional
+        The stated ``pole_hz``: the least the circuit's own pole may be.
+    output_ohm : float or callable, optional
+        The stated ``output_ohm``.
+    """
+
+    pole_hz: float | None = None
+    output_ohm: object = None
+
+
+@dataclass
 class DriverFfe(TxFfe):
-    """The Tx FFE in the driver: an analog FIR of segment groups at the output, at its system level.
+    """The Tx FFE in the driver: an analog FIR of segment groups at the output, at its system level or
+    with its output stage built from its circuit (:meth:`with_circuit`).
 
     A transmitter's FFE (role ``"tx_ffe"`` of the equalizer contract, :class:`~linkelf.blocks.equalizer.TapEqualizer`) built by its
     driver rather than its DSP: each tap is a group of the driver's segments driving a delayed copy of the data, and the copies add
@@ -1932,13 +2110,33 @@ class DriverFfe(TxFfe):
         about 52 ohm, PDF p. 47) or a function of the weights applied, ``output_ohm(taps)``, for a driver whose impedance moves with
         its setting. Reported (:attr:`output_impedance_ohm`) for the port that drives the link (:class:`~linkelf.blocks.network.TxPort`
         ``r_ohm``); the block does not change the port. None: not stated.
+    swing_v : float, optional, keyword only
+        The driver's swing for its circuit: the differential amplitude at a matched receiver with every segment driving one way, V. A
+        :class:`~linkelf.blocks.transmitter.PamTransmitter` that holds the block sets it to its own outer level. No effect with no circuit.
+    loading : DriverFfeLoading, optional, keyword only
+        What its output drives (:class:`~linkelf.core.signal.analog.driver_ffe_contract.DriverFfeLoading`: the pad and the line), required
+        to attach a circuit.
+    circuit : DriverFfeCircuit, optional, keyword only
+        The circuit its output stage is built from, any topology of the contract; :meth:`with_circuit` derives it. It gives the output
+        node's pole and resistance, so ``pole_hz`` and ``output_ohm`` are refused beside it.
+    circuit_noise : bool, default True, keyword only
+        With a circuit, whether its own noise is drawn (by the transmitter that holds the block).
+    stated : StatedDriverFfe, optional, keyword only
+        The stated figures its circuit took over.
 
     Notes
     -----
     **Built with its defaults it is** :class:`~linkelf.blocks.tx_dsp.TxFfe` **to the bit**, in a transmitter and on its own: the taps
     applied as asked, at whole UIs, with no pole (``equalizer_level`` ``"ideal"``). A parameter away from its default makes it
-    ``"system"``; bypassed (``"off"``) it is a through, its taps, skews, jitter and pole all gone. No circuit level is built:
-    the contract's ``"circuit"`` stays an unused slot.
+    ``"system"``; bypassed (``"off"``) it is a through, its taps, skews, jitter, pole and circuit's noise all gone. With a circuit it is
+    ``"circuit"``.
+
+    **Its circuit** (:mod:`~linkelf.core.signal.analog.driver_ffe_circuit`). :meth:`with_circuit` derives a topology from the
+    swing, the number of taps and the segments, on ``loading``. The weights applied are the system level's; they must fill the driver (their
+    sizes add to 1). The circuit gives the output node's pole, which every engine and the solve's basis then read, its output resistance,
+    its noise and its power. A stated ``pole_hz`` becomes the least that pole may be. When the swing, the taps' number, the segments or the
+    loading moves, the block derives the circuit again with the same devices. The noise is white through the pole: the
+    transmitter draws it per sample ahead of the pole, after every other draw, and the walk carries its density to the decision. The taps' skews and jitter stay stated figures: their flops and buffers are not part of the circuit.
 
     **The weights** (:meth:`realized_taps`): the taps asked go to the segments, which apply :attr:`weights`; with ``segments`` or
     ``normalize_peak`` the swing the cursor gives up to fit the other taps at the same peak is :attr:`swing`
@@ -1970,7 +2168,11 @@ class DriverFfe(TxFfe):
         Form ``"2d_lut"`` or floating banks (a DSP FFE's); ``segments`` not a whole number of 1 or more, or taps other than the main
         taking more than N segments; skews not one per tap or not finite; a tap jitter negative, not finite or not one per tap; a pole
         not between 0 and fs / 2; an output impedance not above 0; taps with no magnitude to normalize. On its own, a chunk with a skew,
-        a tap jitter or a pole. In a transmitter: as the Notes say.
+        a tap jitter or a pole. In a transmitter: as the Notes say. A circuit not of the contract, given by its own values that are not
+        this block's, beside a ``pole_hz`` or an ``output_ohm``, or with weights it cannot apply; a loading or a swing out of its range;
+        stated figures with no circuit.
+    UnrealizableResponse
+        A setting for which no circuit of its topology exists.
 
     Warns
     -----
@@ -2003,8 +2205,13 @@ class DriverFfe(TxFfe):
     tap_jitter_rms_ui: object = field(default=0.0, kw_only=True)
     pole_hz: float | None = field(default=None, kw_only=True)
     output_ohm: object = field(default=None, kw_only=True)
+    swing_v: float | None = field(default=None, kw_only=True)
+    loading: DriverFfeLoading | None = field(default=None, kw_only=True)
+    circuit: DriverFfeCircuit | None = field(default=None, kw_only=True)
+    circuit_noise: bool = field(default=True, kw_only=True)
+    stated: StatedDriverFfe | None = field(default=None, kw_only=True)
     KNOBS = (Knob("taps", "taps"), Knob("segments", "value"), Knob("normalize_peak", "flag"), Knob("tap_skew_ui", "value", "UI"),
-             Knob("tap_jitter_rms_ui", "value", "UI"), Knob("pole_hz", "value", "Hz"))
+             Knob("tap_jitter_rms_ui", "value", "UI"), Knob("pole_hz", "value", "Hz"), Knob("circuit_noise", "flag"))
     weights: DriverWeights = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -2033,6 +2240,162 @@ class DriverFfe(TxFfe):
         if self.output_ohm is not None and not callable(self.output_ohm) and not float(self.output_ohm) > 0:
             raise ValueError(f"{self.name}: output_ohm is above 0, or a function of the weights, not {self.output_ohm!r}")
         self.weights = driver_weights(self.taps, segments=self.segments, normalize=bool(self.normalize_peak))
+        self._take_circuit()
+
+    # ------------------------------------------------------------------ its circuit
+
+    def _asked_response(self, pole_hz=None) -> DriverFfeResponse:
+        return DriverFfeResponse(float(self.swing_v), int(self.taps.size), self.segments, pole_hz)
+
+    def _take_circuit(self) -> None:
+        """Its circuit at this block's settings: as it is where it gives them, derived again where one moved."""
+        if self.swing_v is not None and not (math.isfinite(self.swing_v) and self.swing_v > 0):
+            raise ValueError(f"{self.name}: swing_v is above 0, not {self.swing_v!r}")
+        if self.loading is not None:
+            c, r = getattr(self.loading, "c_pad_f", None), getattr(self.loading, "r_t_ohm", None)
+            if c is None or r is None or not (math.isfinite(c) and c >= 0 and math.isfinite(r) and r > 0):
+                raise ValueError(f"{self.name}: loading is a DriverFfeLoading, a capacitance of 0 or more and a line above 0 ohm, not "
+                                 f"{self.loading!r}")
+        if self.circuit is None:
+            if self.stated is not None:
+                raise ValueError(f"{self.name}: stated figures are a circuit's comparison; this block has no circuit")
+            return
+        if not isinstance(self.circuit, DriverFfeCircuit):
+            raise ValueError(f"{self.name}: circuit is a DriverFfeCircuit, a topology of the contract (a SegmentedVoltageDriver, a "
+                             f"ShuntBranchDriver, a CurrentModeFfeDriver or another), not {type(self.circuit).__name__}")
+        if self.pole_hz is not None or self.output_ohm is not None:
+            raise ValueError(f"{self.name}: its circuit gives the output node's pole and resistance; give no pole_hz or output_ohm beside it (a "
+                             "stated pole is asked of the circuit when it is attached: with_circuit)")
+        if self.swing_v is None:
+            self.swing_v = float(self.circuit.response.swing_v)
+        need = None if self.stated is None else self.stated.pole_hz
+        ask, has, on = self._asked_response(need), self.circuit.response, self.circuit.loading
+        moved = self.loading is not None and on is not None and not np.allclose(self.loading, on, rtol=1e-9, atol=0.0)
+        same = (math.isclose(ask.swing_v, has.swing_v, rel_tol=1e-9) and ask.n_taps == has.n_taps and ask.segments == has.segments
+                and (need is None or has.pole_hz is None or has.pole_hz >= need * (1 - 1e-9)))
+        if moved or not same:
+            self.circuit = self._derived(self.circuit.with_response, ask, self.loading)
+        if self.circuit.pole_hz is not None:
+            pole_sos(self.circuit.pole_hz, 1.0 / self.timebase.dt_s)             # checks it against the grid
+        if not self.bypass:
+            try:
+                self.circuit.check_weights(self.weights.taps)
+            except ValueError as e:
+                raise ValueError(f"{self.name}: {e}") from None
+
+    def _derived(self, make, *args, **kwargs):
+        try:
+            return make(*args, **kwargs)
+        except UnrealizableResponse as e:
+            raise UnrealizableResponse(f"{self.name}: {e}") from None
+
+    def with_circuit(self, topology, **device) -> "DriverFfe":
+        """The same driver's FFE with its output stage a circuit of ``topology``, derived from its swing, its taps and its segments on its
+        ``loading``.
+
+        A stated ``pole_hz`` is asked of the circuit as the least its pole may be, and with ``output_ohm`` moves to ``stated``: the
+        circuit's own run in their place, and :meth:`figures` shows both.
+
+        Parameters
+        ----------
+        topology : type
+            A class meeting :class:`~linkelf.core.signal.analog.driver_ffe_contract.DriverFfeCircuit`:
+            :class:`~linkelf.core.signal.analog.driver_ffe_circuit.SegmentedVoltageDriver`,
+            :class:`~linkelf.core.signal.analog.driver_ffe_circuit.ShuntBranchDriver`,
+            :class:`~linkelf.core.signal.analog.driver_ffe_circuit.CurrentModeFfeDriver`, or another.
+        **device
+            What the topology needs beside: its devices' figures and its supply (``topology.device_from_table`` reads them from a device
+            table), its biases, ``c_logic_f``.
+
+        Returns
+        -------
+        DriverFfe
+
+        Raises
+        ------
+        ValueError
+            A block with a circuit already, with no ``swing_v`` or no ``loading``, weights that do not fill the driver, or a topology that is
+            not a class of the contract.
+        UnrealizableResponse
+            No circuit of the topology gives the swing and the stated pole on the loading (the topology's reason).
+
+        Examples
+        --------
+        >>> from linkelf.core.signal.analog.driver_ffe_circuit import ShuntBranchDriver
+        >>> from linkelf.devices import load_device_table
+        >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=32)
+        >>> d = DriverFfe("drv_ffe", tb, taps=(0.75, -0.25), segments=16, swing_v=0.2, loading=DriverFfeLoading(100e-15), pole_hz=40e9)
+        >>> c = d.with_circuit(ShuntBranchDriver, **ShuntBranchDriver.device_from_table(load_device_table("example_finfet")))
+        >>> c.equalizer_level, round(c.pole_in_run_hz / 1e9, 1), c.output_impedance_ohm, c.stated.pole_hz
+        ('circuit', 56.0, 50.0, 40000000000.0)
+        """
+        if self.circuit is not None:
+            raise ValueError(f"{self.name}: it has a circuit already; with_circuit attaches one to a driver's FFE of its system level")
+        if self.swing_v is None or self.loading is None:
+            raise ValueError(f"{self.name}: a circuit is derived from the swing on what the output drives: give swing_v and "
+                             "loading=DriverFfeLoading(c_pad_f=..., r_t_ohm=...)")
+        if not (isinstance(topology, type) and issubclass(topology, DriverFfeCircuit)):
+            raise ValueError(f"{self.name}: a topology is a class of the contract (DriverFfeCircuit), not {topology!r}")
+        circuit = self._derived(topology.from_response, self._asked_response(self.pole_hz), self.loading, **device)
+        return dataclasses.replace(self, circuit=circuit, stated=StatedDriverFfe(self.pole_hz, self.output_ohm), pole_hz=None, output_ohm=None)
+
+    def without_circuit(self) -> "DriverFfe":
+        """The same driver's FFE at its system level: its circuit's pole and resistance as stated figures, no noise of its own. Itself
+        with no circuit."""
+        if self.circuit is None:
+            return self
+        return dataclasses.replace(self, circuit=None, stated=None, pole_hz=self.circuit.pole_hz, output_ohm=float(self.circuit.output_ohm))
+
+    def figures(self, *, n_levels: int = 2, levels=None) -> DriverFfeFigures:
+        """Its driver's figures, each given or derived, beside the stated ones the circuit took over: the circuit's values, its output
+        node's pole and resistance, its noise at the receiver (its density below the pole, and its RMS through it) and its power by part
+        with the weights applied to random data at one symbol per UI: of ``n_levels`` equally spaced levels, two unless given (the block does
+        not know its transmitter's), or of ``levels``, the outer ones +-1.
+
+        Raises
+        ------
+        ValueError
+            A block with no circuit, or bypassed; a power the circuit refuses to average.
+        """
+        if self.circuit is None:
+            raise ValueError(f"{self.name}: figures() reads a circuit's figures; attach one first (with_circuit)")
+        if self.bypass:
+            raise ValueError(f"{self.name}: bypassed, no driver runs, so it has no figures")
+        c, w = self.circuit, self.weights.taps
+        given = set(c.given())
+        out = [Figure(n, v, u, "given" if n in given else "derived") for n, v, u in c.values()]
+        out.append(Figure("output_ohm", float(c.output_ohm), "ohm", "derived"))
+        if c.pole_hz is not None:
+            out.append(Figure("pole_hz", float(c.pole_hz), "Hz", "derived"))
+        if c.has_noise:
+            out.append(Figure("noise_v_per_rthz", math.sqrt(c.noise_v2_per_hz(w)), "V/rtHz", "derived"))
+            if c.pole_hz is not None:
+                out.append(Figure("noise_rms_v", math.sqrt(c.noise_v2_per_hz(w) * math.pi * c.pole_hz / 2.0), "V", "derived"))
+        try:
+            power = c.power_w(w, levels=pam_levels(int(n_levels)) if levels is None else levels, f_b_hz=1.0 / self.timebase.ui_s)
+        except NotImplementedError:                                                          # a topology that models none
+            power = {}
+        out += [Figure(f"{k}_power_w", float(v), "W", "derived") for k, v in power.items()]
+        st = self.stated or StatedDriverFfe()
+        stated = [Figure("pole_hz", float(st.pole_hz), "Hz", "stated")] if st.pole_hz is not None else []
+        if st.output_ohm is not None:
+            stated.append(Figure("output_ohm", float(st.output_ohm(w) if callable(st.output_ohm) else st.output_ohm), "ohm", "stated"))
+        return DriverFfeFigures(out, stated)
+
+    @property
+    def pole_in_run_hz(self) -> float | None:
+        """The output node's pole every engine reads: its circuit's, or ``pole_hz``; None with none, or bypassed."""
+        if self.bypass:
+            return None
+        return self.pole_hz if self.circuit is None else self.circuit.pole_hz
+
+    @property
+    def noise_in_run_v2_per_hz(self) -> float:
+        """Its circuit's noise as a run takes it, ahead of the pole, V^2/Hz one-sided; 0 with no circuit, with ``circuit_noise`` off, or
+        bypassed."""
+        if self.circuit is None or not self.circuit_noise or self.bypass or not self.circuit.has_noise:
+            return 0.0
+        return float(self.circuit.noise_v2_per_hz(self.weights.taps))
 
     @classmethod
     def from_post_tap(cls, name, timebase, post, **parameters) -> "DriverFfe":
@@ -2102,7 +2465,10 @@ class DriverFfe(TxFfe):
 
     @property
     def output_impedance_ohm(self) -> float | None:
-        """The output impedance per leg at this setting: ``output_ohm``, or its function of the weights applied; None if not stated."""
+        """The output impedance per leg at this setting: its circuit's, ``output_ohm``, or its function of the weights applied; None if
+        not stated."""
+        if self.circuit is not None:
+            return float(self.circuit.output_ohm)
         if self.output_ohm is None:
             return None
         return float(self.output_ohm(self.weights.taps)) if callable(self.output_ohm) else float(self.output_ohm)
@@ -2126,13 +2492,17 @@ class DriverFfe(TxFfe):
     def node_sos(self):
         """The output node's pole, discretized at the grid's rate (:func:`~linkelf.core.signal.ams.driver_ffe.pole_sos`); None with none
         or bypassed."""
-        return None if self.bypass or self.pole_hz is None else pole_sos(self.pole_hz, 1.0 / self.timebase.dt_s)
+        pole = self.pole_in_run_hz
+        return None if pole is None else pole_sos(pole, 1.0 / self.timebase.dt_s)
 
     @property
     def equalizer_level(self) -> str:
-        """``"off"`` bypassed; ``"system"`` with any of its parameters away from its default; else ``"ideal"``."""
+        """``"off"`` bypassed; ``"circuit"`` with a circuit; ``"system"`` with any of its parameters away from its default; else
+        ``"ideal"``."""
         if self.bypass:
             return "off"
+        if self.circuit is not None:
+            return "circuit"
         stated = (self.segments is not None or bool(self.normalize_peak) or bool(np.any(self.skews_ui)) or bool(np.any(self.jitters_ui))
                   or self.pole_hz is not None or self.output_ohm is not None)
         return "system" if stated else "ideal"
@@ -2160,7 +2530,7 @@ class DriverFfe(TxFfe):
         ValueError
             A basis to give and no pulse, a pulse on another grid, or a tap jitter and no ``n_levels``.
         """
-        if self.bypass or not (np.any(self.skews_ui) or np.any(self.jitters_ui) or self.pole_hz is not None):
+        if self.bypass or not (np.any(self.skews_ui) or np.any(self.jitters_ui) or self.pole_in_run_hz is not None):
             return None
         if pulse is None:
             raise ValueError(f"{self.name}: its taps act through their own paths (skew, jitter, pole): give the SolvePulse")
@@ -2171,13 +2541,15 @@ class DriverFfe(TxFfe):
         if np.any(jit) and n_levels is None:
             raise ValueError(f"{self.name}: its taps' own jitter is a noise in proportion to the symbols' power: give n_levels")
         return driver_ffe_basis(pulse, self.taps.size, self.main, delays_ui=self.skews_ui, sos=self.node_sos,
-                                tail_samples=pole_tail_samples(self.pole_hz, fs) if self.pole_hz is not None else 0,
+                                tail_samples=pole_tail_samples(self.pole_in_run_hz, fs) if self.pole_in_run_hz is not None else 0,
                                 jitter_rms_ui=jit if np.any(jit) else None, jitter_mode=jitter_mode,
                                 symbol_power=None if n_levels is None else pam_symbol_power(int(n_levels)))
 
     def quiet(self) -> "DriverFfe":
-        """The same driver's FFE with no tap jitter: its weights, skews and pole kept."""
-        return self if not np.any(self.jitters_ui) else dataclasses.replace(self, tap_jitter_rms_ui=0.0)
+        """The same driver's FFE with no tap jitter and none of its circuit's noise: its weights, skews and pole kept."""
+        if not np.any(self.jitters_ui) and not self.noise_in_run_v2_per_hz:
+            return self
+        return dataclasses.replace(self, tap_jitter_rms_ui=0.0, circuit_noise=False)
 
     # ------------------------------------------------------------------ on its own: the FIR at one value per UI
 
@@ -2194,15 +2566,15 @@ class DriverFfe(TxFfe):
         """Its taps at whole UIs: :class:`~linkelf.blocks.tx_dsp.TxFfe`'s view, symbol-spaced, with the weights applied. With a skew
         or a pole, the analog FIR they make on the waveform it drives (:func:`~linkelf.core.signal.ams.driver_ffe.driver_ffe_response`),
         its transmitter's hold and edge apart: the transmitter's own view holds the whole."""
-        if self.bypass or not (np.any(self.skews_ui) or self.pole_hz is not None):
+        if self.bypass or not (np.any(self.skews_ui) or self.pole_in_run_hz is not None):
             return super()._linear(f_hz)
         f_hz = np.asarray(f_hz, dtype=float)
-        h = driver_ffe_response(f_hz, self.weights.taps, self.timebase.ui_s, delays_ui=self.skews_ui, pole_hz=self.pole_hz)
+        h = driver_ffe_response(f_hz, self.weights.taps, self.timebase.ui_s, delays_ui=self.skews_ui, pole_hz=self.pole_in_run_hz)
         return LinearView(f_hz=f_hz, h=h, note="the analog FIR on the waveform it drives: its taps' delays and the node's pole")
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
-        if not self.bypass and (self.per_tap_timing or self.pole_hz is not None):
-            raise ValueError(f"{self.name}: its skews, tap jitter and pole act on the waveform, which one value per UI does not hold: "
+        if not self.bypass and (self.per_tap_timing or self.pole_in_run_hz is not None or self.noise_in_run_v2_per_hz):
+            raise ValueError(f"{self.name}: its skews, tap jitter, pole and circuit act on the waveform, which one value per UI does not hold: "
                              "put it in a PamTransmitter (ffe=)")
         return super().forward(chunk, state, settings)
 

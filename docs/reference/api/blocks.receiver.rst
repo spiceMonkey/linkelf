@@ -16,6 +16,7 @@ linkelf.blocks.receiver
    DecisionFeedback
    RxPrecodingDecoder
    AnalogFfe
+   StatedRxFfe
 
 Methods
 -------
@@ -27,4 +28,6 @@ Methods
    AnalogFfe.tap_report
    AnalogFfe.tap_basis
    AnalogFfe.waveform_taps
+   AnalogFfe.with_circuit
+   AnalogFfe.figures
    AdcQuantizer.quantize

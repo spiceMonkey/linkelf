@@ -121,7 +121,7 @@ def first_line(doc: str | None) -> str:
 
 # ------------------------------------------------------------------ a run's result in the field's terms
 
-_UNITS = (("_db_per_hz", "dB/Hz"), ("_ps", "ps"), ("_dbm", "dBm"), ("_db", "dB"), ("_dB", "dB"), ("_ghz", "GHz"), ("_hz", "Hz"), ("_ui", "UI"), ("_v", "V"), ("_w", "W"),
+_UNITS = (("pj_per_bit", "pJ/bit"), ("_db_per_hz", "dB/Hz"), ("_ps", "ps"), ("_dbm", "dBm"), ("_db", "dB"), ("_dB", "dB"), ("_ghz", "GHz"), ("_hz", "Hz"), ("_ui", "UI"), ("_v", "V"), ("_w", "W"),
           ("_pct", "%"), ("_s", "s"))
 
 
@@ -193,6 +193,46 @@ _TDEC_SECOND = (("average_power_dbm", "the average launch power"), ("tdec_patter
                 ("rin_oma_no_reflector_db_per_hz", "RIN_OMA with no reflector past the transmitter (not the test's)"))
 
 
+#: a lane's own reading of its target, bit by bit (``values["reading"]``): the figures read first, then those read after
+_READING_LEAD = (("margin_db", "the margin at the target, by the reading: the light in hand, 10 log10 of its power, before the bit error ratio "
+                               "reaches the target; the verdict is its"),
+                 ("sensitivity_oma_dbm", "the receiver sensitivity: the received OMA at which the reading reaches the target"),
+                 ("log10_ber", "the base-10 logarithm of the bit error ratio the reading gives at the lane's own light"),
+                 ("rx_oma_dbm", "the received optical modulation amplitude (OMA) at the photodiode"))
+_READING_SECOND = (("rx_mean_dbm", "the average received power at the photodiode"), ("launch_oma_dbm", "the launched OMA"),
+                   ("extinction_db", "the launched light's extinction ratio"), ("loss_db", "the light's loss from launch to photodiode"),
+                   ("eye_open_ui", "the eye's opening in time at the slicer, UI"))
+
+
+def _reading_figures(lead: list, second: list, notes: list, v: dict, target, verdict, profile):
+    """The figures of a lane judged by its own reading, added to ``lead``, ``second`` and ``notes``; its verdict: the run's, or, where the
+    run's is its count's alone, the reading's by the rule the design's builder gives (``verdict_of``), but for a count that proves a
+    fail."""
+    from linkelf.system._designs import builder_of
+
+    rule = getattr(builder_of(profile), "verdict_of", None)
+    r = v["reading"]
+    lead += [figure(k, r[k], w) for k, w in _READING_LEAD]
+    lead += [figure("target", target, "the target bit error ratio, DER_0 (the profile's)"),
+             figure("pj_per_bit", r["pj_per_bit"]["total"], "the energy a bit, the parts below together")]
+    second += [figure(k, r[k], w) for k, w in _READING_SECOND if k in r]
+    second.append(figure("pj_per_bit_by_part", r["pj_per_bit"], "the energy a bit by part, pJ"))
+    second += [figure("bit_errors", v["bit_errors"], "bit errors counted at the lane's own light, simulated by the time-domain engine"),
+               figure("n_bits", v["n_bits"], "bits counted"), figure("ber", v["ber"], "the counted bit error ratio"),
+               figure("interval", list(v["interval"]), "its two-sided 99 % interval; with no error, 0 and the one-sided bound")]
+    for i, c in enumerate(v.get("checks") or ()):
+        second.append(figure(f"check_{i + 1}", {k: plain(c[k]) for k in ("reading", "ber", "interval", "errors", "n_bits", "x_db", "agrees")},
+                             f"errors counted at less light, where the reading gives {c['reading']:g}: whether the count bears it out"))
+    basis = v.get("verdict_basis")
+    if rule is not None:
+        counted, basis = verdict, "the reading, bit by bit, at the lane's own received power"
+        verdict = "fail" if counted == "fail" else rule(float(r["margin_db"]))
+        notes.append(f"the package's result.verdict is its count's alone, {counted!r}: {v['statement']}, and no count of this length reaches "
+                     f"{target:g}")
+    notes.append(f"the verdict against the target: {verdict} ({basis}); within 0.2 dB of nothing it is not proven")
+    return verdict
+
+
 def _limited(f: dict, checks) -> dict:
     """A figure with the rows that limit it: each one's bound, its level and whether it is met, as the run judged it."""
     rows = [{"bound": c.bound, "limit": plain(c.limit), "met": bool(c.met)} for c in checks if c.quantity == f["name"]]
@@ -262,7 +302,9 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
     verdict, target = getattr(result, "verdict", None), getattr(result, "target", None)
     optical = kind in ("nrz_optical", "pluggable", "mrm")
     powers = _MRM_POWER if kind == "mrm" else _OPTICAL_POWER
-    if a in ("ber", "sensitivity") and e == "time_domain":
+    if a == "ber" and isinstance(v.get("reading"), dict):
+        verdict = _reading_figures(lead, second, notes, v, target, verdict, profile)
+    elif a in ("ber", "sensitivity") and e == "time_domain":
         errors = v.get("errors")
         if errors is not None and "bit_errors" not in v:                  # run_system's count
             from linkelf.core.analysis.measure import clustered_interval, count_dispersion
@@ -289,6 +331,13 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
                 notes.append(f"the count: {v['statement']}")
             if optical and _get(v, "power", "rx_oma_dbm") is not None:
                 lead += [figure(k, _get(v, "power", k), w) for k, w in powers[:2]]
+            if v.get("oma_pd_dbm") is not None:
+                lead.append(figure("oma_pd_dbm", v["oma_pd_dbm"], "the received optical modulation amplitude (OMA, outer) at the photodiode"))
+                if math.isfinite(v["slicer_snr_db"]):                     # solved in this run; a run at given settings solves none
+                    lead.append(figure("slicer_snr_db", v["slicer_snr_db"], "the slicer SNR its receiver was solved to: the levels' mean "
+                                       "square over the error's, the decisions fed back taken as right"))
+                notes.append("TDECQ is the transmitter's own run, an exploration figure: analysis='tdecq' on the link's transmitter (options "
+                             "{'part': 'transmitter'})")
             if v.get("power_margin_extrapolated_db") is not None:         # a target no count reaches
                 lead += [figure("ber_extrapolated", v.get("ber_extrapolated"),
                                 "the bit error ratio at the design point by extrapolation: the line of Q against the received power "
@@ -306,12 +355,17 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
         if sens:
             how = ("by extrapolation from counted points (the line of Q against the received power)" if sens.get("method") != "counted"
                    else "counted")
-            lead += [figure("rx_oma_at_target_dbm", sens.get("rx_oma_at_target_dbm"),
-                            f"the receiver sensitivity: the received OMA at which the bit error ratio reaches the target, {how}"),
-                     figure("power_margin_db", sens.get("power_margin_db"),
-                            "the power margin: the extra optical loss before the photodiode at which the bit error ratio reaches the "
-                            f"target, {how}"),
-                     figure("rx_power_at_target_dbm", sens.get("rx_power_at_target_dbm"), "the average received power there")]
+            if "rx_oma_at_target_dbm" not in sens and v.get("oma_pd_dbm") is not None:
+                lead.append(figure("power_margin_db", sens["power_margin_db"], "the power margin: the extra optical loss before the photodiode at "
+                                   f"which the bit error ratio reaches the target, {how}, the receiver held as the design point solved it"))
+                notes.append("the receiver sensitivity in OMA is oma_pd_dbm less power_margin_db")
+            else:
+                lead += [figure("rx_oma_at_target_dbm", sens.get("rx_oma_at_target_dbm"),
+                                f"the receiver sensitivity: the received OMA at which the bit error ratio reaches the target, {how}"),
+                         figure("power_margin_db", sens.get("power_margin_db"),
+                                "the power margin: the extra optical loss before the photodiode at which the bit error ratio reaches the "
+                                f"target, {how}"),
+                         figure("rx_power_at_target_dbm", sens.get("rx_power_at_target_dbm"), "the average received power there")]
             if sens.get("converged") is False:
                 notes.append("the search for the receiver sensitivity did not converge: this run gives no sensitivity and no power margin"
                              if not math.isfinite(sens["power_margin_db"]) else
@@ -391,10 +445,14 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
                                                  ("oma_outer_dbm", "the outer OMA"), ("extinction_ratio_db", "the extinction ratio"),
                                                  ("average_power_dbm", "the average launch power")) if k in q]
         second += [figure(k, val, "as the TDECQ measurement reports it") for k, val in q.items()
-                   if k not in ("tdecq_db", "oma_outer_dbm", "extinction_ratio_db", "average_power_dbm")]
+                   if k not in ("tdecq_db", "oma_outer_dbm", "extinction_ratio_db", "average_power_dbm")
+                   and (rep.checks or math.isfinite(val))]                # an exploration's test leaves TECQ out: no figure of it
         if rep is not None:
-            verdict = "every limit met" if rep.passed else "a limit not met"
+            verdict = "no limit judged" if not rep.checks else "every limit met" if rep.passed else "a limit not met"
             notes.append(f"the corner of the largest TDECQ: {rep.worst}; {len(rep.checks)} limit(s) checked")
+            if not rep.checks:
+                notes.append("an exploration figure: the test is the 200G one scaled to this signaling rate, its reference equalizer a "
+                             "proposal's; no standard sets this test or a limit for it")
     elif a == "tdec":
         checks, skipped = tuple(result.checks), dict(result.not_judged)
         lead += [_limited(figure(k, v[k], w), checks) for k, w in _TDEC_LEAD if k in v]
@@ -435,6 +493,7 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
     ctle = ctle_view(getattr(at, "link", at)) if at is not None else None
     if ctle is None and link is not None:
         ctle = ctle_view(link)
+    notes += plan.get("trust", ())
     return {"lead": lead, "second": second, "verdict": verdict, "target": plain(target) if target is not None else None, "ctle": ctle,
             "notes": notes}
 
@@ -467,6 +526,14 @@ def _more_text(summary: dict) -> list[str]:
     return lines
 
 
+def _trust(summary: dict) -> list[str]:
+    """How far to trust a result of a design for exploration, as its notes say it (:attr:`~linkelf.mcp_server.library.Design.trust`)."""
+    from linkelf.mcp_server.library import DESIGNS
+
+    design = DESIGNS.get(str(summary.get("provenance", {}).get("profile") or "").removeprefix("design/"))
+    return [n for n in summary.get("notes", ()) if design is not None and n in design.trust]
+
+
 def result_text(summary: dict) -> str:
     """A few lines of a result's summary for a client that reads only text: the lead figures, the verdict, the CTLE, the warnings."""
     def show(f):
@@ -491,6 +558,7 @@ def result_text(summary: dict) -> str:
         lines.append(f"CTLE {c['block']}: {c['peaking_db']:.2f} dB of peaking (g_DC {c['g_dc_db']:g} dB)" if c.get("g_dc_db") is not None
                      else f"CTLE {c['block']}: {c['peaking_db']:.2f} dB of peaking")
     lines += [f"warning: {w}" for w in summary["warnings"]]
+    lines += _trust(summary)
     if summary.get("data"):
         lines.append("data: " + ", ".join(d["name"] for d in summary["data"]))
     if summary.get("plots"):

@@ -39,6 +39,8 @@ loss says -0.04 dB (the optical note's PmFiber row). A delay of a whole number o
 Kaiser-windowed sinc of ``n_taps`` taps on the slow axis, with the fast axis delayed by its centre, so the block then delays both
 by ``(n_taps - 1) // 2`` samples (``delay_samples()``).
 
+*Reference:* I. P. Kaminow, IEEE J. Quantum Electron. 17(1), 1981.
+
 Knobs
 -----
 

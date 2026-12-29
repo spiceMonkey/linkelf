@@ -28,6 +28,8 @@ function pages and examples that go deeper. The last says how LinkElf warns, and
    pam4_pluggable
    siph_pluggable
    mrm_cpo_link
+   vcsel_lane
+   micro_led_lane
    sparameter_sections
    clock_sources
    receiver_clock

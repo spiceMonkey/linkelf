@@ -13,7 +13,9 @@ linkelf.blocks.analog
    TiaNoiseDoubleCountWarning
    TxDriver
    SwitchingDriver
+   LaserDriver
    DriverFfe
+   StatedDriverFfe
    CtleStage
    Ctle
    CtleNoiseDoubleCountWarning
@@ -53,6 +55,13 @@ Methods
    DriverFfe.from_post_tap
    DriverFfe.realized_taps
    DriverFfe.tap_basis
+   DriverFfe.with_circuit
+   DriverFfe.without_circuit
+   DriverFfe.figures
    SwitchingDriver.figures
    SwitchingDriver.rails
    SwitchingDriver.small_signal
+   LaserDriver.figures
+   LaserDriver.laser_port
+   LaserDriver.noise_declarations
+   LaserDriver.rails

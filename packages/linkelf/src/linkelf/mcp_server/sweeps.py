@@ -24,10 +24,12 @@ refuses while it runs keeps its reason and the sweep goes on; a sweep with no po
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 from linkelf.mcp_server import library as L
-from linkelf.mcp_server.analyses import _SEARCHED, WORKER_S, _key, engine_refusal, link_kind, memory_class, plan, snippet_parts
+from linkelf.mcp_server.analyses import (_SEARCHED, WORKER_S, _builder, _key, _refuse_edits, engine_refusal, link_kind, memory_class, memory_need, plan,
+                                         snippet_parts)
 from linkelf.mcp_server.analyses import estimate as run_estimate
 from linkelf.mcp_server.jobs import Analysis, Estimate
 from linkelf.mcp_server.library import ToolError
@@ -135,6 +137,7 @@ def plans(ws, points: list[dict], vary: str, name: str, analysis: str, engine: s
     for pt in points:
         record = pt["entry"]["record"]
         if vary == "setting" and settings_job is None and link_kind(record) in _SEARCHED:
+            _refuse_edits(pt["entry"], link_kind(record), _builder(record))           # a setting its run would leave out, held or not
             raise ToolError("this design's run searches its receiver at every point and could set the swept setting again: run the design "
                             "once, then sweep with settings_from=<that job>, which holds every other setting where the search left it")
         try:
@@ -153,6 +156,14 @@ def memory(ps: list[dict]) -> tuple[str, str]:
     rows = [memory_class(p) for p in ps]
     cls, why = next((r for r in rows if r[0] == "heavy"), rows[0])
     return cls, f"its points run one at a time: {why}"
+
+
+def need(queue, ps: list[dict]):
+    """What the sweep is expected to hold (:class:`~linkelf.mcp_server.jobs.MemoryNeed`): its points run one at a time, so what the one that
+    holds the most does; none where a point has no figure."""
+    each = [memory_need(queue, p) for p in ps]
+    most = next((m for m in each if m.gb is None), None) or max(each, key=lambda m: m.gb)
+    return most if len(each) == 1 else dataclasses.replace(most, basis=f"the most of its {len(each)} points, which run one at a time: {most.basis}")
 
 
 def estimate(queue, points: list[dict], ps: list[dict]) -> Estimate:

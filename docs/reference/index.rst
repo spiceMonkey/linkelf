@@ -92,15 +92,26 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/core.signal.analog.circuit_contract
    api/core.signal.analog.ctle_circuit
    api/core.signal.analog.ctle_contract
+   api/core.signal.analog.decision_circuit
    api/core.signal.analog.driver_circuit
    api/core.signal.analog.driver_contract
+   api/core.signal.analog.driver_ffe_circuit
+   api/core.signal.analog.driver_ffe_contract
    api/core.signal.analog.esd_circuit
    api/core.signal.analog.esd_contract
    api/core.signal.analog.filters
    api/core.signal.analog.gain_stage
+   api/core.signal.analog.interpolator_circuit
+   api/core.signal.analog.interpolator_contract
+   api/core.signal.analog.laser_driver_circuit
+   api/core.signal.analog.laser_driver_contract
    api/core.signal.analog.line_law
    api/core.signal.analog.network
+   api/core.signal.analog.rx_ffe_circuit
+   api/core.signal.analog.rx_ffe_contract
    api/core.signal.analog.sparams
+   api/core.signal.analog.summer_circuit
+   api/core.signal.analog.summer_contract
    api/core.signal.analog.tia_circuit
    api/core.signal.analog.tia_contract
    api/core.signal.analog.vga
@@ -109,11 +120,15 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/core.signal.analog.circuit_model_library.driver
    api/core.signal.analog.circuit_model_library.entry
    api/core.signal.analog.circuit_model_library.esd
+   api/core.signal.analog.circuit_model_library.interpolator
+   api/core.signal.analog.circuit_model_library.laser_driver
    api/core.signal.analog.circuit_model_library.latch
    api/core.signal.analog.circuit_model_library.modulator
    api/core.signal.analog.circuit_model_library.peaking
    api/core.signal.analog.circuit_model_library.photodiode
    api/core.signal.analog.circuit_model_library.registry
+   api/core.signal.analog.circuit_model_library.rx_ffe
+   api/core.signal.analog.circuit_model_library.summer
    api/core.signal.analog.circuit_model_library.tia
    api/core.signal.analog.circuit_model_library.tia_input
    api/core.signal.analog.circuit_model_library.vocabulary
@@ -154,13 +169,19 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/core.signal.optical.electrodes
    api/core.signal.optical.fiber
    api/core.signal.optical.field
+   api/core.signal.optical.imaging_fiber
    api/core.signal.optical.laser
+   api/core.signal.optical.lateral_photodiode
+   api/core.signal.optical.micro_led
    api/core.signal.optical.microring
    api/core.signal.optical.modulators
+   api/core.signal.optical.multimode
    api/core.signal.optical.photodetector
+   api/core.signal.optical.pin_photodiode
    api/core.signal.optical.pmd
    api/core.signal.optical.polarization
    api/core.signal.optical.reflections
+   api/core.signal.optical.vcsel
    api/core.signal.optical.waveguide_photodiode
 
 .. toctree::
@@ -178,6 +199,8 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/core.noise.optical.laser
    api/core.noise.optical.mpi
    api/core.noise.optical.shot
+   api/core.noise.optical.thermal_light
+   api/core.noise.optical.vcsel
 
 .. toctree::
    :maxdepth: 2
@@ -346,13 +369,20 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/profiles.clock_components
    api/profiles.cpx_400g
    api/profiles.laser_noise
+   api/profiles.micro_led
+   api/profiles.micro_led_npo
    api/profiles.mrm_cpo_nrz
+   api/profiles.multimode_fiber
    api/profiles.nrz_reference
    api/profiles.pam4_pluggable
+   api/profiles.photodiode
    api/profiles.siph_pluggable
+   api/profiles.vcsel
+   api/profiles.vcsel_npo
    api/system.build
    api/system.link_analysis
    api/system.realize
+   api/system.receiver_power
 
 .. toctree::
    :maxdepth: 2
@@ -371,6 +401,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
 
    api/mcp_server.analyses
    api/mcp_server.checks
+   api/mcp_server.circuits
    api/mcp_server.cli
    api/mcp_server.jobs
    api/mcp_server.judging

@@ -17,7 +17,8 @@ __all__ = ["ENTRIES", "SOURCE_DEGENERATED_PAIR", "PASSIVE_RC", "CASCADE", "draw_
 _PALERMO_CTLE = Reference("S. Palermo, \"RX FIR & CTLE Equalization\", ECEN 689 High-Speed Links Circuits and Systems, lecture 18, "
                           "Texas A&M University, 2010", "slides 11 to 15: the passive RC CTLE and the source-degenerated pair",
                           "palermo_l18_689_2010")
-_JUNG = Reference("K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 2011",
+_JUNG = Reference("K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 54th IEEE "
+                  "International Midwest Symposium on Circuits and Systems (MWSCAS), 2011, doi 10.1109/MWSCAS.2011.6026623",
                   "section III: the degenerated CTLE's power from V*, its integrated thermal noise", "jung_lu_alon_2011")
 _THESIS = Reference("Equalization circuits' compact models built from the last stage backwards, UC Berkeley technical report "
                     "UCB/EECS-2016-178", "chapter 4, Eqs. 4.1 to 4.15: g_m from the gain, the pole and the self-loading ratio",
@@ -140,6 +141,7 @@ SOURCE_DEGENERATED_PAIR = CircuitEntry(
     family="ctle",
     status="built",
     implementation=SourceDegeneratedCtle,
+    choose="The usual continuous-time equalizer: it gives gain and drives its load.",
     summary="The active CTLE: a differential pair whose sources are joined by R_S in parallel with C_S. Its zero is the degeneration's "
             "corner, its first pole that corner raised by the degeneration's loop gain, its second the output node's. Tuned per "
             "setting by R_S and C_S; g_m and R_D are shared by every setting.",

@@ -95,6 +95,8 @@ the driver's impedance, the reflections and the termination, and the block runs 
 a measured response of driver and ring characterized together, the drive straight in. The bias is added at the curve, as from a bias
 tee at the device, so the network and the electrode carry the drive alone. With none of them the drive reaches the curve as it is.
 
+*Reference:* the ring, W. Bogaerts et al., Laser Photonics Rev. 6(1), 2012; its response in time, B. E. Little et al., J. Lightwave Technol. 15(6), 1997, and W. D. Sacher and J. K. S. Poon, Opt. Express 16(20), 2008; the loss that moves with the bias, J. Muller et al., Sci. Rep. 4, 6310, 2014.
+
 Knobs
 -----
 

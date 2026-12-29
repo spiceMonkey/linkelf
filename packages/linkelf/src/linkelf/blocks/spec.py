@@ -35,8 +35,25 @@ def _array(x: np.ndarray) -> dict:
     return {"__array__": {"dtype": str(x.dtype), "shape": list(x.shape), **data}}
 
 
+def _marks(x) -> dict:
+    """What a type keeps beside its fields and a spec keeps with them (a field declared ``metadata={"spec": True}`` and not taken by its
+    constructor): a circuit's names of the values it derived. Nothing where there is none, so a spec without is as it was."""
+    got = {f.name: encode(getattr(x, f.name)) for f in dataclasses.fields(x) if not f.init and f.metadata.get("spec") and getattr(x, f.name)}
+    return {"marks": got} if got else {}
+
+
+def _marked(x, marks: dict):
+    kept = {f.name for f in dataclasses.fields(x) if not f.init and f.metadata.get("spec")} if marks else set()
+    for k, v in marks.items():
+        if k not in kept:
+            raise ValueError(f"a link spec marks {type(x).__name__} with {k!r}, which it does not keep")
+        object.__setattr__(x, k, decode(v))
+    return x
+
+
 def _fields(x) -> dict:
-    return {f.name: encode(getattr(x, f.name)) for f in dataclasses.fields(x) if f.init}
+    left_out = getattr(x, "_spec_leaves_out", lambda: ())()            # a field another gives, which the type takes once
+    return {f.name: encode(getattr(x, f.name)) for f in dataclasses.fields(x) if f.init and f.name not in left_out}
 
 
 def encode(x):
@@ -62,7 +79,7 @@ def encode(x):
     if isinstance(x, Block):
         return {"__block__": type(x).__name__, "fields": _fields(x)}
     if dataclasses.is_dataclass(x) and not isinstance(x, type):
-        return {"__type__": f"{type(x).__module__}:{type(x).__qualname__}", "fields": _fields(x)}
+        return {"__type__": f"{type(x).__module__}:{type(x).__qualname__}", "fields": _fields(x), **_marks(x)}
     if isinstance(x, tuple) and hasattr(x, "_fields"):
         return {"__type__": f"{type(x).__module__}:{type(x).__qualname__}",
                 "fields": {k: encode(v) for k, v in x._asdict().items()}}
@@ -122,5 +139,5 @@ def decode(x):
             raise ValueError(f"a link spec names the block type {x['__block__']!r}; there are {sorted(types)}")
         return types[x["__block__"]](**{k: decode(v) for k, v in x["fields"].items()})
     if "__type__" in x:
-        return _type(x["__type__"])(**{k: decode(v) for k, v in x["fields"].items()})
+        return _marked(_type(x["__type__"])(**{k: decode(v) for k, v in x["fields"].items()}), x.get("marks") or {})
     raise ValueError(f"a link spec holds an entry with no tag: {sorted(x)}")

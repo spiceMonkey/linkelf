@@ -11,7 +11,8 @@ References, cited as [P] and [J] below (paraphrased, never copied):
   (2010): slides 11 to 15, the passive RC CTLE (its transfer, DC gain, high-frequency gain and peaking) and the active CTLE, a
   differential pair with RC source degeneration (its zero, two poles, DC gain, ideal peak gain and ideal peaking, after Gondi and
   Razavi, JSSC 2007), tuned by R_S and C_S.
-- [J] K. Jung, Y. Lu and E. Alon, "Power Analysis and Optimization for High-Speed I/O Transceivers" (2011), section III: the
+- [J] K. Jung, Y. Lu and E. Alon, "Power Analysis and Optimization for High-Speed I/O Transceivers", 54th IEEE International Midwest
+  Symposium on Circuits and Systems (MWSCAS), 2011, doi 10.1109/MWSCAS.2011.6026623, section III: the
   source-degenerated CTLE in circuit terms with its two poles set equal, its peak gain, zero and pole, its power from the current
   efficiency V* = 2 I_D / g_m, and the integrated thermal noise at its output in closed form, with its limit for a large boost.
 

@@ -1,8 +1,10 @@
 """The circuit model library's transmit driver entries: the unterminated CMOS inverter, the stacked high-swing CMOS driver
-(a cascode), the source-series-terminated segmented driver and the current-mode pair. The stacked driver is ``built``: its equations are the
-closed form of :class:`~linkelf.core.signal.analog.driver_circuit.StackedCmosDriver`,
-checked against it and against independent solves. The others are ``reference`` entries: documented and checked against independent
-solves (switch-level RC networks, DC solves, nodal noise), with no class in the package yet.
+(a cascode), the source-series-terminated segmented driver, its shunt-branch form and the current-mode pair. Four are
+``built``: the stacked driver's equations are the closed form of
+:class:`~linkelf.core.signal.analog.driver_circuit.StackedCmosDriver`, and the last three's those of the Tx FFE's drivers
+(:mod:`~linkelf.core.signal.analog.driver_ffe_circuit`), each checked against its class and against independent solves
+(switch-level RC networks, DC solves, nodal noise). The CMOS inverter is a ``reference`` entry: checked the same way, with no class of its
+own.
 
 Each is modelled at switch level where it switches: a device on is its on-resistance R_on = (R_on W) / W, its drain a capacitance
 (C_d / W) W, its gate (C_g / W) W to the stage before, W each device's own width; a device off is open, its drain's capacitance
@@ -11,13 +13,16 @@ still on its node. The current-mode pair is a small-signal pair around its steer
 
 from __future__ import annotations
 
+import dataclasses
+
 from linkelf.core.signal.analog.circuit_model_library import _draw
 from linkelf.core.signal.analog.driver_circuit import StackedCmosDriver
+from linkelf.core.signal.analog.driver_ffe_circuit import CurrentModeFfeDriver, SegmentedVoltageDriver, ShuntBranchDriver
 from linkelf.core.signal.analog.circuit_model_library.entry import CircuitEntry, DeviceUse, FreeChoice, Limit, Reference, Relation
 from linkelf.core.signal.analog.circuit_model_library.vocabulary import Quantity
 
-__all__ = ["ENTRIES", "CMOS_INVERTER", "STACKED_CMOS", "SST_SEGMENTED", "CURRENT_MODE", "draw_cmos_inverter", "draw_stacked_cmos",
-           "draw_sst_segmented", "draw_current_mode"]
+__all__ = ["ENTRIES", "CMOS_INVERTER", "STACKED_CMOS", "SST_SEGMENTED", "SHUNT_BRANCH", "CURRENT_MODE", "draw_cmos_inverter",
+           "draw_stacked_cmos", "draw_sst_segmented", "draw_shunt_branch", "draw_current_mode"]
 
 
 _RRM_TX_CMOS = Reference("S. Palermo, \"Ring Resonator Modulator TX\", ECEN 721 Optical Interconnects Circuits and Systems, "
@@ -35,7 +40,11 @@ _PALERMO_LINKS = Reference("S. Palermo, \"Electrical Links\" (serial links chapt
 _THESIS = Reference("Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report "
                     "UCB/EECS-2016-178", "chapter 2, Eqs. 2.1 to 2.5: the signalling power of current-mode and voltage-mode drivers",
                     "ucb_eecs_2016_178")
-_JUNG = Reference("K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 2011",
+_THESIS_PEVM = Reference("Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report "
+                         "UCB/EECS-2016-178", "chapter 2 and appendix A: Eqs. 2.1 to 2.5, the signalling power; Eqs. 2.6 and 2.9 to 2.12, the "
+                         "segmented driver with pre-emphasis; Eqs. 2.22 to 2.24, the shunt-branch driver", "ucb_eecs_2016_178")
+_JUNG = Reference("K. Jung, Y. Lu and E. Alon, \"Power Analysis and Optimization for High-Speed I/O Transceivers\", 54th IEEE "
+                  "International Midwest Symposium on Circuits and Systems (MWSCAS), 2011, doi 10.1109/MWSCAS.2011.6026623",
                   "section II and Fig. 2: the source-series-terminated driver, its segments and its power", "jung_lu_alon_2011")
 _FORGHANI = Reference("M. Forghani, Y. Zhao, P. K. Khanna and B. Razavi, \"A 112-Gb/s 58-mW PAM4 Transmitter in 28-nm CMOS "
                       "Technology\", Symposium on VLSI Technology and Circuits, 2023", "the segmented source-series-terminated output "
@@ -125,6 +134,37 @@ def draw_sst_segmented(sd):
     _draw.ground(sd, d, (8.4, -2.0))
     _draw.port(sd, d, (9.2, 0.0), "$v_{rx}$", loc="right")
     _draw.wire(sd, d, (8.4, 0.0), (9.2, 0.0))
+    return d
+
+
+def draw_shunt_branch(sd):
+    """The shunt-branch driver: N_seg segments on each output, each an inverter (R_on, W) from the regulated supply V_drv and a series
+    resistor R_s, and two shunt switches of the same R_on in series between the outputs' inner nodes; each pad's C_L, then the line of R_t."""
+    d = _draw.drawing(sd)
+    for y, vin, vout, up in ((0.0, "$v_{in+}$", "$v_{o+}$", True), (-8.4, "$v_{in-}$", "$v_{o-}$", False)):
+        gate = _inverter(sd, d, 1.4, y, "$W, R_{on}$")
+        _draw.port(sd, d, (gate[0] - 0.6, y), vin)
+        _draw.wire(sd, d, (gate[0] - 0.6, y), gate)
+        _draw.text(sd, d, (1.4, y + 2.4), "$V_{drv}$")
+        _draw.wire(sd, d, (1.4, y), (5.4, y))
+        _draw.dot(sd, d, (5.4, y))
+        _draw.two(sd, d, "Resistor", (5.4, y), (7.8, y), "$R_s$")
+        _draw.text(sd, d, (6.6, y - 0.7), "$N_{seg}$")
+        _draw.dot(sd, d, (8.4, y))
+        _draw.wire(sd, d, (7.8, y), (9.0, y))
+        _draw.two(sd, d, "Capacitor", (8.4, y), (8.4, y - 1.6), "$C_L$", loc="bottom")
+        _draw.ground(sd, d, (8.4, y - 1.6))
+        _draw.box(sd, d, (9.0, y - 0.45), (11.4, y + 0.45), "$R_t$")
+        _draw.wire(sd, d, (11.4, y), (12.0, y))
+        _draw.port(sd, d, (12.0, y), vout, loc="right")
+    top = _draw.nmos(sd, d, drain=(5.4, -2.0), gate_side="left", label="$W, R_{on}$")
+    low = _draw.nmos(sd, d, source=(5.4, -6.4), gate_side="left", label="$W, R_{on}$")
+    _draw.wire(sd, d, (5.4, 0.0), top.drain)
+    _draw.wire(sd, d, top.source, low.drain)
+    _draw.wire(sd, d, low.source, (5.4, -8.4))
+    for m in (top, low):
+        _draw.wire(sd, d, m.gate, (m.gate[0] - 0.4, m.gate[1]))
+        _draw.port(sd, d, (m.gate[0] - 0.4, m.gate[1]), "EN", loc="left")
     return d
 
 
@@ -272,6 +312,8 @@ STACKED_CMOS = CircuitEntry(
     family="driver",
     status="built",
     implementation=StackedCmosDriver,
+    choose="A swing past one core device's rating, from core devices: a switch and a cascode a half, up to twice the rating less a "
+           "threshold; for more switches in series than an inverter.",
     summary="A cascode stack: in each half a thin-oxide switch at its rail, driven by its pre-driver over the core supply, and a "
             "thin-oxide cascode between it and the output whose gate sits at a fixed bias, so the output swings past one device's "
             "rating with every device's |V_GS|, |V_GD|, |V_DS| and |V_GB| within it: a ring modulator's driver past the core supply, "
@@ -461,19 +503,32 @@ STACKED_CMOS = CircuitEntry(
 
 # ------------------------------------------------------------------ the source-series-terminated segmented driver
 
+_SHUNT_RELATIONS = {
+    "elmore": Relation("elmore", "timing", "tau_E",
+                       "C_L * par(R_t, (R_on + R_s) / N_seg) + 3 * N_seg * c_d_per_w * W * par(R_on / N_seg, R_s / N_seg + R_t)",
+                       "the first moment to the pad: each capacitance times the resistance it sees, three switches' drains a segment"),
+    "input_capacitance": Relation("input_capacitance", "loading", "C_in", "3 * N_seg * c_g_per_w * W",
+                                  "every segment's three switches' gates, an output"),
+    "ffe_current": Relation("ffe_current", "power", "I_s", "V_drv / (2 * R_t) * abs(s_o) * (1 - abs(s_o) / 2)",
+                            "the supply's current: the driving share of the segments from V_drv through the shunt and the line in parallel",
+                            "ShuntBranchDriver.current_a"),
+}
+
 #: the circuit model library's entry ``driver.sst_segmented``; its page: :doc:`/circuits/driver.sst_segmented`
 SST_SEGMENTED = CircuitEntry(
     key="driver.sst_segmented",
     name="Source-series-terminated segmented driver",
     family="driver",
-    status="reference",
-    implementation=None,
+    status="built",
+    implementation=SegmentedVoltageDriver,
+    choose="The conventional voltage-mode driver: each output is matched on its own, in common mode as well, and its current grows "
+           "as the taps cancel more of the swing.",
     summary="A voltage-mode driver: in each half N_seg segments in parallel, each an inverter from a regulated supply V_drv and a "
             "series resistor R_s, together matching the line R_t. Matched, the receiver sees half the supply; its static current is a "
             "quarter of a current-mode driver's for the same swing. Segments carry an FFE's taps.",
     schematic=draw_sst_segmented,
     small_signal="Each half: the segments in parallel are R_on / N_seg and R_s / N_seg in series from V_drv (or ground) to the pad, the "
-                 "drains' N_seg (C_d / W) W between them, the pad's C_L, then the line R_t into the far end's R_t (a differential "
+                 "drains, each segment's pull-up's and pull-down's, 2 N_seg (C_d / W) W between them, the pad's C_L, then the line R_t into the far end's R_t (a differential "
                  "termination 2 R_t). Switch level; the resistors' and channels' noise 4 k T R.",
     system_parameters=(
         Quantity("V_sig", r"V_{sig}", "V", "the differential amplitude at the receiver (+-V_sig, half the peak-to-peak)"),
@@ -494,6 +549,8 @@ SST_SEGMENTED = CircuitEntry(
         Quantity("tau_E", r"\tau_E", "s", "the Elmore time constant from the supply to the pad"),
         Quantity("f_out", r"f_{out}", "Hz", "the bandwidth read from tau_E"),
         Quantity("I_sig", r"I_{sig}", "A", "the static current through the line and its terminations"),
+        Quantity("s_o", r"s", "", "the output over its swing with an FFE's weights, sum_k c_k a_(n-k), from -1 to 1"),
+        Quantity("I_s", r"I(s)", "A", "the supply's current at that output"),
         Quantity("P", r"P", "W", "the static power from the supply the regulator runs from"),
         Quantity("S_rx", r"S_{rx}", "V^2/Hz", "the driver's resistances' noise at the receiver's differential input, below the pole"),
         Quantity("C_in", r"C_{in}", "F", "all the segments' gates, the pre-drivers' load"),
@@ -523,17 +580,21 @@ SST_SEGMENTED = CircuitEntry(
         Relation("swing", "circuit_to_system", "V_sig", "V_drv * R_t / (R_out + R_t)",
                  "the receiver's differential amplitude: V_drv across 2 R_out + 2 R_t, 2 R_t at the receiver"),
         Relation("elmore", "timing", "tau_E",
-                 "C_L * par(R_t, (R_on + R_s) / N_seg) + N_seg * c_d_per_w * W * par(R_on / N_seg, R_s / N_seg + R_t)",
+                 "C_L * par(R_t, (R_on + R_s) / N_seg) + 2 * N_seg * c_d_per_w * W * par(R_on / N_seg, R_s / N_seg + R_t)",
                  "the first moment from the supply to the pad: each capacitance times the resistance it sees, the drains' through "
                  "R_on / N_seg on one side and R_s / N_seg + R_t on the other"),
         Relation("bandwidth", "circuit_to_system", "f_out", "1 / (2 * pi * tau_E)", "the bandwidth read from the first moment"),
         Relation("current", "power", "I_sig", "V_drv / (2 * (R_out + R_t))", "one half high and one low: V_drv across the loop"),
         Relation("power", "power", "P", "v_dd * I_sig", "the static current drawn through the regulator from V_DD", "",
                  "Matched, P = V_DD V_sig / (2 R_t), a quarter of a current-mode driver's 2 V_DD V_sig / R_t. The pre-drivers' "
-                 "C V^2 f power is left out; with an FFE splitting the segments the current changes with the data."),
+                 "C V^2 f power is left out (the class counts its gates'); with an FFE splitting the segments the current is ffe_current's."),
+        Relation("ffe_current", "power", "I_s", "V_drv / R_t * (1 / 2 - s_o ** 2 / 4)",
+                 "the supply's current with the segments split between an FFE's taps: a share (1 + s_o) / 2 of one output's conductance up and "
+                 "the rest down, the other output the reverse; the segments that fight draw through each other",
+                 "SegmentedVoltageDriver.current_a"),
         Relation("noise", "noise", "S_rx", "8 * k_B * T * R_out * (R_t / (R_out + R_t)) ** 2",
                  "each half's R_out (its channels and resistors, 4 k T R) through the divider to the receiver, two halves"),
-        Relation("input_capacitance", "loading", "C_in", "N_seg * c_g_per_w * W", "every segment's switch gates"),
+        Relation("input_capacitance", "loading", "C_in", "2 * N_seg * c_g_per_w * W", "every segment's two switches' gates, an output"),
         Relation("termination_spread", "mismatch", "sigma_rout",
                  "R_out * (1 - x_s) * a_vt / (sqrt(N_seg * W * l_ch) * (v_dd - v_th))",
                  "each segment's switch R_on, a share 1 - x_s of the segment, moves by sigma(V_TH) / (V_DD - V_TH) of itself; N_seg "
@@ -541,8 +602,8 @@ SST_SEGMENTED = CircuitEntry(
                  "", "The series resistors taken as matched (their own spread, trimmed in practice, is not in it)."),
     ),
     limits=(
-        Limit("pad_too_slow", "2 * pi * B * (R_t * C_L / 2 + r_on_w * c_d_per_w * (1 + x_s) / 2) >= 1",
-              "matched, tau_E = R_t C_L / 2 + tau_d (1 + x_s) / 2 for any N_seg and width: at or past 1 / (2 pi B) no segmentation "
+        Limit("pad_too_slow", "2 * pi * B * (R_t * C_L / 2 + r_on_w * c_d_per_w * (1 + x_s)) >= 1",
+              "matched, tau_E = R_t C_L / 2 + tau_d (1 + x_s), tau_d = (R_on W) (C_d / W), for any N_seg and width: at or past 1 / (2 pi B) no segmentation "
               "reaches B"),
         Limit("supply_too_low", "2 * V_sig > v_dd", "the regulated supply 2 V_sig above the supply it is regulated from"),
         Limit("past_rated_voltage", "2 * V_sig > v_max", "the switches would hold more than their rated voltage"),
@@ -550,23 +611,57 @@ SST_SEGMENTED = CircuitEntry(
               "some on-resistance"),
     ),
     approximations=(
-        "Switch level, one data value on every segment (no FFE split): R_on and R_s in series per segment, segments in parallel.",
+        "Switch level: R_on and R_s in series per segment, segments in parallel.",
         "The line is its impedance R_t (a lossless matched line seen from the pad); the far end a differential 2 R_t, R_t per half.",
         "The bandwidth is read from the first moment; two real poles lie behind it.",
     ),
-    references=(_THESIS, _PALERMO_LINKS, _JUNG, _FORGHANI),
+    findings=(
+        "The entry first counted one drain and one gate a segment; a segment is an inverter, whose two drains hang on its node and whose two "
+        "gates its pre-driver drives, as the CMOS inverter's entry has them. Corrected with the class: the devices' part of the time constant "
+        "and the gates' load are twice what they read.",
+    ),
+    references=(_THESIS_PEVM, _PALERMO_LINKS, _JUNG, _FORGHANI),
 )
 
 
 # ------------------------------------------------------------------ the current-mode driver
+
+#: the circuit model library's entry ``driver.shunt_branch``; its page: :doc:`/circuits/driver.shunt_branch`
+SHUNT_BRANCH = dataclasses.replace(
+    SST_SEGMENTED,
+    key="driver.shunt_branch",
+    name="Shunt-branch segmented driver",
+    implementation=ShuntBranchDriver,
+    choose="The least signalling power at any de-emphasis, by more the stronger it is, since its current falls with the output; for a "
+           "third switch per segment to drive and an output matched in differential mode only.",
+    summary="A voltage-mode driver for an FFE: the segments whose taps cancel leave both rails and shunt the two outputs instead, so the "
+            "output resistance still matches the line and the current falls with the output, where the conventional segmented driver's "
+            "rises. A third switch a segment loads the output and the pre-drivers.",
+    schematic=draw_shunt_branch,
+    small_signal="Each half: a share abs(s) of the N_seg segments from its rail, the rest from the shunt's middle, which is a virtual ground; "
+                 "every segment R_on and R_s in series whichever switch conducts, so R_out is R_t at every output. Three switches' drains, "
+                 "3 N_seg (C_d / W) W, between R_on and R_s; the pad's C_L, the line and the far end as the segmented driver's.",
+    relations=tuple(_SHUNT_RELATIONS.get(x.key, x) for x in SST_SEGMENTED.relations if x.key not in ("current", "power"))
+    + (Relation("power", "power", "P", "v_dd * I_s", "the static current drawn through the regulator from V_DD", "", "The mean over the data, "
+                "with the logic and the gates, is the class's power_w."),),
+    limits=(Limit("pad_too_slow", "2 * pi * B * (R_t * C_L / 2 + 3 * r_on_w * c_d_per_w * (1 + x_s) / 2) >= 1",
+                  "matched, tau_E = R_t C_L / 2 + 3 tau_d (1 + x_s) / 2 for any N_seg and width: at or past 1 / (2 pi B) no segmentation "
+                  "reaches B"),) + SST_SEGMENTED.limits[1:],
+    derived=tuple(q for q in SST_SEGMENTED.derived if q.name != "I_sig"),
+    findings=(),
+    references=(_THESIS_PEVM, _PALERMO_LINKS),
+)
+
 
 #: the circuit model library's entry ``driver.current_mode``; its page: :doc:`/circuits/driver.current_mode`
 CURRENT_MODE = CircuitEntry(
     key="driver.current_mode",
     name="Current-mode (CML) driver",
     family="driver",
-    status="reference",
-    implementation=None,
+    status="built",
+    implementation=CurrentModeFfeDriver,
+    choose="A supply current that does not move with the data or the taps; for the most signalling power of the three and a swing "
+           "that a low supply limits. What drives its pairs' gates is not in its power figures; their load is given.",
     summary="A differential pair steering its tail current I_T between two back-termination resistors R_D into the line: swing and "
             "impedance set apart (the current and the resistors), at four times a matched voltage-mode driver's static power.",
     schematic=draw_current_mode,
@@ -645,4 +740,4 @@ CURRENT_MODE = CircuitEntry(
 )
 
 #: every entry of this family module, in the order the circuit model library's index lists them
-ENTRIES = (CMOS_INVERTER, STACKED_CMOS, SST_SEGMENTED, CURRENT_MODE)
+ENTRIES = (CMOS_INVERTER, STACKED_CMOS, SST_SEGMENTED, SHUNT_BRANCH, CURRENT_MODE)

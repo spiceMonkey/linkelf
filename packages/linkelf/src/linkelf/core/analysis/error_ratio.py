@@ -21,6 +21,8 @@ Where each part of the annex is:
   544 is uncorrectable) under uncorrelated bit errors, and its inverse: :func:`codeword_error_ratio`,
   :func:`ber_for_codeword_error_ratio`.
 
+Beside the annex, and in none of its tests: :func:`hamming_ber` and :func:`ber_for_hamming_ber`, a light single-error-correcting code's error ratio and threshold.
+
 From a run to a verdict: :func:`pam4_bit_errors` (IEEE 802.3's Gray code, 120.5.7), :func:`judge_bins` (bins against a mask,
 each with whether the run proves its outcome), :func:`histogram_bounds` (the histograms that bound a lane's true one), and
 :func:`error_ratio_report`, which takes a run's decisions and transmitted symbols per lane to each lane's histogram, the mask's
@@ -70,7 +72,7 @@ __all__ = ["CODEWORD_SYMBOLS", "CORRECTABLE_SYMBOLS", "TEST_SYMBOL_PAM4", "TEST_
            "BinCheck", "MaskTest", "LaneReport", "ErrorRatioReport",
            "rsser", "ber_max", "hmax", "ha", "pam4_bit_errors", "block_errors", "bin_counts", "measured_histogram", "hconv",
            "hdeconv", "mask_test", "bler_per_lane", "bler_all_lanes", "bler_pcs", "codeword_error_ratio",
-           "ber_for_codeword_error_ratio", "judge_bins", "overall_verdict", "histogram_bounds", "error_ratio_report",
+           "ber_for_codeword_error_ratio", "hamming_ber", "ber_for_hamming_ber", "judge_bins", "overall_verdict", "histogram_bounds", "error_ratio_report",
            "ESTIMATE_LABEL", "HistogramEstimate", "ErrorRatioEstimate", "histogram_estimate", "error_ratio_estimate"]
 
 #: symbols of an RS(544,514) codeword; the test symbols of a test block with p = 1 (174A.9.2, 174A.9.5)
@@ -423,7 +425,8 @@ def hdeconv(h, hu) -> np.ndarray:
     """The histogram g with ``hconv(g, hu) == h``: the deconvolution of ``hu`` from ``h`` (P802.3dj D3.3 174A.11.4 e), its
     optional step).
 
-    Bins 0 to 15 by the recursion that inverts Equation (174A-3), bin 16 the mass left (Equation (174A-4) conserves it).
+    Bins 0 to 15 by the recursion that inverts Equation (174A-3), bin 16 from Equation (174A-4) itself: what is left of ``h``'s last bin once every
+    lower bin's share of it is out. (One less the other bins would be the same number with a rounding of 1 in it, 0.6 % of a tail of 5e-13.)
 
     Parameters
     ----------
@@ -447,7 +450,8 @@ def hdeconv(h, hu) -> np.ndarray:
     g = np.empty(N_BINS)
     for k in range(_LAST):
         g[k] = (a[k] - np.dot(g[:k], u[k:0:-1])) / u[0]
-    g[_LAST] = 1.0 - g[:_LAST].sum()
+    suffix = np.cumsum(u[::-1])[::-1]                                  # suffix[m] = sum of Hu(i), i = m to 16
+    g[_LAST] = a[_LAST] - np.dot(g[:_LAST], suffix[N_BINS - 1 - np.arange(_LAST)])
     if np.any(g < -1e-12):
         k = int(np.argmax(g < -1e-12))
         raise ValueError(f"hu is not a factor of h: bin {k} of the deconvolution is {g[k]:.3g} (hu has more of some count than h allows)")
@@ -631,6 +635,69 @@ def ber_for_codeword_error_ratio(cer, *, symbol_errors="bits") -> float:
     if f(lo) > 0 or f(np.log(hi)) < 0:
         raise ValueError(f"no BER in (1e-12, {hi:.3g}) gives a codeword error ratio of {c!r}")
     return float(np.exp(optimize.brentq(f, lo, np.log(hi), xtol=1e-14, rtol=1e-13)))
+
+
+# ------------------------------------------------------------------------------------------------ a light code
+
+
+def hamming_ber(ber, *, data: int, parity: int) -> float:
+    """The bit error ratio left after a single-error-correcting Hamming code, a light code of a few gates, under independent errors at ``ber``.
+
+    The code is shortened to ``data`` bits behind ``parity``, its check matrix's columns the parity bits' powers of two and, for the data, the first numbers in between (3, 5, 6, 7, 9 ...). The decoder flips the bit whose column the syndrome is, so two errors in a codeword may become three. A data bit is wrong
+    after it where it erred and the others' syndrome is not 0, or did not and theirs is its column; that syndrome's law is exact, every number of errors in it, by a Walsh transform. At a low ``ber`` it goes as its square.
+
+    A link of many channels takes each codeword's bits from different channels, which makes their errors independent.
+
+    Parameters
+    ----------
+    ber : float
+        At the decoder's input, in (0, 0.5).
+    data, parity : int
+        Bits of each in a codeword; ``data`` at most 2^parity - 1 - parity.
+
+    Raises
+    ------
+    ValueError
+        More data than so many parity bits can correct, or a ratio out of range.
+
+    Examples
+    --------
+    >>> float(f"{hamming_ber(1e-6, data=40, parity=6):.3g}")
+    6.16e-11
+    """
+    p, k, m = _ber(ber), int(data), int(parity)
+    if not p < 0.5:
+        raise ValueError(f"ber is below 0.5, not {ber!r}")
+    if m < 2 or k < 1 or k > 2 ** m - 1 - m:
+        raise ValueError(f"{m} parity bits correct one error among at most {max(2 ** m - 1 - m, 0)} data bits, not {k}")
+    columns = np.array([c for c in range(1, 2 ** m) if c & (c - 1)][:k] + [1 << i for i in range(m)])
+    w = np.arange(2 ** m)
+    odd = np.array([[bin(a & b).count("1") & 1 for b in columns] for a in w])                       # whether a parity of the syndrome holds each bit
+    left = np.zeros(k)
+    for j in range(k):
+        others = np.expm1((odd.sum(axis=1) - odd[:, j]) * np.log1p(-2 * p))                           # each parity's mean sign less 1, the bit itself left out
+        some, its = -others.mean(), (others * (1 - 2 * odd[:, j])).mean()                             # the others' syndrome is not 0; is the bit's column
+        left[j] = p * some + (1 - p) * its
+    return float(left.mean())
+
+
+def ber_for_hamming_ber(ber_out, *, data: int, parity: int) -> float:
+    """The bit error ratio at a Hamming decoder's input that leaves ``ber_out`` after it: :func:`hamming_ber`'s inverse, the threshold such a code gives a link.
+
+    Examples
+    --------
+    >>> float(f"{ber_for_hamming_ber(1e-12, data=40, parity=6):.3g}")
+    1.27e-07
+    """
+    want = _ber(ber_out, "ber_out")
+    lo, hi = np.log(want), np.log(0.01)
+
+    def f(x):
+        return np.log(max(hamming_ber(np.exp(x), data=data, parity=parity), 1e-300)) - np.log(want)
+
+    if not (want >= 1e-18 and f(lo) < 0 < f(hi)):
+        raise ValueError(f"no ratio below 0.01 leaves {ber_out!r} after the code; it is taken from 1e-18 up")
+    return float(np.exp(optimize.brentq(f, lo, hi, xtol=1e-12)))
 
 
 # ------------------------------------------------------------------------------------------------ from a run to a verdict

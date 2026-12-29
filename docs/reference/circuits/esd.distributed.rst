@@ -8,6 +8,8 @@ Distributed clamp
 
 The clamp split into N equal parts along a line of N series coils, each section a coil L_n then c_n = C_ESD / N to ground, the pad at the start; L_n = R^2 c_n, so each section's image impedance is R at low frequency. Its delay is R C_ESD and its Bragg frequency N / (pi R C_ESD).
 
+**When to choose it.** The clamp split along a line: a match over a stated band without a coupled coil; for several inductors.
+
 Schematic
 ---------
 

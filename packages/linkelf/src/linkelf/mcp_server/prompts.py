@@ -98,7 +98,9 @@ PROMPTS = (
          ("condition", "What to vary, if anything: fiber length, a corner", False)),
         "Give me the receiver sensitivity and power margin of {design}.\nWhat to vary: {condition}\n\n"
         "1. create_link from='profile', and a second link of its transmitter alone (options {{'part': 'transmitter'}}).\n"
-        "2. run analysis='sensitivity' with engine='time_domain' on the link, and tdecq (PAM4) or tdec (NRZ) on the transmitter.\n"
+        "2. run analysis='sensitivity' with engine='time_domain' on the link, and tdecq (PAM4) or tdec (NRZ) on the transmitter. A design for "
+        "exploration may have no such run or no transmitter alone: the refusal names what gives its margin instead (analysis='ber', or a "
+        "sweep of it).\n"
         "3. To vary a condition, sweep it (vary='design_value' or 'option'); each point searches the receiver again, so its estimate comes "
         "first and I decide.\n"
         "4. Lead with the bit error ratio against its target, the received OMA, the sensitivity (OMA at the target), the power margin and the "

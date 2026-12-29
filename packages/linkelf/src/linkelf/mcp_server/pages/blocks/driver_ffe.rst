@@ -6,7 +6,8 @@ DriverFfe
 What it models
 --------------
 
-The transmitter's FFE built by its driver, at the system level: a voltage-mode driver
+The transmitter's FFE built by its driver, at the system level or with its output stage
+built from its circuit: a voltage-mode driver
 is a row of identical segments at the output pad, each driving the data or a delayed copy of it, so each tap is a group of segments
 and its weight that group's share; the copies add at the output node. It is a :doc:`TxFfe <tx_ffe>` (a subclass), so it goes where a
 Tx FFE goes, a :doc:`PamTransmitter <pam_transmitter>`'s ``ffe``, and speaks the equalizer contract
@@ -23,9 +24,9 @@ Its behavioural parameters, each off by default:
 - the **output node's pole**, which every tap's current sees (``pole_hz``);
 - the **output impedance** per setting, reported for the port that drives the link (``output_ohm``).
 
-Built with its defaults it is :doc:`TxFfe <tx_ffe>` to the bit, alone and in a transmitter, in both engines. No circuit level is built
-(of the analog circuits only the TIA's and the CTLE's are modelled), so the contract's ``"circuit"`` level is a slot
-it does not fill; with any parameter away from its default its ``equalizer_level`` is ``"system"``.
+Built with its defaults it is :doc:`TxFfe <tx_ffe>` to the bit, alone and in a transmitter, in both engines. With any
+parameter away from its default its ``equalizer_level`` is ``"system"``; with a circuit
+(:meth:`~linkelf.blocks.analog.DriverFfe.with_circuit`) it is ``"circuit"``.
 
 Its taps come from the same solve the designs use for a Tx FFE: zero forcing or MMSE on the link's pulse
 (:func:`~linkelf.core.signal.dsp.taps.zf_ffe`, :func:`~linkelf.core.signal.dsp.adapt.solve_taps`), on this block's basis
@@ -85,6 +86,35 @@ delayed by :math:`i + \delta_i` UI and through the pole, read UI-spaced at the s
 noise paths are zero (the receiver's noise does not pass through a transmitter's taps); its own noise is the taps' jitter, the
 diagonal :math:`R_i[0]` (:func:`~linkelf.core.signal.ams.driver_ffe.driver_ffe_basis`). With no skew, no pole and no jitter it is the
 ideal basis, and :meth:`tap_basis` gives None.
+
+**The driver's circuit** (:mod:`linkelf.core.signal.analog.driver_ffe_circuit`; the library's entries
+:doc:`/circuits/driver.sst_segmented`, :doc:`/circuits/driver.shunt_branch` and :doc:`/circuits/driver.current_mode`). It is derived
+from the swing :math:`V_{sig}` (``swing_v``, the differential amplitude at a matched receiver), the number of taps and the segments, on
+the pad :math:`C_{pad}` and the line :math:`R_t` (``loading``). Every topology keeps its differential output matched whatever the taps,
+so its output is the FIR above. With :math:`s = \sum_k w_k a_{n-k}` the output over its swing:
+
+- :class:`~linkelf.core.signal.analog.driver_ffe_circuit.SegmentedVoltageDriver`, every segment on a rail:
+  :math:`V_{drv} = 2 V_{sig}` and a supply current :math:`I(s) = \frac{V_{drv}}{R_t} \big(\tfrac12 - \tfrac{s^2}{4}\big)`;
+- :class:`~linkelf.core.signal.analog.driver_ffe_circuit.ShuntBranchDriver`, the segments whose taps cancel put across the line:
+  :math:`I(s) = \frac{V_{drv}}{2 R_t} |s| \big(1 - \tfrac{|s|}{2}\big)`;
+- :class:`~linkelf.core.signal.analog.driver_ffe_circuit.CurrentModeFfeDriver`, a pair and a tail per tap:
+  :math:`I_T = 2 V_{sig} / R_t` whatever the data.
+
+The signalling power is :math:`V_{DD}` times the mean of :math:`I(s)` over the data; the logic and the driver's gates switch
+:math:`C V_{DD}^2 f_b / 4` beside it, a shunt's gate counted as often as its segment's taps come to cancel. The termination fixes the impedance level, so the node's pole follows from the loading and the
+devices' own drains, and no current moves it. For the voltage-mode drivers, with :math:`n_{sw}` switches a segment and a share
+:math:`x_s` of the termination in the resistor,
+
+.. math::
+
+   \frac{1}{2 \pi f_p} = \frac{R_t C_{pad}}{2} + n_{sw} (R_{on} W) \frac{C_d}{W} \, \frac{1 + x_s}{2}.
+
+A stated ``pole_hz`` is then the least that pole may be: a driver that does not reach it is refused, as is one whose supply cannot give
+the swing or whose tails and pairs have no headroom. The circuit's noise at the receiver is :math:`2 k T R_t` (V²/Hz, one-sided,
+differential), and a current-mode driver adds its tails'; it is white ahead of the node's pole, drawn per sample by the transmitter and
+carried as a density by the walk. The link says where its port or the first shunt after the transmitter holds the pad again, or drives
+from another resistance. When the swing, the number of taps, the segments or the loading moves, the block derives the circuit again with the same
+devices; a transmitter sets the swing to its own outer level.
 
 Knobs
 -----
@@ -176,6 +206,31 @@ Knobs
      - ``None``
      - above 0, or a function of the weights
      - The output impedance per leg, reported (``output_impedance_ohm``); the port that drives the link is not changed.
+   * - ``swing_v``
+     - V
+     - ``None``
+     - above 0; keyword only
+     - The driver's differential amplitude at a matched receiver, for its circuit. A transmitter sets it to its outer level.
+   * - ``loading``
+     - —
+     - ``None``
+     - a :class:`~linkelf.core.signal.analog.driver_ffe_contract.DriverFfeLoading`; keyword only
+     - Each output's pad capacitance and the line it matches. Needed to attach a circuit.
+   * - ``circuit``
+     - —
+     - ``None``
+     - any :class:`~linkelf.core.signal.analog.driver_ffe_contract.DriverFfeCircuit`, without ``pole_hz`` or ``output_ohm``; keyword only
+     - The circuit its output stage is built from, given by ``with_circuit``.
+   * - ``circuit_noise``
+     - —
+     - ``True``
+     - keyword only
+     - With a circuit: its transmitter draws its noise.
+   * - ``stated``
+     - —
+     - ``None``
+     - a :class:`~linkelf.blocks.analog.StatedDriverFfe`; keyword only
+     - The stated pole and resistance its circuit took over, for comparison.
    * - ``weights``
      - —
      - derived
@@ -269,7 +324,8 @@ Validation
 Not modelled
 ------------
 
-The circuit: the segments' conductances, the pre-drivers, the decoder, the power; a tap's own nonlinearity; jitter of
+In the circuit: the switches' nonlinearity and mismatch, the supply regulator, the calibration loops and a fan-out chain ahead of the
+driver's gates; one on-resistance figure stands for every switch, at the gate drive its device table states; the taps' skew and jitter stay stated figures. A tap's own nonlinearity; jitter of
 a tap correlated with its data or with the other taps; a skew's move of where the clock's jitter acts, in the walk; the output
 impedance's effect on the line (reported, not applied: the port is the link's).
 
@@ -289,3 +345,15 @@ Example
 (64, True)
 >>> DriverFfe.from_post_tap("tx.ffe", tb, 0.0).taps.tolist()
 [1.0]
+
+The shunt-branch driver's circuit at 200 mV on 100 fF and 50 ohm, its signalling power beside the conventional segmented driver's:
+
+>>> from linkelf.core.signal.analog.driver_ffe_circuit import SegmentedVoltageDriver, ShuntBranchDriver
+>>> from linkelf.core.signal.analog.driver_ffe_contract import DriverFfeLoading
+>>> from linkelf.devices import load_device_table
+>>> table = load_device_table("example_finfet")
+>>> tb32 = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=32)
+>>> d = DriverFfe("tx.ffe", tb32, taps=(0.75, -0.375), segments=15, swing_v=0.2, loading=DriverFfeLoading(100e-15))
+>>> shunt, conventional = (d.with_circuit(t, **t.device_from_table(table)) for t in (ShuntBranchDriver, SegmentedVoltageDriver))
+>>> [round(x.figures()["signal_power_w"].value * 1e3, 2) for x in (shunt, conventional)], round(shunt.pole_in_run_hz / 1e9, 1)
+([1.24, 2.31], 56.0)

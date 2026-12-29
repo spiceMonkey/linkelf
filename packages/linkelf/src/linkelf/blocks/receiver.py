@@ -18,6 +18,7 @@ import os
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -32,8 +33,11 @@ from linkelf.core.signal.dsp.viterbi import viterbi_chunk, viterbi_new
 from linkelf.core.noise.devices import summer_noise_psd
 from linkelf.core.noise.streams import iid_noise_new, jitter_new, noise_read, noise_source_stream, slicer_offset_draw
 from linkelf.core.operators.convolution import overlap_save_chunk, overlap_save_init, overlap_save_plan
-from linkelf.core.signal.ams.analog_ffe import decision_delay_ui, delay_line, ffe_fir, noise_paths, tap_paths
+from linkelf.core.operators.filters import sos_chunk
+from linkelf.core.signal.ams.analog_ffe import decision_delay_ui, delay_line, ffe_fir, noise_paths, pole_sos, summed_paths, tap_paths
 from linkelf.core.signal.ams.tap_dac import RealizedTaps, TapDac, tap_dac_realize
+from linkelf.core.signal.analog.circuit_contract import Figure, UnrealizableResponse
+from linkelf.core.signal.analog.rx_ffe_contract import RxFfeCircuit, RxFfeFigures, RxFfeLoading, RxFfeResponse
 from linkelf.core.signal.dsp.basis import FfeBasis
 from linkelf.core.signal.dsp.detection import Dfe, DfeChunk, check_thresholds, dfe_chunk, dfe_new
 from linkelf.core.signal.dsp.precoding import decode
@@ -41,10 +45,10 @@ from linkelf.core.signal.ams.sampler import offset_dfe_chunk, sampler_chunk, sam
 from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.equalizer import TapEqualizer
-from linkelf.blocks.stages import Decision, Filter, Source, Stage
-from linkelf.warn import _warn_outside, LinkElfWarning
+from linkelf.blocks.stages import Decision, Filter, Source, Stage, TransferCurve
+from linkelf.warn import LevelDoubleCountWarning, LinkElfWarning, NotFromCircuitWarning, _warn_outside
 
-__all__ = ["Sampler", "AdcQuantizer", "SymbolFFE", "MlseDetector", "DecisionFeedback", "RxPrecodingDecoder", "AnalogFfe"]
+__all__ = ["Sampler", "AdcQuantizer", "SymbolFFE", "MlseDetector", "DecisionFeedback", "RxPrecodingDecoder", "AnalogFfe", "StatedRxFfe"]
 
 
 def _named(name, make, *args, **kwargs):
@@ -600,6 +604,33 @@ _SUMMER_NOISE_FFT = 4096
 _SKIP_FRAMES = (os.path.join(str(Path(__file__).parents[1]), ""), os.path.splitext(dataclasses.__file__)[0])
 
 
+def _misses(has: RxFfeResponse, ask: RxFfeResponse, *, lossy: bool, roomy: bool) -> list:
+    """What of a block's ask a circuit's response does not give, by name, to rounding: its delays, its taps' range (at least it, where ``roomy``),
+    its summer's settling, its cells' gains (on a ``lossy`` line no less than those asked below 1), the least bandwidth asked."""
+    near = lambda a, b: len(a) == len(b) and bool(np.allclose(a, b, rtol=1e-9, atol=0.0))                              # noqa: E731
+    out = [] if near(has.cell_delay_s, ask.cell_delay_s) else ["cell delays"]
+    if len(has.tap_full_scale) != len(ask.tap_full_scale) or not (
+            np.all(np.asarray(has.tap_full_scale) >= np.asarray(ask.tap_full_scale) * (1 - 1e-9)) if roomy else near(has.tap_full_scale, ask.tap_full_scale)):
+        out.append("taps' range")
+    if not near((has.summer_tau_s,), (ask.summer_tau_s,)):
+        out.append("summer_bandwidth_hz")
+    if len(has.cell_gain) == len(ask.cell_gain):
+        g, want = np.asarray(has.cell_gain), np.asarray(ask.cell_gain)
+        if not (np.all((g >= want * (1 - 1e-9)) | (want == 1.0)) if lossy else near(g, want)):
+            out.append("cell_loss_db")
+    if ask.cell_bandwidth_hz is not None and has.cell_bandwidth_hz < ask.cell_bandwidth_hz * (1 - 1e-9):
+        out.append("cell_bandwidth_hz")
+    return out
+
+
+def _same_curve(a, b) -> bool:
+    """Whether two curves are one: the same object, or alike by what they say and what they give."""
+    if a is b:
+        return True
+    x = np.linspace(-2.0, 2.0, 41)
+    return a is not None and a == b and np.array_equal(a.output(x), b.output(x))
+
+
 def _dtft(fir: np.ndarray, f_hz, dt_s: float) -> np.ndarray:
     """sum_k fir[k] exp(-j 2 pi f k dt) on ``f_hz``: over the non-zero taps, or by Horner's rule for a long FIR."""
     f = np.asarray(f_hz, dtype=float)
@@ -611,6 +642,28 @@ def _dtft(fir: np.ndarray, f_hz, dt_s: float) -> np.ndarray:
     return h.reshape(f.shape)
 
 
+class StatedRxFfe(NamedTuple):
+    """The stated figures an :class:`AnalogFfe`'s circuit took over (:meth:`AnalogFfe.with_circuit`): compared in
+    :meth:`AnalogFfe.figures`; the noise and the curve run where the circuit models none, or its switch is off.
+
+    Attributes
+    ----------
+    cell_bandwidth_hz : float or sequence of float, optional
+        The stated ``cell_bandwidth_hz``: the least a cell of the circuit may have.
+    cell_loss_db : float or sequence of float, default 0
+        The stated ``cell_loss_db``: a line of buffers has it; a line of coils, where it is above 0, loses no more.
+    noise_v_per_rthz : float, default 0
+        The stated ``summer_noise_v_per_rthz``.
+    transfer_curve : TransferCurve, optional
+        The stated linear range, the block's ``transfer_curve``, where it is not linear.
+    """
+
+    cell_bandwidth_hz: object = None
+    cell_loss_db: object = 0.0
+    noise_v_per_rthz: float = 0.0
+    transfer_curve: TransferCurve | None = None
+
+
 @dataclass
 class AnalogFfe(TapEqualizer, Block):
     """An FFE in the continuous-time path before the sampler: a tapped delay line whose taps are weighted and summed, at its system
@@ -620,8 +673,7 @@ class AnalogFfe(TapEqualizer, Block):
     coefficient (``taps``, V/V) and summed, and the sum drives the sampler. Built with its defaults it is the ideal line, three taps a
     UI apart (one before the cursor, the cursor, one after), and runs as the FIR on the waveform with the taps M samples apart, to the
     bit: the same filter, the same code (``scipy.signal.lfilter``), as a :class:`~linkelf.blocks.fir.FIRBlock` holding that FIR. Its
-    system level is behavioural values, each defaulting to the ideal (no circuit is modelled for it, so it never runs
-    at ``"circuit"``), whose law is :mod:`~linkelf.core.signal.ams.analog_ffe`:
+    system level is behavioural values, each defaulting to the ideal, whose law is :mod:`~linkelf.core.signal.ams.analog_ffe`:
 
     - ``tap_spacing_ui``: the cells' delay, one UI or a fraction of one (a fractionally spaced line);
     - ``cell_bandwidth_hz``, ``cell_loss_db``, ``cell_delay_error_ui``: each cell's pole, loss and delay error, once for every cell
@@ -640,6 +692,14 @@ class AnalogFfe(TapEqualizer, Block):
     the time domain filters with it, by ``lfilter`` where the line is a sparse FIR and by overlap-save otherwise, and a statistical
     walk takes it among the path's FIRs (:meth:`waveform_taps`); its linear view is that FIR's response. The cells' and the summer's
     poles are the bilinear transform's at the grid's rate, a fraction of a sample of delay the cubic interpolation a sampler uses.
+
+    **Its circuit**. :meth:`with_circuit` derives a topology of
+    :mod:`~linkelf.core.signal.analog.rx_ffe_contract` from this block's own cell delays, its taps' range (the tap DAC's, or the taps
+    themselves), its summer's pole and ``loading``. The cells' and the summer's settling then run as the circuit has them, each
+    tap's path from the line's own response; its noise, at the taps applied, and its power follow, and its pairs compress the signal each on its
+    own tap, before the sum (``circuit_compression``: not linear, so the time domain alone runs it). A stated ``cell_bandwidth_hz`` is the least
+    a cell may have. When a delay, the taps' range, the summer's pole or the loading moves, the circuit is derived again with the same devices.
+    Its noise depends on the taps, and a solve's basis does not hold it: the taps solved are the best without it.
 
     The equalizer contract (:class:`~linkelf.blocks.equalizer.TapEqualizer`): a receiver's FFE (role ``"ffe"``). An
     :class:`~linkelf.engines.adapters.EqualizerAdaptation` in Fixed mode sets its taps, given or solved; a solve with ``solve_on``
@@ -676,6 +736,18 @@ class AnalogFfe(TapEqualizer, Block):
         Kept for the equalizer contract's adapters, which set it False; True is refused.
     floating_banks : tuple, default ()
         Kept for the contract; a bank is refused.
+    loading : RxFfeLoading, optional, keyword only
+        What each side of the summer drives, required to attach a circuit.
+    circuit : RxFfeCircuit, optional, keyword only
+        The circuit it is built from, any topology of the contract; :meth:`with_circuit` derives it. It gives the cells' poles and losses, so
+        ``cell_bandwidth_hz`` and ``cell_loss_db`` are not given beside it.
+    circuit_noise : bool, default True, keyword only
+        With a circuit, whether its own noise is drawn. Off, the stated noise answers (none where none was stated).
+    circuit_compression : bool, default True, keyword only
+        With a circuit whose pairs have a law, whether they compress the signal. Off, its small-signal response and the stated curve (none where
+        none was stated).
+    stated : StatedRxFfe, optional, keyword only
+        The stated figures its circuit took over.
     bypass, transfer_curve, latency_samples : keyword only
         As every block (:class:`~linkelf.blocks.base.Block`).
 
@@ -686,12 +758,20 @@ class AnalogFfe(TapEqualizer, Block):
         cell value neither one nor one per cell; a pole at or past the grid's half rate, or one whose own delay is longer than its
         cell's, or a cell whose delay is not above 0; a tap delayed by a fraction of a sample under one sample (the grid's interpolation needs
         the sample after it: more samples per UI); a tap DAC whose per-tap values are not one per tap (each naming the block). In a
-        run: a timebase other than the block's, or a chunk that is not a waveform.
+        run: a timebase other than the block's, or a chunk that is not a waveform. With a circuit: one not of the contract, a cell's pole or
+        loss given beside it, no summer pole, one given by its own values whose response is not this block's; stated figures with none; a
+        loading not above 0.
+    UnrealizableResponse
+        A setting for which no circuit of its topology exists.
 
     Warns
     -----
     LinkElfWarning
         A tap asked for outside the tap DAC's range, saturated at its end: once, when the block is built, naming the taps.
+    LevelDoubleCountWarning
+        A ``summer_noise_v_per_rthz``, or a ``transfer_curve`` that is not linear, given beside a circuit whose own noise, or law, runs: both do.
+    NotFromCircuitWarning
+        A stated noise or curve that runs because the circuit's topology models none.
 
     Examples
     --------
@@ -728,6 +808,11 @@ class AnalogFfe(TapEqualizer, Block):
     summer_noise_v_per_rthz: float = 0.0
     taps_input: bool = False
     floating_banks: tuple = ()
+    loading: RxFfeLoading | None = field(default=None, kw_only=True)
+    circuit: RxFfeCircuit | None = field(default=None, kw_only=True)
+    circuit_noise: bool = field(default=True, kw_only=True)
+    circuit_compression: bool = field(default=True, kw_only=True)
+    stated: StatedRxFfe | None = field(default=None, kw_only=True)
     equalizer_role = "ffe"
     views = frozenset({"linear", "process"})
     noise_dependent = False
@@ -735,7 +820,8 @@ class AnalogFfe(TapEqualizer, Block):
     realizes_noise = True
     KNOBS = (Knob("taps", "taps"), Knob("cursor", "index"), Knob("tap_spacing_ui", "value", "UI"),
              Knob("cell_bandwidth_hz", "value", "Hz"), Knob("cell_loss_db", "value", "dB"), Knob("cell_delay_error_ui", "value", "UI"),
-             Knob("summer_bandwidth_hz", "value", "Hz"), Knob("summer_noise_v_per_rthz", "value", "V/rtHz"))
+             Knob("summer_bandwidth_hz", "value", "Hz"), Knob("summer_noise_v_per_rthz", "value", "V/rtHz"),
+             Knob("circuit_noise", "flag"), Knob("circuit_compression", "flag"))
     input_kinds = frozenset({"waveform"})
     output_kind = "waveform"
     tap_mask: None = field(init=False, repr=False, default=None)
@@ -769,15 +855,245 @@ class AnalogFfe(TapEqualizer, Block):
                           f"{', '.join(f'{report.requested[i]:.6g}' for i in at)}, outside the tap DAC's range: applied "
                           f"{', '.join(f'{report.taps[i]:.6g}' for i in at)}", LinkElfWarning, stacklevel=3,
                           skip_file_prefixes=_SKIP_FRAMES)
-        self._paths = tap_paths(self._line)
+        self._take_circuit()
+        if self._level_notes:
+            from linkelf.blocks.analog import _rebuilt_from
+
+            before = _rebuilt_from(self)                                              # a copy at another setting does not warn again
+            for text, twice in self._level_notes:
+                if isinstance(before, AnalogFfe) and (text, twice) in before._level_notes:
+                    continue
+                if twice:
+                    _warn_outside(text, LevelDoubleCountWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+                else:
+                    _warn_outside(text, NotFromCircuitWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+        self._paths = tap_paths(self._line) if self.circuit is None else summed_paths(self._line_firs, self._line)
         self._fir = ffe_fir(self._paths, self.realized_taps())
-        self._plan = None if self._line.sparse else overlap_save_plan(self._fir)
-        if noise:
+        self._plan = None if self._line.sparse and self.circuit is None else overlap_save_plan(self._fir)
+        density = self.noise_in_run_v_per_rthz
+        if np.any(density):
             f = np.linspace(0.0, 0.5 / self.timebase.dt_s, _SUMMER_NOISE_POINTS)
-            psd = summer_noise_psd(f, noise, self.summer_bandwidth_hz, fs_hz=1.0 / self.timebase.dt_s)
+            psd = summer_noise_psd(f, 1.0, self.summer_bandwidth_hz, fs_hz=1.0 / self.timebase.dt_s) * density ** 2
             self._noise = (NoiseSource.voltage(f"{self.name}.summer_noise", f_hz=f, psd_v2_per_hz=psd),)
         else:
             self._noise = ()
+
+    # its circuit
+    def _asked_response(self) -> RxFfeResponse:
+        """What this block asks of its circuit: its cells' delays and gains, its taps' range, its summer's time constant and the least
+        bandwidth a cell may have (the least of those stated)."""
+        n, ui, st = self.taps.size, self.timebase.ui_s, self.stated or StatedRxFfe(self.cell_bandwidth_hz, self.cell_loss_db)
+        if self.tap_dac is None:
+            full = np.abs(self.taps)
+        else:
+            lsb, lo, hi = (np.broadcast_to(np.asarray(v, dtype=float), (n,)) for v in self.tap_dac)
+            full = lsb * np.maximum(np.abs(lo), np.abs(hi))
+        gain = 10.0 ** (-np.broadcast_to(np.asarray(st.cell_loss_db, dtype=float), (n - 1,)) / 20.0)
+        least = None if st.cell_bandwidth_hz is None else float(np.min(st.cell_bandwidth_hz))
+        return RxFfeResponse(tuple(float(d) * ui for d in self._line.cell_delay_ui), tuple(float(v) for v in full),
+                             None if self.summer_bandwidth_hz is None else 1.0 / (2.0 * math.pi * float(self.summer_bandwidth_hz)),
+                             tuple(float(g) for g in gain), None if least is None or math.isinf(least) else least)
+
+    def _take_circuit(self):
+        """Its circuit at this block's settings: as it is where it gives them, derived again where one moved."""
+        self._laws, self._line_firs, self._level_notes = None, None, ()
+        if self.loading is not None:
+            c = getattr(self.loading, "c_l_f", None)
+            if c is None or not (np.isfinite(c) and c > 0):
+                raise ValueError(f"{self.name}: loading is an RxFfeLoading of a capacitance above 0, not {self.loading!r}")
+        if self.circuit is None:
+            if self.stated is not None:
+                raise ValueError(f"{self.name}: stated figures are a circuit's comparison; this block has no circuit")
+            return
+        if not isinstance(self.circuit, RxFfeCircuit):
+            raise ValueError(f"{self.name}: circuit is an RxFfeCircuit, a topology of the contract (an LcLineFfe, a BufferLineFfe or another), not "
+                             f"{type(self.circuit).__name__}")
+        if self.cell_bandwidth_hz is not None or np.any(np.asarray(self.cell_loss_db, dtype=float)):
+            raise ValueError(f"{self.name}: a circuit's cells have their own bandwidth and loss: leave cell_bandwidth_hz and cell_loss_db out (with_circuit "
+                             "keeps the stated ones in stated)")
+        if self.summer_bandwidth_hz is None:
+            raise ValueError(f"{self.name}: a circuit's summer settles: give summer_bandwidth_hz")
+        self.stated = self.stated or StatedRxFfe()
+        ask, has, on = self._asked_response(), self.circuit.response, self.circuit.loading
+        moved = self.loading is not None and not math.isclose(self.loading.c_l_f, on.c_l_f, rel_tol=1e-9)
+        own = not getattr(self.circuit, "derived", True)                              # given by its values: its pairs may be larger than the taps
+        off = (["loading"] if moved else []) + _misses(has, ask, lossy=self.circuit.stage_laws() is None, roomy=own and self.tap_dac is None)
+        if off and own:
+            raise UnrealizableResponse(f"{self.name}: its {type(self.circuit).__name__} is given by its own values, so nothing derives it again, and it "
+                                       f"does not give this block's {', '.join(off)}")
+        if off:
+            self.circuit = self._derived(self.circuit.with_response, ask, self.loading)
+        try:
+            self._line_firs = self.circuit.line_firs(self.timebase.samples_per_ui, self.timebase.ui_s)
+        except ValueError as e:
+            raise ValueError(f"{self.name}: {e}") from None
+        laws = self.circuit.tap_laws(self.realized_taps())
+        if self.circuit_compression and laws is not None and any(x is not None for x in laws):
+            self._laws = laws
+            self._plan_curved()
+        st = self.stated
+        if st.transfer_curve is not None:                                             # the system level's curve, where the circuit's law does not run
+            if self.compresses and _same_curve(self.transfer_curve, st.transfer_curve):
+                self.transfer_curve = None
+            elif not self.compresses and self.transfer_curve is None:
+                self.transfer_curve = st.transfer_curve
+        bent = self.transfer_curve is not None and not self.transfer_curve.is_linear
+        kind, notes = type(self.circuit).__name__, []
+        for on, models, given, stated, name in (
+                (self.circuit_noise, self.circuit.has_noise, self.summer_noise_v_per_rthz > 0, st.noise_v_per_rthz > 0, "summer_noise_v_per_rthz"),
+                (self.circuit_compression, laws is not None, self.compresses and bent, st.transfer_curve is not None, "transfer_curve")):
+            if on and models and given:
+                notes.append((f"{self.name}: {name} is given beside a circuit ({kind}) that models it: both run, so it may be counted twice; drop one, or "
+                              "switch the circuit's off", True))
+            if on and not models and stated:
+                notes.append((f"{self.name}: {name} is the stated one, not from the circuit: its topology ({kind}) models none", False))
+        self._level_notes = tuple(notes)
+
+    def _derived(self, make, *args, **kwargs):
+        """``make(*args, **kwargs)``, a refusal naming the block and keeping its class."""
+        try:
+            return make(*args, **kwargs)
+        except UnrealizableResponse as e:
+            raise UnrealizableResponse(f"{self.name}: {e}") from None
+        except ValueError as e:
+            raise ValueError(f"{self.name}: {e}") from None
+
+    def with_circuit(self, topology, **device) -> "AnalogFfe":
+        """The same line and summer as a circuit of ``topology``, derived from this block's delays, its taps' range and its summer's pole on
+        its ``loading``.
+
+        A stated cell bandwidth is asked of the circuit as the least a cell may have, and moves with the stated loss, noise and curve to ``stated``:
+        the circuit's own run in their place, and :meth:`figures` shows both.
+
+        Parameters
+        ----------
+        topology : type
+            A class meeting :class:`~linkelf.core.signal.analog.rx_ffe_contract.RxFfeCircuit`:
+            :class:`~linkelf.core.signal.analog.rx_ffe_circuit.LcLineFfe`,
+            :class:`~linkelf.core.signal.analog.rx_ffe_circuit.BufferLineFfe`, or another.
+        **device
+            What the topology needs beside: its devices' figures and its supply (``topology.device_from_table`` reads them from a device
+            table), its biases, a line of coils' ``z0_ohm`` and ``coil_q``, ``sections`` or ``stages`` a cell where no bandwidth is stated.
+
+        Returns
+        -------
+        AnalogFfe
+
+        Raises
+        ------
+        ValueError
+            A block with a circuit already, with no ``loading`` or no ``summer_bandwidth_hz``, or a topology that is not a class of the contract.
+        UnrealizableResponse
+            No circuit of the topology gives the response on the loading (the topology's reason).
+
+        Examples
+        --------
+        >>> from linkelf.core.signal.analog.rx_ffe_circuit import LcLineFfe
+        >>> from linkelf.core.types import TimeBase
+        >>> from linkelf.devices import load_device_table
+        >>> tb = TimeBase(ui_s=1 / 53.125e9, samples_per_ui=32)
+        >>> ffe = AnalogFfe("rx_ffe", tb, taps=(-0.1, 1.0, -0.25), cell_bandwidth_hz=40e9, summer_bandwidth_hz=50e9,
+        ...                 summer_noise_v_per_rthz=2e-9, loading=RxFfeLoading(10e-15))
+        >>> dev = LcLineFfe.device_from_table(load_device_table("example_finfet"))
+        >>> c = ffe.with_circuit(LcLineFfe, coil_q=15, coil_q_f_hz=26.6e9, **dev)
+        >>> c.equalizer_level, c.circuit.sections, round(c.figures()["noise_rms_v"].value * 1e3, 2), c.stated.noise_v_per_rthz
+        ('circuit', 3, 1.31, 2e-09)
+        """
+        if self.circuit is not None:
+            raise ValueError(f"{self.name}: it has a circuit already; with_circuit attaches one to an FFE of its system level")
+        if self.loading is None or self.summer_bandwidth_hz is None:
+            raise ValueError(f"{self.name}: a circuit is derived from the summer's settling and the node's loading, which sets its impedance level, and "
+                             "so its noise and power: give summer_bandwidth_hz and loading=RxFfeLoading(c_l_f=...)")
+        if not (isinstance(topology, type) and issubclass(topology, RxFfeCircuit)):
+            raise ValueError(f"{self.name}: a topology is a class of the contract (RxFfeCircuit), not {topology!r}")
+        circuit = self._derived(topology.from_response, self._asked_response(), self.loading, **device)
+        bent = self.transfer_curve is not None and not self.transfer_curve.is_linear
+        return dataclasses.replace(self, circuit=circuit, cell_bandwidth_hz=None, cell_loss_db=0.0, summer_noise_v_per_rthz=0.0, transfer_curve=None,
+                                   stated=StatedRxFfe(self.cell_bandwidth_hz, self.cell_loss_db, float(self.summer_noise_v_per_rthz),
+                                                      self.transfer_curve if bent else None))
+
+    @property
+    def compresses(self) -> bool:
+        """Whether its circuit's pairs' laws run (``circuit_compression`` on)."""
+        return self._laws is not None
+
+    @property
+    def noise_in_run_v_per_rthz(self) -> np.ndarray:
+        """The density a run draws at the summer's output ahead of its pole, V/sqrt(Hz), from 0 to the grid's half rate: ``summer_noise_v_per_rthz``
+        with its circuit's (the line's and the summer's, at the taps applied), or with the stated one where the circuit's is off."""
+        own = float(self.summer_noise_v_per_rthz) ** 2 * np.ones(_SUMMER_NOISE_POINTS)
+        if self.circuit is not None:
+            if not (self.circuit_noise and self.circuit.has_noise):
+                own = own + (self.stated.noise_v_per_rthz if self.stated else 0.0) ** 2
+            else:
+                f = np.linspace(0.0, 0.5 / self.timebase.dt_s, _SUMMER_NOISE_POINTS)
+                own = own + sum(self.circuit.noise_v2_per_hz(f, self.realized_taps()).values())
+        return np.sqrt(own)
+
+    def figures(self) -> RxFfeFigures:
+        """Its circuit's figures, each given or derived, beside the stated ones it took over: the circuit's values, its cells' bandwidth and gain,
+        its noise at the output (its parts and their sum, V RMS), its power by part at the taps applied, and the input at which its largest
+        tap's share of the output is 1 dB down, held there: through the line to that tap, its stages' laws and losses with it, and its pair.
+
+        Raises
+        ------
+        ValueError
+            A block with no circuit, or bypassed.
+        """
+        if self.circuit is None:
+            raise ValueError(f"{self.name}: figures() reads a circuit's figures; attach one first (with_circuit)")
+        if self.bypass:
+            raise ValueError(f"{self.name}: bypassed, no circuit runs, so it has no figures")
+        c, taps = self.circuit, self.realized_taps()
+        given, has = set(c.given()), c.response
+        out = [Figure(n, v, u, "given" if n in given else "derived") for n, v, u in c.values()]
+        out.append(Figure("cell_bandwidth_hz", float(has.cell_bandwidth_hz), "Hz", "derived"))
+        out += [Figure(f"cell{k + 1}_gain", float(g), "V/V", "derived") for k, g in enumerate(has.cell_gain)]
+        if c.has_noise:
+            f = np.linspace(0.0, 0.5 / self.timebase.dt_s, _SUMMER_NOISE_POINTS)
+            pole = summer_noise_psd(f, 1.0, self.summer_bandwidth_hz, fs_hz=1.0 / self.timebase.dt_s)
+            v2 = {k: float(np.trapezoid(x * pole, f)) for k, x in c.noise_v2_per_hz(f, taps).items()}
+            out += [Figure(f"{k}_noise_rms_v", math.sqrt(v), "V", "derived") for k, v in v2.items()]
+            out.append(Figure("noise_rms_v", math.sqrt(sum(v2.values())), "V", "derived"))
+        try:
+            power = c.power_w(taps)
+        except NotImplementedError:                                                          # a topology that models none
+            power = {}
+        out += [Figure(f"{k}_power_w", float(v), "W", "derived") for k, v in power.items()]
+        laws = c.tap_laws(taps)
+        if laws is not None:
+            at = int(np.argmax(np.abs(taps)))
+            if laws[at] is not None:
+                from linkelf.blocks.analog_dfe import _one_db_input
+
+                out.append(Figure("input_1db_v", _one_db_input(lambda x: abs(laws[at](self._held_at(at, x)))), "V", "derived"))
+        st = self.stated or StatedRxFfe()
+        stated = [] if st.cell_bandwidth_hz is None else [Figure("cell_bandwidth_hz", float(np.min(st.cell_bandwidth_hz)), "Hz", "stated")]
+        if np.any(np.asarray(st.cell_loss_db, dtype=float)):
+            stated.append(Figure("cell_loss_db", float(np.max(st.cell_loss_db)), "dB", "stated"))
+        if st.noise_v_per_rthz:
+            stated.append(Figure("noise_v_per_rthz", float(st.noise_v_per_rthz), "V/rtHz", "stated"))
+        if st.transfer_curve is not None:
+            from linkelf.blocks.analog_dfe import _one_db_input
+
+            try:
+                stated.append(Figure("curve_input_1db_v", _one_db_input(st.transfer_curve.output), "V", "stated"))
+            except ValueError:                                                                # a curve that never falls 1 dB
+                pass
+        return RxFfeFigures(out, stated)
+
+    def _held_at(self, tap: int, x):
+        """An input held at ``x``, V, as it reaches ``tap``'s pair: through a line's stages' laws, or its loss."""
+        stages = self.circuit.stage_laws()
+        if stages is None:
+            return float(np.sum(self._line_firs[tap])) * x
+        if not tap:
+            return x
+        for law, _, feeds in stages:
+            x = law(x)
+            if feeds == tap:
+                break
+        return x
 
     # the equalizer contract
     def realized_taps(self, taps=None) -> np.ndarray:
@@ -810,15 +1126,17 @@ class AnalogFfe(TapEqualizer, Block):
     def line_is_ideal(self) -> bool:
         """Whether the delay line is the ideal one: UI-spaced, no pole, no loss and no delay error in any cell, no summer pole."""
         line = self._line
-        return (line.spacing_ui == 1.0 and line.sparse and all(g == 1.0 for g in line.cell_gain)
+        return (self.circuit is None and line.spacing_ui == 1.0 and line.sparse and all(g == 1.0 for g in line.cell_gain)
                 and all(d == 1.0 for d in line.cell_delay_ui))
 
     @property
     def equalizer_level(self) -> str:
         """``"off"`` bypassed; ``"ideal"`` with the ideal line, no tap DAC, no summer noise and no curve that is not linear; else
-        ``"system"``."""
+        ``"system"``; ``"circuit"`` with one."""
         if self.bypass:
             return "off"
+        if self.circuit is not None:
+            return "circuit"
         curved = self.transfer_curve is not None and not self.transfer_curve.is_linear
         plain = self.tap_dac is None and not self.summer_noise_v_per_rthz and not curved
         return "ideal" if self.line_is_ideal and plain else "system"
@@ -827,8 +1145,8 @@ class AnalogFfe(TapEqualizer, Block):
         """What each tap does at the decision, for a solve (:class:`~linkelf.core.signal.dsp.basis.FfeBasis`): row i
         the solve's pulse through tap i's path, read UI-spaced at the sampler's phase; the decided symbol the one the cursor tap's
         path puts nearest the sampler's instant (:func:`~linkelf.core.signal.ams.analog_ffe.decision_delay_ui`); the line's input
-        noise through each path (:func:`~linkelf.core.signal.ams.analog_ffe.noise_paths`). The summer's noise is not in it: it does
-        not depend on the taps, so it does not move a solve. None for the ideal line (and bypassed): the ideal basis.
+        noise through each path (:func:`~linkelf.core.signal.ams.analog_ffe.noise_paths`). The summer's noise is not in it: a stated one
+        does not depend on the taps, so it does not move a solve; a circuit's does, and the solve is without it. None for the ideal line (and bypassed): the ideal basis.
 
         Parameters
         ----------
@@ -869,10 +1187,19 @@ class AnalogFfe(TapEqualizer, Block):
     # the views
     def quiet(self) -> "AnalogFfe":
         """The same line with no summer noise; the same response and curve."""
-        return dataclasses.replace(self, summer_noise_v_per_rthz=0.0) if self._noise else self
+        if not self._noise:
+            return self
+        if self.circuit is None:
+            return dataclasses.replace(self, summer_noise_v_per_rthz=0.0)
+        return dataclasses.replace(self, summer_noise_v_per_rthz=0.0, circuit_noise=False, stated=(self.stated or StatedRxFfe())._replace(noise_v_per_rthz=0.0))
 
     def stages(self) -> tuple:
         noise = (Source("noise", declares=self._noise),) if self._noise else ()      # drawn by its own code, at the summer's output
+        if self.compresses:                                                           # each tap's pair on its own tap, run by the one forward
+            taps = self.realized_taps()
+            main = int(np.argmax(np.abs(taps)))
+            return (TransferCurve(f"tap {main}'s pair", self.forward, curve=self._laws[main], takes="the tap's signal at its gates, V",
+                                  gives="its share of the summer's output, V"), Filter("delay_line", h=self._h), *noise, self.curve_stage())
         return (Filter("delay_line", self.forward, h=self._h), *noise, self.curve_stage())
 
     def _linear(self, f_hz) -> LinearView:
@@ -884,18 +1211,64 @@ class AnalogFfe(TapEqualizer, Block):
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         if timebase != self.timebase:
             raise ValueError(f"{self.name}: built for {self.timebase}, run uses {timebase}")
-        state = np.zeros(max(self._fir.size - 1, 0)) if self._plan is None else overlap_save_init(self._plan)
+        if self.compresses:
+            state = self._curved_state()
+        else:
+            state = np.zeros(max(self._fir.size - 1, 0)) if self._plan is None else overlap_save_init(self._plan)
         if not self._noise:                                       # no noise: the filter's state alone, and nothing drawn (to the bit)
             return state
         return {"filter": state, "noise": noise_source_stream(self._noise[0], 1.0 / timebase.dt_s, rng, n_fft=_SUMMER_NOISE_FFT)}
 
+    def _plan_curved(self) -> None:
+        """What a run whose pairs compress filters with: the line's stages, or each tap's FIR, and the summer's pole."""
+        fs = 1.0 / self.timebase.dt_s
+        self._summer_sos = pole_sos(self.summer_bandwidth_hz, fs)
+        stages = self.circuit.stage_laws()
+        if stages is None:
+            self._stages = None
+            self._tap_plans = [None if law is None else overlap_save_plan(fir) for law, fir in zip(self._laws, self._line_firs)]
+        else:
+            self._stages = [(law, pole_sos(1.0 / (2.0 * math.pi * tau), fs), tap) for law, tau, tap in stages]
+
+    def _curved_state(self) -> tuple:
+        """The states of a run whose pairs compress: the line's (each stage's filter, or each tap's), then the summer's filter."""
+        if self._stages is None:
+            return tuple(None if p is None else overlap_save_init(p) for p in self._tap_plans), None
+        return (None,) * len(self._stages), None
+
+    def _curved_run(self, x: np.ndarray, state: tuple) -> tuple:
+        """One chunk through the line, each tap's pair's law on its own tap, their sum and the summer's pole."""
+        line, summer = state
+        kept, total = [], np.zeros(x.size)
+        if self._stages is None:
+            for law, plan, st in zip(self._laws, self._tap_plans, line):
+                if law is not None:
+                    u, st = overlap_save_chunk(x, plan, st)
+                    total += law(u)
+                kept.append(st)
+        else:
+            if self._laws[0] is not None:
+                total += self._laws[0](x)
+            u = x
+            for (law, sos, tap), st in zip(self._stages, line):
+                r = sos_chunk(sos, law(u), st)
+                u = r.y
+                kept.append(r.state)
+                if tap is not None and self._laws[tap] is not None:
+                    total += self._laws[tap](u)
+        r = sos_chunk(self._summer_sos, total, summer)
+        return r.y, (tuple(kept), r.state)
+
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
-        """The weighted taps summed through the summer, then the summer's noise; its curve, after, is the block's."""
+        """The weighted taps summed through the summer, then the summer's noise; its curve, after, is the block's. With a circuit whose pairs
+        compress, each tap's law on its own signal before the sum."""
         if chunk.kind != "waveform":
             raise ValueError(f"{self.name} takes a waveform chunk")
         noisy = isinstance(state, dict)
         filt = state["filter"] if noisy else state
-        if self._plan is None:
+        if self.compresses:
+            y, filt = self._curved_run(np.asarray(chunk.values, dtype=float), filt)
+        elif self._plan is None:
             y, filt = lfilter(self._fir, [1.0], chunk.values, zi=filt)
         else:
             y, filt = overlap_save_chunk(chunk.values, self._plan, filt)

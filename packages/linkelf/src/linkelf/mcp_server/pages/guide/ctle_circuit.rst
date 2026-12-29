@@ -76,8 +76,8 @@ pair's is flat when referred to the input; the others are not. The default tail 
          f"{math.sqrt(ctle_noise(circuit, [26.5625e9]).input_v2_per_hz[0]) * 1e9:.3f} nV/rtHz at f_b / 2")
 
 The sum is K. Jung, Y. Lu and E. Alon's integrated output noise (*Power Analysis and Optimization for High-Speed I/O
-Transceivers*, 2011, Equation (13)) exactly when the two poles are equal and the tail's g_m is the pair's, which is what their closed
-form assumes; with an ideal tail the large-boost limit is (2kT / C_L)(1 + γA / 2) rather than their (2kT / C_L)(1 + γA), A the ideal
+Transceivers*, IEEE MWSCAS 2011, Equation (13)) exactly when the two poles are equal and the tail's g_m is the pair's, which is what
+their closed form assumes; with an ideal tail the large-boost limit is (2kT / C_L)(1 + γA / 2) rather than their (2kT / C_L)(1 + γA), A the ideal
 peak gain.
 
 The block, its noise and its compression

@@ -360,6 +360,7 @@ def sweep_row(p: dict, handle: str, value, got: dict, said) -> dict:
 def write_sweep(ctx, rows: list[dict]) -> dict:
     """Write a finished sweep from its rows (:func:`sweep_row`; one that failed holds ``error``) and give its summary."""
     from linkelf.mcp_server import plots
+    from linkelf.mcp_server.analyses import _SEARCHED
 
     p, folder = ctx.record["plan"], ctx.folder
     ctx.phase("writing the result")
@@ -401,13 +402,9 @@ def write_sweep(ctx, rows: list[dict]) -> dict:
                            if first["kind"] in ("reference", "blocks") else
                            [f"every point ran at the settings of {first['settings_from']}: only {p['swept']} differs"]
                            if first.get("settings_from") else
-                           ["each point's receiver was searched again by the design's own search"] if first["kind"] in _SEARCHES else []))
+                           ["each point's receiver was searched again by the design's own search"] if first["kind"] in _SEARCHED else []) + list(first.get("trust", ())))
     summary["notes_on_data"] = [note] if note else []
     return _keep(folder, summary)
-
-
-#: the kinds of link whose run searches its receiver (:mod:`~linkelf.mcp_server.analyses`)
-_SEARCHES = ("nrz", "nrz_optical", "pluggable", "mrm")
 
 
 # ------------------------------------------------------------------ a compliance report

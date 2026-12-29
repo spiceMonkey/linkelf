@@ -26,6 +26,13 @@ walk of a sheet's link). Each analysis says which class a run of it is, with the
 memory of each running job's process group (:func:`group_memory_gb`), and stops a job that holds more than its class, failing it with
 what it held, so that a run that does not fit its class cannot take the machine's memory from the others.
 
+**A run's own memory** (:class:`MemoryNeed`): what it is estimated to hold, from the runs of its kind on this machine or the package's
+table (:data:`~linkelf.mcp_server.analyses.MEMORY`), and what to change for it to hold less. Before a job is queued it is held against
+the class's limit (over it the job would be stopped, so it is refused) and against the memory the machine has free
+(:func:`available_memory_gb`; short of it the job is queued only with ``accept_cost``, as at the cost gate). A job that fails for its
+memory, stopped by the queue, by Python's ``MemoryError`` or by the system, says what it held, its limit, its estimate, what the
+machine had free, and what to change (:meth:`JobQueue._memory_words`).
+
 **The worker** is a process of its own, started by the "spawn" method on every platform, so a run never blocks the server. On a POSIX
 system it leads a process group of its own, which the processes it starts (an engine's pool, Python's resource tracker) join, so
 :meth:`JobQueue.cancel` stops it and every process it started by the group (an engine's pool workers outlive their parent's kill
@@ -63,6 +70,7 @@ import math
 import multiprocessing
 import multiprocessing.util  # noqa: F401  its exit handler (which joins live children) registered before the queue's, so runs after it
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -75,10 +83,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from linkelf.mcp_server.store import Workspace
+from linkelf.mcp_server.store import Workspace, _shared
 
 __all__ = ["JOB_FORMAT", "STATES", "MEMORY_GB", "MAX_LIGHT", "COST_GATE_MINUTES", "RESULTS_GB", "JobError", "UnknownJob", "CostRefused",
-           "Estimate", "Analysis", "JobContext", "QueueSettings", "JobQueue", "machine_memory_gb", "default_memory_gb",
+           "Estimate", "MemoryNeed", "Analysis", "JobContext", "QueueSettings", "JobQueue", "machine_memory_gb", "available_memory_gb", "default_memory_gb",
            "default_processes", "queue_for", "kill_group", "group_alive", "group_memory_gb", "MEMORY_CHECK_S"]
 
 #: the version of a job record's layout
@@ -146,6 +154,32 @@ class Estimate:
     def as_json(self) -> dict:
         return {"seconds": self.seconds, "minutes": None if self.seconds is None else self.seconds / 60.0, "basis": self.basis,
                 "key": self.key, "units": self.units, "unit": self.unit}
+
+
+#: what to change where an analysis names nothing of its own
+ANY_ADVICE = "run its Python (the snippet, in its job's job.json) outside the server, on a machine with more memory"
+
+
+@dataclass(frozen=True)
+class MemoryNeed:
+    """The most memory a job is expected to hold, and from what.
+
+    Attributes
+    ----------
+    gb : float or None
+        None when nothing gives a basis.
+    basis : str
+        Where the figure comes from, in words, as :attr:`Estimate.basis`.
+    advice : str
+        What to change for the run to hold less.
+    """
+
+    gb: float | None = None
+    basis: str = "nothing measured of this kind of run"
+    advice: str = ANY_ADVICE
+
+    def as_json(self) -> dict:
+        return {"estimate_gb": self.gb, "basis": self.basis, "advice": self.advice}
 
 
 @dataclass(frozen=True)
@@ -247,20 +281,53 @@ def machine_memory_gb() -> float | None:
     """The machine's physical memory, GB, or None where it cannot be read (POSIX ``sysconf``; Windows ``GlobalMemoryStatusEx``)."""
     with contextlib.suppress(AttributeError, OSError, ValueError):
         return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+    return _windows_memory_gb()[0]
+
+
+def _windows_memory_gb() -> tuple:
+    """``(physical, available)`` memory, GB, from ``GlobalMemoryStatusEx``; Nones off Windows."""
+    if not sys.platform.startswith("win"):
+        return None, None
+    import ctypes
+
+    class _Status(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong), ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    status = _Status()
+    status.dwLength = ctypes.sizeof(_Status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None, None
+    return status.ullTotalPhys / 2**30, status.ullAvailPhys / 2**30
+
+
+def available_memory_gb() -> float | None:
+    """The memory the machine can give a new process without putting another's away, GB: free, speculative and inactive pages on macOS
+    (``vm_stat``), ``MemAvailable`` on Linux, the available physical memory on Windows; None where it cannot be read."""
     if sys.platform.startswith("win"):
-        import ctypes
+        return _windows_memory_gb()[1]
+    import subprocess
 
-        class _Status(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
-                        ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
-                        ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
-                        ("ullAvailVirtual", ctypes.c_ulonglong), ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    command = ["vm_stat"] if sys.platform == "darwin" else ["cat", "/proc/meminfo"]
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _available_from(out)
 
-        status = _Status()
-        status.dwLength = ctypes.sizeof(_Status)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return status.ullTotalPhys / 2**30
-    return None
+
+def _available_from(text: str) -> float | None:
+    """:func:`available_memory_gb` read from ``vm_stat``'s text or ``/proc/meminfo``'s."""
+    m = re.search(r"^MemAvailable:\s+(\d+) kB", text, re.M)
+    if m:
+        return int(m.group(1)) / 2**20
+    page = re.search(r"page size of (\d+) bytes", text)
+    counts = [re.search(rf"^Pages {name}:\s+(\d+)", text, re.M) for name in ("free", "speculative", "inactive")]
+    if page is None or counts[0] is None:
+        return None
+    return sum(int(c.group(1)) for c in counts if c) * int(page.group(1)) / 2**30
 
 
 def default_memory_gb() -> float:
@@ -280,12 +347,12 @@ def default_processes() -> int:
 def _write_json(path: Path, value) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=True, allow_nan=False, indent=1), encoding="ascii", newline="\n")
-    os.replace(tmp, path)
+    _shared(lambda: os.replace(tmp, path))
 
 
 def _read_json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="ascii"))
+        return json.loads(_shared(lambda: path.read_text(encoding="ascii")))
     except (FileNotFoundError, json.JSONDecodeError):
         return None
 
@@ -452,7 +519,8 @@ def _worker_main(folder: str, analysis: Analysis, root: str, allowed: tuple, wor
         import traceback
 
         traceback.print_exc()
-        outcome["error"] = f"{type(e).__name__}: {e}"
+        outcome["error"] = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        outcome["out_of_memory"] = isinstance(e, MemoryError)
     outcome.update(ended=time.time(), seconds=time.time() - t0, peak_memory_gb=_peak_memory_gb())
     with contextlib.suppress(OSError):
         shutil.rmtree(scratch, ignore_errors=True)
@@ -514,6 +582,8 @@ class JobQueue:
         self._thread = None
         self._last_scan = time.monotonic()
         self._last_memory = 0.0
+        self._held: dict = {}                                    # the most memory each running job has been seen to hold, GB
+        self._free: float | None = None                          # what the machine had free at the last look, GB
         self.closed = False
         self.recovered = self._recover()
         atexit.register(self.shutdown)
@@ -587,23 +657,60 @@ class JobQueue:
             raise CostRefused(f"this run is estimated at {estimate.seconds / 60.0:.1f} min ({estimate.basis}), above the server's "
                               f"threshold of {gate:g} min: ask the user, then call again with accept_cost=true to start it")
 
+    def memory_report(self, memory_class: str, need: MemoryNeed) -> dict:
+        """What a job of ``memory_class`` and ``need`` meets before it starts: its estimate and basis, the class's limit, the budget and
+        the machine's free memory, GB, ``fits`` (whether the queue would take it), ``short`` (whether it wants ``accept_cost`` for want
+        of free memory), ``problem`` in words (empty when there is none) and ``advice``."""
+        limit, budget, free = MEMORY_GB[memory_class], self.settings.memory_gb, available_memory_gb()
+        fits, short, problem = True, False, ""
+        if limit > budget:
+            fits = False
+            problem = (f"a {memory_class} job is taken to hold {limit:g} GB, more than the server's memory budget of {budget:g} GB: start "
+                       "the server with a larger --memory-gb, if the machine has it")
+        elif need.gb is not None and need.gb > limit:
+            fits = False
+            problem = (f"this run is estimated to hold {need.gb:.3g} GB ({need.basis}), more than a {memory_class} job's {limit:g} GB, "
+                       f"past which the server stops it: {need.advice}")
+        elif need.gb is not None and free is not None and need.gb > free:
+            short = True
+            problem = (f"this run is estimated to hold {need.gb:.3g} GB ({need.basis}) and the machine has {free:.3g} GB free: it would run "
+                       f"slowly, or be stopped by the system. Close other programs, or {need.advice}")
+        return {**need.as_json(), "limit_gb": limit, "budget_gb": budget, "free_gb": None if free is None else round(free, 2), "fits": fits,
+                "short": short, "problem": problem}
+
+    def check_memory(self, memory_class: str, need: MemoryNeed, accept_cost: bool) -> dict:
+        """:meth:`memory_report`, once the job may be queued.
+
+        Raises
+        ------
+        JobError
+            A class the budget cannot hold, or a run estimated over its class's limit: refused whatever is accepted.
+        CostRefused
+            A run estimated over the machine's free memory, asked for without ``accept_cost``.
+        """
+        report = self.memory_report(memory_class, need)
+        if not report["fits"]:
+            raise JobError(report["problem"])
+        if report["short"] and not accept_cost:
+            raise CostRefused(f"{report['problem']}. Ask the user, then call again with accept_cost=true to start it all the same")
+        return report
+
     def submit(self, analysis: Analysis, *, arguments: dict, memory_class: str, estimate: Estimate, accept_cost: bool = False,
                engine: str | None = None, link: str | None = None, link_digest: str | None = None, plan: dict | None = None,
-               memory_why: str = "", extra: dict | None = None) -> dict:
+               memory_why: str = "", need: MemoryNeed | None = None, extra: dict | None = None) -> dict:
         """Queue a job and give its record (the queue starts it when its class fits).
 
         Raises
         ------
         CostRefused
-            :meth:`check_cost`'s refusal.
+            :meth:`check_cost`'s refusal, or :meth:`check_memory`'s.
         JobError
-            A memory class the budget cannot hold, or an unknown class.
+            A memory class the budget cannot hold, a run estimated over its class's limit, or an unknown class.
         """
         if memory_class not in MEMORY_GB:
             raise JobError(f"no memory class {memory_class!r}; the classes are {sorted(MEMORY_GB)}")
-        if MEMORY_GB[memory_class] > self.settings.memory_gb:
-            raise JobError(f"a {memory_class} job is taken to hold {MEMORY_GB[memory_class]:g} GB, more than the server's memory budget "
-                           f"of {self.settings.memory_gb:g} GB: start the server with a larger --memory-gb, if the machine has it")
+        need = need or MemoryNeed()
+        self.check_memory(memory_class, need, accept_cost)
         self.check_cost(estimate, accept_cost)
         now = time.time()
         job = _JOB_ID + secrets.token_hex(8)
@@ -611,7 +718,8 @@ class JobQueue:
         folder.mkdir()
         rec = {"format": JOB_FORMAT, "job": job, "analysis": analysis.name, "title": analysis.title, "engine": engine, "link": link,
                "link_digest": link_digest, "arguments": arguments, "plan": plan or {}, "memory_class": memory_class,
-               "memory_why": memory_why, "memory_gb": MEMORY_GB[memory_class], "estimate": estimate.as_json(),
+               "memory_why": memory_why, "memory_gb": MEMORY_GB[memory_class], "memory": need.as_json(),
+               "estimate": estimate.as_json(),
                "accept_cost": bool(accept_cost), "state": "queued", "server": self.token, "workers": int(self.settings.processes),
                "queued_t": now, "queued_at": _iso(now), "started_t": None, "started_at": None, "ended_t": None, "ended_at": None,
                "pid": None, "seconds": None, "peak_memory_gb": None, "error": "", "result": None, **(extra or {})}
@@ -655,9 +763,10 @@ class JobQueue:
         running = [r for r in self._running() if r.get("pid")]
         if not running:
             return
-        sizes = group_memory_gb()
+        sizes, self._free = group_memory_gb(), available_memory_gb()
         for rec in running:
             held, limit = sizes.get(int(rec["pid"]), 0.0), float(rec["memory_gb"])
+            self._held[rec["job"]] = max(held, self._held.get(rec["job"], 0.0))
             if held <= limit:
                 continue
             kill_group(int(rec["pid"]))
@@ -666,11 +775,24 @@ class JobQueue:
                 p.join(timeout=STOP_WAIT_S)
             _wait_group(int(rec["pid"]))
             now = time.time()
+            self._held.pop(rec["job"], None)
             rec.update(state="failed", ended_t=now, ended_at=_iso(now), seconds=now - (rec.get("started_t") or now),
                        peak_memory_gb=round(held, 3),
                        error=f"stopped: its worker and the processes it started held {held:.2f} GB, more than a {rec['memory_class']} "
-                             f"job's {limit:g} GB, which the queue's memory budget counts on; this run does not fit its class")
+                             f"job's {limit:g} GB, which the queue's memory budget counts on; this run does not fit its class" + self._memory_words(rec))
             self._put(rec)
+
+    def _memory_words(self, rec: dict, held: float | None = None, lead: str = "What to change") -> str:
+        """What the message of a job that failed for its memory ends on: what it held of its limit (``held`` given), its estimate, what the
+        machine had free when the queue last looked, and what to change."""
+        memory, said = rec.get("memory") or {}, []
+        if held:
+            said.append(f"it had held {held:.2f} GB of a {rec['memory_class']} job's {rec['memory_gb']:g} GB")
+        if memory.get("estimate_gb") is not None:
+            said.append(f"it was estimated at {memory['estimate_gb']:.3g} GB")
+        if self._free is not None:
+            said.append(f"the machine had {self._free:.3g} GB free")
+        return ("; " + ", ".join(said) if said else "") + f". {lead}: {memory.get('advice') or ANY_ADVICE}"
 
     def _running(self) -> list[dict]:
         return [r for r in self.records() if r["state"] == "running" and r.get("server") == self.token]
@@ -731,16 +853,18 @@ class JobQueue:
         """Fold a job's outcome into its record: finished or failed (with ``reason`` when the worker left none)."""
         folder = self.folder / rec["job"]
         outcome = _read_json(folder / "outcome.json")
-        now = time.time()
+        now, held = time.time(), self._held.pop(rec["job"], None)
         if outcome is not None:
             rec.update(state=outcome["state"], error=outcome.get("error", ""), seconds=outcome.get("seconds"),
                        peak_memory_gb=outcome.get("peak_memory_gb"), ended_t=outcome.get("ended", now))
+            if outcome.get("out_of_memory"):
+                rec["error"] = f"out of memory: {rec['error']}" + self._memory_words(rec, rec["peak_memory_gb"] or held)
             if reason and outcome["state"] == "finished":
                 rec["note"] = f"{reason}; its worker had finished, so its result is kept"
         else:
-            rec.update(state="failed", ended_t=now, error=reason or (
+            rec.update(state="failed", ended_t=now, peak_memory_gb=None if not held else round(held, 3), error=reason or (
                 f"the worker ended (exit code {exitcode}) without writing its outcome: it was stopped from outside, or ran out of "
-                "memory; its log is worker.log in the job's folder"))
+                "memory; its log is worker.log in the job's folder" + self._memory_words(rec, held, "If it was memory")))
             if rec.get("started_t"):
                 rec["seconds"] = now - rec["started_t"]
         rec["ended_at"] = _iso(rec["ended_t"])
@@ -771,6 +895,19 @@ class JobQueue:
                 if r["key"] == key and r["seconds"] is not None:
                     rows.append((float(r["units"]), float(r["seconds"])))
         return rows[-last:]
+
+    def measured_memory(self, key: str, last: int = 5) -> tuple[float, int] | None:
+        """``(GB, runs)``: the most memory the last ``last`` finished jobs of ``key`` held on this machine, or None."""
+        path = self.workspace.root / "timings.jsonl"
+        if not key or not path.exists():
+            return None
+        rows = []
+        for line in path.read_text(encoding="ascii").splitlines():
+            with contextlib.suppress(json.JSONDecodeError, KeyError, TypeError):
+                r = json.loads(line)
+                if r["key"] == key and r["peak_memory_gb"] is not None:
+                    rows.append(float(r["peak_memory_gb"]))
+        return (max(rows[-last:]), len(rows[-last:])) if rows else None
 
     def measured_rate(self, key: str) -> tuple[float, int] | None:
         """``(seconds per unit, runs)``: the median over :meth:`measured`, or None."""
@@ -898,6 +1035,8 @@ class JobQueue:
         ahead = 0
         if rec["state"] == "queued":
             ahead = sum(1 for r in self.records() if r["state"] in ("queued", "running") and (r.get("queued_t") or 0) < rec["queued_t"])
+        if rec["state"] == "running" and self._held.get(job):
+            rec = {**rec, "peak_memory_gb": round(self._held[job], 3)}                     # the most the queue has read so far
         return {**rec, "phase": phase.get("phase", "") if rec["state"] == "running" else
                 ("waiting for its memory class to fit" if rec["state"] == "queued" else rec["state"]),
                 "elapsed_s": elapsed, "ahead": ahead}

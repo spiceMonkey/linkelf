@@ -3,10 +3,12 @@ Source-series-terminated segmented driver
 
 :Key: ``driver.sst_segmented``
 :Family: Driver
-:Status: reference: documented and checked against an independent solve; no class implements it yet
-:Implemented by: none (a reference entry)
+:Status: built: a class or function of the package implements it, and its equations are checked against it and against an independent solve
+:Implemented by: :class:`~linkelf.core.signal.analog.driver_ffe_circuit.SegmentedVoltageDriver`
 
 A voltage-mode driver: in each half N_seg segments in parallel, each an inverter from a regulated supply V_drv and a series resistor R_s, together matching the line R_t. Matched, the receiver sees half the supply; its static current is a quarter of a current-mode driver's for the same swing. Segments carry an FFE's taps.
+
+**When to choose it.** The conventional voltage-mode driver: each output is matched on its own, in common mode as well, and its current grows as the taps cancel more of the swing.
 
 Schematic
 ---------
@@ -17,7 +19,7 @@ Schematic
 Small-signal model
 ------------------
 
-Each half: the segments in parallel are R_on / N_seg and R_s / N_seg in series from V_drv (or ground) to the pad, the drains' N_seg (C_d / W) W between them, the pad's C_L, then the line R_t into the far end's R_t (a differential termination 2 R_t). Switch level; the resistors' and channels' noise 4 k T R.
+Each half: the segments in parallel are R_on / N_seg and R_s / N_seg in series from V_drv (or ground) to the pad, the drains, each segment's pull-up's and pull-down's, 2 N_seg (C_d / W) W between them, the pad's C_L, then the line R_t into the far end's R_t (a differential termination 2 R_t). Switch level; the resistors' and channels' noise 4 k T R.
 
 Parameters
 ----------
@@ -113,6 +115,14 @@ Derived quantities
      - ``I_sig``
      - A
      - the static current through the line and its terminations
+   * - :math:`s`
+     - ``s_o``
+     - 1
+     - the output over its swing with an FFE's weights, sum_k c_k a_(n-k), from -1 to 1
+   * - :math:`I(s)`
+     - ``I_s``
+     - A
+     - the supply's current at that output
    * - :math:`P`
      - ``P``
      - W
@@ -257,9 +267,9 @@ the segments in parallel: the line's back-termination (``output_resistance``).
 
 .. math::
 
-   C_{in} = N_{seg} C_g/W W
+   C_{in} = 2 N_{seg} C_g/W W
 
-every segment's switch gates (``input_capacitance``).
+every segment's two switches' gates, an output (``input_capacitance``).
 
 Noise: each source and its input-referred form
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -285,14 +295,22 @@ one half high and one low: V_drv across the loop (``current``).
 
 the static current drawn through the regulator from V_DD (``power``).
 
-*Matched, P = V_DD V_sig / (2 R_t), a quarter of a current-mode driver's 2 V_DD V_sig / R_t. The pre-drivers' C V^2 f power is left out; with an FFE splitting the segments the current changes with the data.*
+*Matched, P = V_DD V_sig / (2 R_t), a quarter of a current-mode driver's 2 V_DD V_sig / R_t. The pre-drivers' C V^2 f power is left out (the class counts its gates'); with an FFE splitting the segments the current is ffe_current's.*
+
+.. math::
+
+   I(s) = \frac{V_{drv}}{R_t} \left(\frac{1}{2} - \frac{s^{2}}{4}\right)
+
+the supply's current with the segments split between an FFE's taps: a share (1 + s_o) / 2 of one output's conductance up and the rest down, the other output the reverse; the segments that fight draw through each other (``ffe_current``).
+
+| Implemented by ``SegmentedVoltageDriver.current_a``.
 
 Timing
 ~~~~~~
 
 .. math::
 
-   \tau_E = C_L R_t \parallel \frac{R_{on} + R_s}{N_{seg}} + N_{seg} C_d/W W \frac{R_{on}}{N_{seg}} \parallel \left(\frac{R_s}{N_{seg}} + R_t\right)
+   \tau_E = C_L R_t \parallel \frac{R_{on} + R_s}{N_{seg}} + 2 N_{seg} C_d/W W \frac{R_{on}}{N_{seg}} \parallel \left(\frac{R_s}{N_{seg}} + R_t\right)
 
 the first moment from the supply to the pad: each capacitance times the resistance it sees, the drains' through R_on / N_seg on one side and R_s / N_seg + R_t on the other (``elmore``).
 
@@ -314,9 +332,9 @@ Where no circuit of the topology gives the response: each condition is true wher
 
 .. math::
 
-   2 \pi B \left(\frac{R_t C_L}{2} + \frac{R_{on} W C_d/W \left(1 + x_s\right)}{2}\right) \geq 1
+   2 \pi B \left(\frac{R_t C_L}{2} + R_{on} W C_d/W \left(1 + x_s\right)\right) \geq 1
 
-matched, tau_E = R_t C_L / 2 + tau_d (1 + x_s) / 2 for any N_seg and width: at or past 1 / (2 pi B) no segmentation reaches B (``pad_too_slow``).
+matched, tau_E = R_t C_L / 2 + tau_d (1 + x_s), tau_d = (R_on W) (C_d / W), for any N_seg and width: at or past 1 / (2 pi B) no segmentation reaches B (``pad_too_slow``).
 
 .. math::
 
@@ -339,16 +357,23 @@ the resistor's share of a segment lies in [0, 1): a switch needs some on-resista
 Approximations and conventions
 ------------------------------
 
-- Switch level, one data value on every segment (no FFE split): R_on and R_s in series per segment, segments in parallel.
+- Switch level: R_on and R_s in series per segment, segments in parallel.
 - The line is its impedance R_t (a lossless matched line seen from the pad); the far end a differential 2 R_t, R_t per half.
 - The bandwidth is read from the first moment; two real poles lie behind it.
+
+Findings
+--------
+
+Where the implementing code and this entry's derivation part, or what it leaves to a later step.
+
+- The entry first counted one drain and one gate a segment; a segment is an inverter, whose two drains hang on its node and whose two gates its pre-driver drives, as the CMOS inverter's entry has them. Corrected with the class: the devices' part of the time constant and the gates' load are twice what they read.
 
 Sources
 -------
 
-- Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178, chapter 2, Eqs. 2.1 to 2.5: the signalling power of current-mode and voltage-mode drivers (library: ``ucb_eecs_2016_178``)
+- Energy-efficient equalization circuits for high-speed wireline links, UC Berkeley technical report UCB/EECS-2016-178, chapter 2 and appendix A: Eqs. 2.1 to 2.5, the signalling power; Eqs. 2.6 and 2.9 to 2.12, the segmented driver with pre-emphasis; Eqs. 2.22 to 2.24, the shunt-branch driver (library: ``ucb_eecs_2016_178``)
 - S. Palermo, "Electrical Links" (serial links chapter), 2011, Fig. 9.3 and its text: current-mode and voltage-mode output stages, the voltage-mode driver's quarter of the current for the same swing (library: ``ecen721_serial_links_chapter_palermo_2011``)
-- K. Jung, Y. Lu and E. Alon, "Power Analysis and Optimization for High-Speed I/O Transceivers", 2011, section II and Fig. 2: the source-series-terminated driver, its segments and its power (library: ``jung_lu_alon_2011``)
+- K. Jung, Y. Lu and E. Alon, "Power Analysis and Optimization for High-Speed I/O Transceivers", 54th IEEE International Midwest Symposium on Circuits and Systems (MWSCAS), 2011, doi 10.1109/MWSCAS.2011.6026623, section II and Fig. 2: the source-series-terminated driver, its segments and its power (library: ``jung_lu_alon_2011``)
 - M. Forghani, Y. Zhao, P. K. Khanna and B. Razavi, "A 112-Gb/s 58-mW PAM4 Transmitter in 28-nm CMOS Technology", Symposium on VLSI Technology and Circuits, 2023, the segmented source-series-terminated output stage (library: ``forghani2023``)
 
 Every equation here was derived for the library and checked numerically; a source is where it can be read, not its proof.

@@ -5,8 +5,8 @@ tap DAC and switched by a latched decision; it reaches the summer some time afte
 latch's clock-to-Q and the tap DAC's own delay, ``delay_ui``), and the summer's node follows it with its own step response G(t)
 (:func:`summer_step`): one pole of time constant tau, ``1 - exp(-t / tau)``; two coincident poles, ``1 - (1 + t / tau) exp(-t /
 tau)``; or a summer that integrates its current over a window W ending at the sampling instant, ``min(t / W, 1)``. Each analog limit
-is a behavioural parameter (of the analog circuits only the TIA's and the CTLE's are modelled); no circuit of the
-summer is built.
+is a behavioural parameter here; the summer's circuit, derived from the same settling, is
+:mod:`linkelf.core.signal.analog.summer_circuit`'s.
 
 **The feedback's pulse response** (the residue is the feedback's own pulse
 response read at the slicer's instants). One decision drives a tap for one UI, so the feedback it leaves at the slicer's instants is

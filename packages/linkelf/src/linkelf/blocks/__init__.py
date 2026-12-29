@@ -40,14 +40,14 @@ offers a linear view, a process view or S-parameters. See :mod:`linkelf.blocks.b
   stated mode, with :class:`ReferenceClock` (the clock its interpolator takes) and :class:`LockedClockWarning`;
 - :mod:`~linkelf.blocks.gain`: :class:`Vga`;
 - :mod:`~linkelf.blocks.analog`: basic analog blocks, first versions: :class:`Tia` (also from its shunt-feedback circuit), :class:`TxDriver` (with its own noise), :class:`SwitchingDriver` (a
-  switching driver of two levels as its circuit), :class:`DriverFfe` (the Tx FFE in the driver, at its system level), :class:`Ctle` (also from its circuit); and
+  switching driver of two levels as its circuit), :class:`LaserDriver` (what drives a directly modulated laser, as its circuit), :class:`DriverFfe` (the Tx FFE in the driver, at its system level), :class:`Ctle` (also from its circuit); and
   :class:`TiaNoiseDoubleCountWarning`, :class:`CtleNoiseDoubleCountWarning` and :class:`TxFrontEndDoubleCountWarning`, where a TIA's, a
   CTLE's or a transmitter's front end's noise may be counted twice, and
   :class:`CtleNonlinearityDoubleCountWarning`, a CTLE's compression given at two levels;
   :class:`CtleOverloadWarning`, a CTLE's input past its input 1 dB point in a design's run; :class:`StatedFigures`,
   what a block stated before its circuit was attached, kept for comparison;
 - :mod:`~linkelf.blocks.optical`: optical blocks, on the field: :class:`CwLaser`, :class:`Coupler`,
-  :class:`OpticalAttenuator`, :class:`SingleModeFiber`, :class:`MachZehnder`, :class:`DepletionMachZehnder`, :class:`Eml`,
+  :class:`OpticalAttenuator`, :class:`SingleModeFiber`, :class:`MultimodeFiber`, :class:`MachZehnder`, :class:`DepletionMachZehnder`, :class:`Eml`, :class:`Vcsel`, :class:`MicroLed`, :class:`ImagingFiber`,
   :class:`Photodetector`, and
   :class:`Reflections` with its :class:`ReflectionPair`, :class:`PmFiber`, :class:`MicroRing`, and the modulators'
   electrical ports, where a driver's network section ends: :class:`LumpedElectrode`, :class:`TravellingWaveElectrode`;
@@ -60,7 +60,7 @@ offers a linear view, a process view or S-parameters. See :mod:`linkelf.blocks.b
 
 from linkelf.blocks.analog_dfe import AnalogDfe
 from linkelf.blocks.analog import (Ctle, CtleNoiseDoubleCountWarning, CtleNonlinearityDoubleCountWarning, CtleOverloadWarning, CtleStage,
-                                   DriverFfe, StatedFigures, SwitchingDriver, Tia, TiaNoiseDoubleCountWarning, TxDriver,
+                                   DriverFfe, LaserDriver, StatedFigures, SwitchingDriver, Tia, TiaNoiseDoubleCountWarning, TxDriver,
                                    TxFrontEndDoubleCountWarning)
 from linkelf.blocks.base import Block, FourPort, Knob, LinearView, OnePort, Probe, ProcessResult, TwoPort, block_types
 from linkelf.blocks.channel import Channel, PackagedChannel, Crosstalk, RxFilter
@@ -76,10 +76,10 @@ from linkelf.blocks.network import (BoardNetwork, ConnectorNetwork, EsdNetwork, 
                                       TouchstoneNetwork, TxPort, ac_cap, network_section, network_norton, series_c, series_l, series_r,
                                       shunt_c, shunt_l, shunt_r, touchstone_checks)
 from linkelf.blocks.noise import NoiseAdder, PlacedNoise, SineInterferer, place_noise
-from linkelf.blocks.optical import (Coupler, CwLaser, DepletionMachZehnder, Eml, FrontEndDoubleCountWarning, LumpedElectrode,
-                                      MachZehnder, MicroRing,
+from linkelf.blocks.optical import (Coupler, CwLaser, DepletionMachZehnder, Eml, FrontEndDoubleCountWarning, ImagingFiber, LumpedElectrode,
+                                      MachZehnder, MicroLed, MicroRing, MultimodeFiber,
                                       OpticalAttenuator, OpticalNoise, Photodetector, PmFiber, ReflectionPair, Reflections,
-                                      RingFilter, SingleModeFiber, TravellingWaveElectrode)
+                                      RingFilter, SingleModeFiber, TravellingWaveElectrode, Vcsel, VcselNoiseDoubleCountWarning)
 from linkelf.blocks.paths import NoiseSpectra, noise_autocorrelation, noise_spectra, path_stages
 from linkelf.blocks.receiver import AdcQuantizer, AnalogFfe, DecisionFeedback, MlseDetector, RxPrecodingDecoder, Sampler, SymbolFFE
 from linkelf.blocks.clock import ClockRecovery, DigitalCdr, LockedClockWarning, ReferenceClock
@@ -94,13 +94,14 @@ __all__ = ["AcCoupling", "SlowCorner", "Block", "Knob", "Probe", "block_types", 
            "PlacedNoise", "place_noise", "NoiseSpectra", "noise_autocorrelation", "noise_spectra", "path_stages",
            "TapEqualizer", "Sampler", "AdcQuantizer", "SymbolFFE", "MlseDetector", "ClockRecovery", "DigitalCdr", "ReferenceClock",
            "LockedClockWarning", "DecisionFeedback", "AnalogDfe", "RxPrecodingDecoder", "Vga",
-           "Tia", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "DriverFfe", "TxFrontEndDoubleCountWarning", "Ctle", "CtleStage", "CtleNoiseDoubleCountWarning",
+           "Tia", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "LaserDriver", "DriverFfe", "TxFrontEndDoubleCountWarning", "Ctle", "CtleStage", "CtleNoiseDoubleCountWarning",
            "CtleNonlinearityDoubleCountWarning", "CtleOverloadWarning", "StatedFigures",
            "S2pNetwork", "S4pNetwork", "TouchstoneNetwork", "PackageNetwork", "BoardNetwork", "NetworkGroup", "SeriesImpedance",
            "ShuntAdmittance", "GaussianEdge",
            "series_r", "series_l", "series_c", "shunt_r", "shunt_l", "shunt_c", "ac_cap", "TxPort", "RxPort", "NetworkResponse",
            "ModeTransfers", "NetworkSection", "NetworkSpan", "network_section", "SparamsOption", "TouchstoneFile", "ConnectorNetwork",
            "touchstone_checks", "FrontEndBeyondDataWarning", "RlgcLine", "EsdNetwork", "network_norton",
-           "OpticalNoise", "CwLaser", "Coupler", "OpticalAttenuator", "SingleModeFiber", "MachZehnder", "Eml", "Photodetector",
+           "OpticalNoise", "CwLaser", "Coupler", "OpticalAttenuator", "SingleModeFiber", "MultimodeFiber", "MachZehnder", "Eml", "Vcsel", "VcselNoiseDoubleCountWarning", "MicroLed", "ImagingFiber",
+           "Photodetector",
            "ReflectionPair", "Reflections", "PmFiber", "MicroRing", "LumpedElectrode", "TravellingWaveElectrode", "DepletionMachZehnder",
            "FrontEndDoubleCountWarning", "RingFilter", "AnalogFfe"]

@@ -26,6 +26,8 @@ linkelf.core.analysis.error_ratio
    bler_pcs
    codeword_error_ratio
    ber_for_codeword_error_ratio
+   hamming_ber
+   ber_for_hamming_ber
    judge_bins
    BinCheck
    overall_verdict

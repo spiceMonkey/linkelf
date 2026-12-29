@@ -8,6 +8,8 @@ Series coil
 
 The clamp and the pad at the pad's node, a coil in series to the core's terminal: with a current into the pad and R at the far end, a second-order response of damping zeta, its L = R^2 C_A / (4 zeta^2). Its bandwidth is 2 zeta x(zeta) times the clamp's own: 1.36 at zeta = sqrt(3) / 2, 1.41 at 1 / sqrt(2).
 
+**When to choose it.** One coil a side, between the pad and the core: about 1.4 times the bare clamp's bandwidth from a current source; from a matched source it helps where the core holds capacitance too. The match is not restored.
+
 Schematic
 ---------
 

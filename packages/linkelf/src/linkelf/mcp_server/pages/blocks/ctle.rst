@@ -395,8 +395,8 @@ output: the input pair's channel noise :math:`4kT\gamma g_m` (with a flicker cor
 tail current sources' :math:`4kT\gamma g_{m,tail}` (none by default, an ideal tail) and the loads' :math:`4kT/R_D`, for the passive
 network its two resistors'. The input pair's noise is flat when referred to the input; the others are not. Each source's output
 density is checked against an independent nodal solve of the whole differential circuit to 1e-9, and the sum against K. Jung, Y. Lu
-and E. Alon's closed form for the integrated output noise (2011, Equation (13)), which holds with the tail's :math:`g_m` equal to the
-pair's: exactly at three boosts, and its large-boost limit, Equation (14). With an ideal tail the limit is
+and E. Alon's closed form for the integrated output noise (IEEE MWSCAS 2011, Equation (13)), which holds with the tail's
+:math:`g_m` equal to the pair's: exactly at three boosts, and its large-boost limit, Equation (14). With an ideal tail the limit is
 :math:`(2kT/C_L)(1 + \gamma A/2)`, :math:`A` the ideal peak gain. On the run's grid the circuit's form 3 is its input-referred
 spectrum through the block's own sampled response, the transfer the signal takes. So it is the sampled (prewarped) circuit's noise,
 not the analog circuit's: the 100G pluggable's pair at :math:`g_{DC}` -11 dB, at 32 samples per UI, holds 0.946 of the analog

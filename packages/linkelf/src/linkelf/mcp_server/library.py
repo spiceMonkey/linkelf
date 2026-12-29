@@ -19,7 +19,8 @@ the link's record with its digest.
 (:func:`~linkelf.system.reference.reference_link`); ``{"kind": "profile"}``, the link a profile describes, built by
 :func:`~linkelf.system.build.build_link` with its corner, part and variants (``options``); or ``{"kind": "blocks"}``, blocks given
 one by one. Its **operations** are the typed edits of ``edit_link``: ``set`` (knobs),
-``bypass``, ``insert``, ``remove``, ``replace``, and the two swaps, ``swap_channel`` and ``swap_profile``, which make the base again on
+``bypass``, ``insert``, ``remove``, ``replace``, ``circuit`` (a block's circuit sized and attached,
+:mod:`~linkelf.mcp_server.circuits`), and the two swaps, ``swap_channel`` and ``swap_profile``, which make the base again on
 the new channel or profile and apply the link's earlier operations to it in order. No operation runs code it is given: a block is
 named by its type, one of :func:`~linkelf.blocks.base.block_types`, with its fields as the link spec writes them.
 """
@@ -42,10 +43,10 @@ from linkelf.profiles import Profile, ProfileConflict
 
 __all__ = ["OPS", "ToolError", "Family", "FAMILIES", "Design", "DESIGNS", "split_profile_id", "profile_summary", "family_entries",
            "describe_profile", "profile_ref", "make_profile", "profile_id_of", "make_block", "design_base", "build_solves", "build_base",
-           "apply_op", "loop_sets", "remade", "make_record", "rebuild", "configured", "claim", "data_only", "captured", "block_view"]
+           "apply_op", "made_whole", "block_whole", "loop_sets", "remade", "make_record", "rebuild", "configured", "claim", "data_only", "captured", "block_view"]
 
 #: the operations of ``edit_link``
-OPS = ("set", "bypass", "insert", "remove", "replace", "swap_channel", "swap_profile")
+OPS = ("set", "bypass", "insert", "remove", "replace", "circuit", "swap_channel", "swap_profile")
 
 
 class ToolError(Exception):
@@ -284,7 +285,7 @@ def describe_profile(ws: Workspace, profile_id: str, *, sheet: str | None = None
         d = DESIGNS[name]
         out["notes"] = [d.summary, *([d.values_note] if d.values_note else []), f"its link: create_link with from='profile' and profile='{profile_id}'; options "
                         f"{sorted(d.options())}" + ("; a channel of Touchstone files is optional" if d.takes_channel else ""),
-                        "every figure a run of it gives is simulated from its blocks' models, never measured"]
+                        "every figure a run of it gives is simulated from its blocks' models, never measured", *d.trust]
         out["judged_by"] = list(d.judged_by)
     if said:
         out["notes"] = [*out["notes"], said]
@@ -312,6 +313,10 @@ class Design:
     profile_corner : bool
         The design's run reads its corner from its profile, so the server makes the profile at the corner (:func:`at_corner`) and
         builds the link from that; False: the builder takes the corner, and the run reads the link.
+    trust : tuple of str
+        How far a result of it may be trusted, in the words of its own page of the guide (or of its profile, where it has none):
+        ``describe_profile`` says it, and so does every result (:func:`~linkelf.mcp_server.analyses.plan`). Empty: nothing beyond
+        what every simulated figure is.
     """
 
     name: str
@@ -321,6 +326,7 @@ class Design:
     judged_by: tuple = ()
     values_note: str = ""
     profile_corner: bool = False
+    trust: tuple = ()
 
     def options(self) -> dict:
         """``{"corner": default, "part": "link", variant: default, ...}``: what ``create_link`` takes as ``options``, every part's
@@ -331,17 +337,22 @@ class Design:
         out = {"part": o["parts"][0]} if len(o["parts"]) > 1 else {}
         if o["corners"]:
             out["corner"] = o["corners"][0]
-        for part in o["parts"]:
+        for part, takes in self.parts().items():
             for k, v in o["variants"].get(part, {}).items():
-                out.setdefault(k, v)
+                if k in takes:
+                    out.setdefault(k, v)
         return out
 
     def parts(self) -> dict:
-        """``{part: the options only its build takes}``, the first the one built when none is named; the corner is every part's."""
-        from linkelf.system.build import build_options
+        """``{part: the options only its build takes}``, the first the one built when none is named; the corner is every part's. A
+        variant of the link that the design's run would leave out, building its link again from its profile, is not among them."""
+        from linkelf.system._designs import builder_of
 
-        o = build_options(self.profile())
-        return {part: frozenset(o["variants"].get(part, {})) for part in o["parts"]}
+        b = builder_of(self.profile())
+        kept = {part: frozenset(b.variants.get(part, {})) for part in b.parts}
+        if b.rebuilt_with is not None:
+            kept[b.parts[0]] &= frozenset(b.rebuilt_with)
+        return kept
 
     @property
     def takes_channel(self) -> bool:
@@ -379,6 +390,24 @@ def _mrm_profile(**values):
     from linkelf.profiles.mrm_cpo_nrz import mrm_cpo_nrz_profile
 
     return mrm_cpo_nrz_profile(**values)
+
+
+def _cpx_profile(**values):
+    from linkelf.profiles.cpx_400g import cpx_400g_profile
+
+    return cpx_400g_profile(**values)
+
+
+def _vcsel_profile(**values):
+    from linkelf.profiles.vcsel_npo import vcsel_npo_profile
+
+    return vcsel_npo_profile(**values)
+
+
+def _micro_led_profile(**values):
+    from linkelf.profiles.micro_led_npo import micro_led_npo_profile
+
+    return micro_led_npo_profile(**values)
 
 
 _OPTICAL_TERMS = ("the bit error ratio (BER) at the design point, against the profile's target DER_0",
@@ -440,6 +469,76 @@ DESIGNS = {d.name: d for d in (
                        "rx_device_table (a device table's name, or a table file's path in an allowed folder), dfe_taps, "
                        "tia_bandwidth_hz, fiber_length_m; and variant, a named set of values",
            profile_corner=True),
+    Design("pam4-400g-cpx-dr-tfln", "The 400G PAM4 co-packaged or near-package link for exploration, 212.5 GBd, 1311 nm",
+           "a 400 Gb/s lane of the Open CPX type: the host's transmitter (a 6-bit DAC, a 5-tap FFE, precoding), its board trace and the "
+           "module's socket, a linear driver on a thin-film lithium niobate Mach-Zehnder fed by an external laser, 500 m of single-mode "
+           "fiber, a photodiode and a TIA, the way back to the host, and the host's receiver, a 21-tap FFE with a 1-tap DFE or an MLSD; "
+           "co-packaged and near-package are this one link, set apart by the host's loss; an exploration, no standard's compliance",
+           _cpx_profile,
+           judged_by=("the bit error ratio (BER) at the slicer, counted after the precoding's decoder, against the profile's target 2.4e-4",
+                      "the slicer SNR its receiver was solved to, and the received optical modulation amplitude (OMA, outer) at the "
+                      "photodiode",
+                      "TDECQ at the modulator's output as an exploration figure, through a reference receiver scaled from the 200G one: no "
+                      "limit is judged"),
+           values_note="the host's loss is the corner c2m_5db (5 dB more between host and module) or design_values c2m_loss_db, any loss; "
+                       "the receiver is the option detector, 'dfe' or 'mlsd', with alpha, its target 1 + alpha D, and precoding; "
+                       "design_values most often changed: channel_loss_db (which moves the received power), tia_noise_a_per_rthz, "
+                       "mzm_length_m, driver_bandwidth_hz, fiber_length_m",
+           profile_corner=True,
+           trust=("how far to trust it: a link for exploration; no standard exists at 400 Gb/s per lane, so nothing is judged for "
+                  "compliance",
+                  "several of its values are assumptions no source to hand pins, the TIA's noise (20 pA/rtHz), the electrode's loss and the "
+                  "host's trace and socket among them: describe_profile gives each value's status and source",
+                  "not modelled: multi-path interference, the laser's phase noise, a dielectric loss of the electrode, the driver's own "
+                  "noise, and an inner FEC")),
+    Design("nrz-32g-vcsel-npo-mmf", "The 32 Gb/s NRZ micro-VCSEL lane for exploration, 1060 nm over 50 m of multimode fiber",
+           "one lane of a parallel near-package or co-packaged optical link: a 1060 nm micro-VCSEL driven directly by a push-pull or a "
+           "current-steering stage through a bump or a bond wire, 50 m of multimode fiber made for 1060 nm, a photodiode, a TIA, and a "
+           "slicer on an ideal clock with a stated jitter; no equalizer and no error correction; an exploration, no standard's compliance",
+           _vcsel_profile,
+           judged_by=("the margin at the target 1e-12, in dB of received light, read bit by bit: every bit's own value and its own noise at "
+                      "the slicer, the laser's larger at its bright level; the verdict is this reading's",
+                      "the receiver sensitivity: the received OMA at which that reading reaches the target",
+                      "errors counted at the less light where the reading gives 1e-3 and 3e-4, which bear the reading out or leave the "
+                      "verdict not proven",
+                      "the energy a bit, from the laser to the slicers, by part"),
+           values_note="corners: driver and package (push_pull_wire, steering_same_drive, steering_bump, steering_wire), the "
+                       "least-energy points (least_energy, least_energy_wire), a slow drive (slow_drive), the laser's response read the "
+                       "other way (electrical_reading) and another fiber (single_mode, om4); design_values most often changed: "
+                       "driver_type 'push-pull' or 'current steering', package 'flip_chip_bump' or 'wirebond', laser_bias_a, "
+                       "laser_swing_a, extra_pole_hz, fiber_length_m, tia_z_t_ohm, tia_bandwidth_hz, rx_clock_rj_ui",
+           profile_corner=True,
+           trust=("how far to trust its margin: not far. No standard fits such a lane; against published 1060 nm links the models meet 10 "
+                  "of 18 comparisons, and each of the 8 misses is in the models' favour",
+                  "the default lane keeps 5.3 of its 8.4 dB with the slowness one published eye asks for (corner slow_drive): take the lane "
+                  "as plausible and its margin as not shown",
+                  "not in any figure: crosstalk between lanes, the spread from lane to lane, skew, the clock's lane, mode partition noise, "
+                  "light reflected into the laser, aging")),
+    Design("nrz-4g-micro-led-npo", "The 4 Gb/s NRZ micro-LED lane for exploration, 430 nm over 10 m of multimode fiber",
+           "one lane of a wide, slow optical link: a blue micro-LED driven directly, 10 m of multimode fiber of its own, a lateral silicon "
+           "photodiode behind a lens with its TIA beside it, and a slicer on an ideal clock with a stated jitter; no equalizer, with no "
+           "error correction or for the threshold of a light code across the channels; an exploration, no standard's compliance",
+           _micro_led_profile,
+           judged_by=("the margin at the target (1e-12, or the corner's), in dB of received light, read bit by bit; the verdict is this "
+                      "reading's, since no count reaches such a target",
+                      "the receiver sensitivity: the received OMA at which that reading reaches the target",
+                      "errors counted at the lane's own power, which can only prove a fail",
+                      "the energy a bit, from the diode to the slicer, by part"),
+           values_note="corners: light_fec (the target 1.3e-7 that a light code brings to 1e-12, whose payload bit costs 46/40 of a "
+                       "lane's), corrected (2e-4, a host's own code), the steered driver (steering, steering_light_fec) and an "
+                       "illumination fiber (illumination_fiber, illumination_fiber_light_fec), each with its own solved diode; "
+                       "design_values most often changed: fiber_length_m, led_width_m, led_diameter_m, led_bias_a, led_swing_a, "
+                       "launch_loss_db, pd_quantum_efficiency, rx_lens_aperture, tia_z_t_ohm",
+           profile_corner=True,
+           trust=("how far to trust it: these are a model's estimates, not a measured link's; no standard fits such a lane, and several of "
+                  "its values no source prints",
+                  "one of those values changed at a time moves the energy over about 0.6 to 1.7 pJ a bit with no code (0.93 as it stands) and "
+                  "0.5 to 1.3 pJ a bit of payload with the light code (0.77), and further with no lens at the photodiode or with the "
+                  "published kind of fiber",
+                  "against what is published: one receiver array needs 12 to 16 dB more light than the one here, a miss on the model's side; "
+                  "and the lane is 7.8 dB short of a link announced in 2025",
+                  "not in any figure: crosstalk between channels, the spread from channel to channel, the clock's channel, aging, heat in the "
+                  "diode, and the code's own logic")),
 )}
 
 
@@ -616,6 +715,10 @@ def data_only(value, where: str = "a value"):
                 if not is_data:
                     raise ToolError(f"{where} names {name!r}: a tag names a data type of linkelf (a dataclass or a named tuple), "
                                     "never a function or anything else")
+            extra = sorted(set(x) - {"__type__", "__block__", "fields", "marks"}) if {"__type__", "__block__"} & set(x) else []
+            if extra:
+                raise ToolError(f"{where} holds {extra} beside a tag's fields, which a link spec does not read: give a block inside another as "
+                                "{'type', 'name', 'fields', 'circuit'}")
             if "__block__" in x and x["__block__"] not in block_types():
                 raise ToolError(f"{where} names the block type {x['__block__']!r}; list_block_types gives them")
             for v in x.values():
@@ -657,10 +760,15 @@ def _timebase(spec) -> TimeBase:
         raise ToolError(f"timebase {spec}: {e}") from None
 
 
+def _is_block(v) -> bool:
+    """Whether a field's value is a block given as one, ``{"type", "name", "fields"}`` (a transmitter's ``ffe``)."""
+    return isinstance(v, dict) and isinstance(v.get("type"), str) and isinstance(v.get("name"), str) and not {"__type__", "__block__"} & set(v)
+
+
 def make_block(obj: dict, timebase: TimeBase | None):
     """A block from ``{"type", "name", "fields"}``: the type one of :func:`~linkelf.blocks.base.block_types`, its fields as the link
     spec writes them (plain JSON, the spec's tags where a value needs one), ``timebase`` the link's when the type takes one and none is
-    given.
+    given. ``"circuit"`` beside them is a circuit's request (:mod:`~linkelf.mcp_server.circuits`), one its ``resolve`` checked.
 
     Raises
     ------
@@ -677,14 +785,28 @@ def make_block(obj: dict, timebase: TimeBase | None):
     if "name" in fields:
         raise ToolError("give the block's name as 'name' beside 'fields', not among them")
     names = {f.name for f in dataclasses.fields(cls)}
+    strange = sorted(set(fields) - {f.name for f in dataclasses.fields(cls) if f.init})
+    if strange:
+        raise ToolError(f"{obj['type']} {obj['name']!r} has no field {strange}; describe_block_type {obj['type']} gives its fields")
+    if obj.get("circuit") is None:
+        from linkelf.mcp_server.circuits import needs_type
+
+        why = needs_type(obj["type"], fields)
+        if why:
+            raise ToolError(f"{obj['name']}: {why}")
     if "timebase" in names:
         if "timebase" in fields and isinstance(fields["timebase"], dict) and "__type__" not in fields["timebase"]:
             fields["timebase"] = _timebase(fields["timebase"])
         elif "timebase" not in fields and timebase is not None:
             fields["timebase"] = timebase
     try:
-        values = {k: v if isinstance(v, TimeBase) else decode(data_only(v, f"{obj['type']}.{k}")) for k, v in fields.items()}
-        return cls(name=obj["name"], **values)
+        values = {k: v if isinstance(v, TimeBase) else make_block(v, timebase) if _is_block(v) else decode(data_only(v, f"{obj['type']}.{k}"))
+                  for k, v in fields.items()}
+        if obj.get("circuit") is None:
+            return cls(name=obj["name"], **values)
+        from linkelf.mcp_server import circuits
+
+        return circuits.made_with(cls, obj["name"], values, obj["circuit"], timebase)
     except (TypeError, ValueError, KeyError) as e:
         raise ToolError(f"{obj['type']} {obj['name']!r}: {e} (describe_block_type {obj['type']} gives its fields)") from None
 
@@ -816,8 +938,53 @@ def _settings(values: dict) -> dict:
     return out
 
 
+def _block(link: Link, name: str):
+    if name not in link.blocks:
+        raise ToolError(f"the link has no block {name!r}; it has {sorted(link.blocks)}")
+    return link.blocks[name]
+
+
+def _request(op: dict) -> dict:
+    """The circuit request of a ``circuit`` edit: what it holds beside the block's name."""
+    return {k: v for k, v in op.items() if k not in ("op", "block")}
+
+
+def made_whole(ws: Workspace, link: Link | None, op: dict) -> dict:
+    """``op`` with every circuit request in it checked, and a device table's file read into it (:func:`linkelf.mcp_server.circuits.resolve`):
+    what a link's history keeps, so making the link again reads no table.
+
+    Raises
+    ------
+    ToolError
+        What the request's check refuses.
+    """
+    from linkelf.mcp_server import circuits
+
+    if op.get("op") == "circuit":
+        if "block" not in op:
+            raise ToolError("circuit needs 'block'")
+        kind = type(_block(link, op["block"])).__name__
+        return {"op": "circuit", "block": op["block"], **circuits.resolve(ws, kind, _request(op))}
+    where = {"insert": "block", "replace": "with"}.get(op.get("op"))
+    return op if where is None or not isinstance(op.get(where), dict) else {**op, where: block_whole(ws, op[where])}
+
+
+def block_whole(ws: Workspace, obj: dict) -> dict:
+    """A block's JSON with its circuit's request, if it has one, checked and made whole (:func:`made_whole`)."""
+    from linkelf.mcp_server import circuits
+
+    if not isinstance(obj, dict):
+        return obj
+    out = dict(obj)
+    if isinstance(obj.get("fields"), dict):
+        out["fields"] = {k: block_whole(ws, v) if _is_block(v) else v for k, v in obj["fields"].items()}
+    if obj.get("circuit") is not None:
+        out["circuit"] = circuits.resolve(ws, str(obj.get("type")), obj["circuit"])
+    return out
+
+
 def apply_op(link: Link, op: dict) -> Link:
-    """``link`` with one of the operations ``set``, ``bypass``, ``insert``, ``remove`` or ``replace`` (a new link; ``link`` stays).
+    """``link`` with one of the operations ``set``, ``bypass``, ``insert``, ``remove``, ``replace`` or ``circuit`` (a new link; ``link`` stays).
 
     Raises
     ------
@@ -840,6 +1007,11 @@ def apply_op(link: Link, op: dict) -> Link:
             return link.remove(op["block"])
         if kind == "replace":
             return link.replace(op["block"], make_block(op["with"], _timebase_of(link)))
+        if kind == "circuit":
+            from linkelf.mcp_server import circuits
+
+            made = link.replace(op["block"], circuits.attach(_block(link, op["block"]), _request(op), _timebase_of(link)))
+            return dataclasses.replace(made, edits=(*link.edits, f"{op['block']} as the circuit {op['topology']}"))
     except ToolError:
         raise
     except KeyError as e:
@@ -861,6 +1033,10 @@ def make_record(ws: Workspace, link: Link, ref: dict | None, base: dict) -> dict
         spec = link.to_spec()
     except TypeError as e:
         raise ToolError(f"the link cannot be kept: {e}") from None
+    own = sorted(f"{n} ({type(b).__name__.lstrip('_')})" for n, b in link.blocks.items() if type(b).__name__ not in block_types())
+    if own:
+        raise ToolError(f"the link cannot be kept: {', '.join(own)} is a block of its design's builder alone, which a link's record cannot name: "
+                        "leave out the design value that adds it (the micro-VCSEL lane's extra_pole_hz goes with the push-pull driver)")
     try:
         with ws.guard() as read:                               # what building it again reads, however its blocks hold the paths
             Link.from_spec(json.loads(json.dumps(spec)))
@@ -954,7 +1130,9 @@ def captured(fn, *args, **kwargs):
 
 
 def block_view(link: Link, name: str) -> dict:
-    """One block of ``describe_link``: its type, its paths, its settings (small), its stages and its domains."""
+    """One block of ``describe_link``: its type, its paths, its settings (small), its stages, its domains and its circuit."""
+    from linkelf.mcp_server.circuits import circuit_view
+
     b = link.blocks[name]
     paths = (["through"] if name in link.through else []) + [a.name for a in link.aggressors if name in a.blocks] + \
             [k for k, v in link.feeds.items() if name in v]
@@ -964,4 +1142,4 @@ def block_view(link: Link, name: str) -> dict:
         stages = []
     return {"name": name, "type": type(b).__name__, "paths": paths, "bypass": bool(getattr(b, "bypass", False)),
             "settings": {k: plain(v) for k, v in b.settings().items() if k != "bypass"}, "stages": stages,
-            "input_domain": b.input_domain, "output_domain": b.output_domain}
+            "input_domain": b.input_domain, "output_domain": b.output_domain, "circuit": circuit_view(b)}

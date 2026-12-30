@@ -32,6 +32,7 @@ Methods
 .. autosummary::
    :toctree: generated
 
+   NoiseSource.current
    NoiseSource.timing
    NoiseSource.voltage
    TimeBase.symbol_of_sample

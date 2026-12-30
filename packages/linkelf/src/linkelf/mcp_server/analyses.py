@@ -31,8 +31,8 @@ analyses as any link, at its settings, and no result is a COM figure or a verdic
      - :func:`~linkelf.system.link_analysis.optical_sensitivity` on the optical designs' links: the receiver sensitivity (OMA at the
        target) and the power margin, counted (the optical NRZ reference link's 1e-12 by extrapolation from counted points); where the
        design names a TDEC profile, the sensitivity against that profile's limit (:func:`~linkelf.system.tdec.judge_sensitivity`). The
-       400G link takes it with its DFE, not with its MLSD, whose levels would not follow the light. The micro-VCSEL and micro-LED lanes do
-       not take it: their ``ber`` reads the target itself, bit by bit, and gives the margin and the sensitivity from that reading
+       micro-VCSEL and micro-LED lanes do not take it: their ``ber`` reads the target itself, bit by bit, and gives the margin and
+       the sensitivity from that reading
    * - ``tdecq``
      - time_domain
      - :func:`~linkelf.system.tdecq.run_tdecq` on a design's transmitter (``options`` ``{"part": "transmitter"}``) through the test
@@ -263,19 +263,6 @@ def _refuse_lane(analysis: str, kind: str, design) -> None:
         raise ToolError(f"{analysis} reads a clock recovery, and {words} has none: its sampler's clock is {clock}. {own}")
 
 
-def _refuse_unfollowed(link, kind: str, design) -> None:
-    """Refuse a sensitivity whose search would leave the detector's levels behind the light: a design that does not say how its receiver
-    follows the power (``count_at_power``) is moved as any link is, its slicer's levels with the photocurrent, and a sequence detector's
-    levels are not among them."""
-    from linkelf.blocks.receiver import DecisionFeedback
-
-    if design is None or design.count_at_power is not None or any(isinstance(b, DecisionFeedback) for b in link.blocks.values()):
-        return
-    raise ToolError(f"sensitivity moves the light's power and its slicer's levels with it, and a sequence detector's levels would stay behind: "
-                    f"{_KIND_WORDS[kind]} takes it with a DFE (options {{'detector': 'dfe'}}). With this detector, sweep analysis='ber' over "
-                    "vary='design_value', name='channel_loss_db', which solves the receiver again at each loss")
-
-
 def _refuse_edits(entry: dict, kind: str, design) -> None:
     """Refuse a link whose edits its design's run would leave out: one built again from its profile (``rebuilt_with``), on its first
     part. The settings the run takes (``run_settings``) are what a sweep of one lays over, and pass."""
@@ -362,8 +349,6 @@ def plan(ws, entry: dict, link, analysis: str, engine: str, args: dict, settings
     design = _builder(record)
     _refuse_pairing(analysis, engine, kind, design)
     _refuse_edits(entry, kind, design)
-    if analysis == "sensitivity":
-        _refuse_unfollowed(link, kind, design)
     td = engine == "time_domain"
     allowed = set()
     if analysis == "ber" and td:

@@ -46,6 +46,7 @@ from typing import ClassVar
 import numpy as np
 
 from linkelf.blocks.linear import ConvolutionFIR, RationalFilter
+from linkelf.blocks.network import _file_given
 from linkelf.core.analysis.tdr import one_port_renormalized
 from linkelf.core.operators.filters import allpole_zpk
 from linkelf.core.signal.analog.network import (ResponseRules, impedance_of_reflection, interp_measured, move_response,
@@ -200,6 +201,8 @@ class LumpedElectrode(_Electrode):
     c_junction_f : float, default 0
         C_j per leg; 0: no junction branch, and the curve takes the port's voltage.
     path : str or Path, optional
+        The old name of ``sparams``, still accepted.
+    sparams : str or Path, optional
         A measured ``.s1p`` of the port, in place of R_T (the file holds it). R_s and C_j still give the junction's divider: a
         ``.s1p`` holds the impedance at the port, not the voltage inside it. Its other parts, from the same fit, are not read.
     z0_ohm : float, default 50
@@ -257,9 +260,11 @@ class LumpedElectrode(_Electrode):
     f_max_hz: float = np.inf
     s1p_as: str = "single_ended"
     eo_s21: Response | None = None
+    sparams: str | Path | None = field(default=None, kw_only=True)
     measured: tuple | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
+        self.sparams, self.path = _file_given(self.name, self.sparams, self.path)
         if not (self.r_termination_ohm > 0 and 0 <= self.r_series_ohm < np.inf and 0 <= self.c_junction_f < np.inf):
             raise ValueError(f"{self.name}: r_termination_ohm must be above 0 (inf for none), r_series_ohm and c_junction_f finite "
                              "and not negative")
@@ -269,13 +274,13 @@ class LumpedElectrode(_Electrode):
             raise ValueError(f'{self.name}: s1p_as must be "single_ended" or "differential", not {self.s1p_as!r}')
         if self.eo_s21 is not None:
             _check_eo_s21(self.name, self.eo_s21)
-        if self.path is None:
+        if self.sparams is None:
             return
-        if Path(self.path).suffix.lower() != ".s1p":
-            raise ValueError(f"{self.name}: a port's measurement is a .s1p file, not {Path(self.path).name}")
+        if Path(self.sparams).suffix.lower() != ".s1p":
+            raise ValueError(f"{self.name}: a port's measurement is a .s1p file, not {Path(self.sparams).name}")
         if not np.isinf(self.r_termination_ohm):
             raise ValueError(f"{self.name}: a .s1p file already holds the termination; r_termination_ohm goes with the model")
-        t = read_touchstone(self.path)
+        t = read_touchstone(self.sparams)
         s, f_hz, _ = limit_frequency_range(t.s[:, 0, 0], t.f_hz, self.f_max_hz)
         z_ref = self.z0_ohm if self.s1p_as == "single_ended" else 2 * self.z0_ohm
         self.measured = f_hz, one_port_renormalized(s, t.z_ref_ohm, z_ref)

@@ -304,7 +304,7 @@ def _front_end_beyond_data(tia, side, source) -> str | None:
     f = np.asarray(grid, dtype=float)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        h = np.abs(network_section(side.pieces, source, tia.input_port, f).h * tia.z_t(f))
+        h = np.abs(network_section(side.pieces, source, tia.input_port, f).h * tia.z_t_sampled(f))
     if not (np.isfinite(h).all() and h[0] > 0):
         return None
     reasons = []
@@ -1474,7 +1474,7 @@ class Link:
 
         seen: dict[str, str] = {}
         for n, el in self.blocks.items():
-            for src in getattr(el, "noise", ()) or ():
+            for src in getattr(el, "_noise", None) or getattr(el, "noise", ()) or ():        # worked out by the block, or given to it
                 if src.source_id in seen:
                     problems.append(f"noise source {src.source_id!r} declared by both "
                                     f"{seen[src.source_id]!r} and {n!r}")

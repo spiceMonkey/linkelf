@@ -131,11 +131,6 @@ Knobs
      - a :class:`~linkelf.core.signal.ams.converter.ConverterErrors`
      - A real part's static errors: its interleaved lanes' gains and offsets (V, at the input) and its thresholds' errors (LSB). None,
        or errors that are all zero, is the ideal part, to the bit.
-   * - ``noise``
-     - —
-     - derived
-     - —
-     - The quantization source, empty for a through.
    * - ``adc``
      - —
      - derived
@@ -292,7 +287,7 @@ Example
 >>> r = backed.process(Chunk(np.array([-2.0, 0.2, 1.7]), 0, tb, "samples", "V"), None)
 >>> r.out.values.tolist(), r.observables["clipped"], backed.adc.lsb_v
 ([-0.5, 0.5, 0.5], 2, 1.0)
->>> AdcQuantizer("adc", tb, n_bits=None).noise
+>>> AdcQuantizer("adc", tb, n_bits=None).linear([1e9]).noise
 ()
 
 Gallery: :ref:`sphx_glr_auto_examples_td_plot_adc_quantizer.py`, :ref:`sphx_glr_auto_examples_td_plot_interleaved_adc.py`,

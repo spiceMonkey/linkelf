@@ -2,8 +2,8 @@
 
 The laser's field stream (:mod:`linkelf.core.signal.optical.laser`) draws both. Each is a number or a profile:
 
-- **RIN**: a flat level in dB/Hz; a pair ``(f_hz, dB/Hz)``, joined linearly in dB on a linear frequency axis and held beyond its
-  ends (as before); a callable ``f_hz -> dB/Hz``; or a :class:`RinProfile`, the RIN spectrum type: one-sided, in dB/Hz (the same
+- **RIN**: a flat level in dB/Hz; a pair ``(f_hz, dB/Hz)``, read as a :class:`RinProfile` of the same points (rule
+  3), its first segment straight against frequency where it starts at 0 Hz, and held beyond its ends; a callable ``f_hz -> dB/Hz``; or a :class:`RinProfile`, the RIN spectrum type: one-sided, in dB/Hz (the same
   number as dBc/Hz), straight lines in dB against log frequency between its points, so that a relaxation-oscillation peak given by
   a few points keeps its shape, held flat beyond its ends, with its integrated RIN over a band in closed form. A table that ends
   inside a run's band (0 to f_s / 2) is held flat beyond its end there, and the run says how much of the RIN's variance comes from
@@ -44,7 +44,7 @@ from scipy import integrate
 
 from linkelf.core.noise.phase_noise import SHARE_REPORTED, PhaseNoiseProfile, _float_tuple, _power_integral, _read_table
 from linkelf.core.noise.streams import _MR_LOWEST, _MR_RUN_UI
-from linkelf.warn import LinkElfWarning
+from linkelf.warn import LinkElfWarning, TableRangeWarning
 
 __all__ = ["coherence_time_s", "phase_noise_variance_rad2", "rin_variance", "rin_density_per_hz", "rin_from_xoma",
            "RinDoubleCountWarning", "RinProfile", "rin_table_note", "RinTableRangeWarning", "frequency_noise_table_note",
@@ -56,13 +56,13 @@ _FM_POINTS_PER_DECADE = 100
 _PHASE_TAIL_PERIODS = 2000.0
 
 
-class RinTableRangeWarning(LinkElfWarning):
+class RinTableRangeWarning(TableRangeWarning):
     """A laser's RIN table (a pair or a :class:`RinProfile`) is held flat beyond its ends inside the run's band, 0 to f_s / 2, and that
     held part, above its last point or below its first, holds more than a tenth of the RIN's variance over the band: the warning says
     how much."""
 
 
-class FrequencyNoiseTableRangeWarning(LinkElfWarning):
+class FrequencyNoiseTableRangeWarning(TableRangeWarning):
     """A laser's phase-noise profile, drawn as its frequency noise, is held as white frequency noise beyond its points
     inside the band the run draws, and that held part holds more than a tenth: above its last point, of the frequency noise's
     variance over the band; below its first, where that lies above the lowest frequency drawn, of the phase's change over the line's
@@ -455,6 +455,18 @@ class RinProfile:
         return self._integral(f_lo, f_hi, beyond_only=True) / total if total > 0 else 0.0
 
 
+def _db_on_log_f(f_hz, f_tab, db_tab) -> np.ndarray:
+    """A table in dB straight against log frequency, held beyond its ends (rule 3), as a :class:`RinProfile` reads its
+    points. A first point at 0 Hz has no logarithm, so up to the second point the table is straight against frequency."""
+    f_tab, db_tab = np.atleast_1d(f_tab), np.atleast_1d(db_tab)
+    if f_tab[0] > 0:
+        return np.interp(np.log10(np.maximum(f_hz, f_tab[0])), np.log10(f_tab), db_tab)
+    if f_tab.size < 3:
+        return np.interp(f_hz, f_tab, db_tab)
+    rest = np.interp(np.log10(np.maximum(f_hz, f_tab[1])), np.log10(f_tab[1:]), db_tab[1:])
+    return np.where(f_hz < f_tab[1], np.interp(f_hz, f_tab[:2], db_tab[:2]), rest)
+
+
 def _rin_psd(rin_db_per_hz, f_hz):
     """One-sided RIN density in 1/Hz on ``f_hz`` from a dB/Hz spec: a pair (f, dB/Hz), a callable or a :class:`RinProfile`."""
     if isinstance(rin_db_per_hz, RinProfile):
@@ -463,7 +475,7 @@ def _rin_psd(rin_db_per_hz, f_hz):
         db = np.asarray(rin_db_per_hz(f_hz), dtype=float)
     else:
         f_tab, db_tab = (np.asarray(a, dtype=float) for a in rin_db_per_hz)
-        db = np.interp(f_hz, f_tab, db_tab)
+        db = _db_on_log_f(np.asarray(f_hz, dtype=float), f_tab, db_tab)
     return 10.0 ** (np.broadcast_to(db, np.shape(f_hz)) / 10.0)
 
 
@@ -473,8 +485,8 @@ def rin_variance(rin_db_per_hz, fs_hz, *, n_fft=4096):
     Parameters
     ----------
     rin_db_per_hz : float, (array_like, array_like), callable or RinProfile
-        A flat RIN in dB/Hz (one-sided); or a pair ``(f_hz, rin_db_per_hz)``, linearly interpolated
-        in dB and held beyond its ends; or a callable ``f_hz -> dB/Hz``; or a :class:`RinProfile` (log-frequency interpolation).
+        A flat RIN in dB/Hz (one-sided); or a pair ``(f_hz, rin_db_per_hz)``, straight in dB against
+        log frequency and held beyond its ends; or a callable ``f_hz -> dB/Hz``; or a :class:`RinProfile` (log-frequency interpolation).
     fs_hz : float
         Sample rate in Hz.
     n_fft : int, default 4096

@@ -59,6 +59,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    :maxdepth: 2
    :caption: Functions: core, top modules
 
+   api/core.constants
    api/core.methods
    api/core.parameters
    api/core.types
@@ -311,6 +312,7 @@ With default parameters a function follows the standard it cites (IEEE 802.3 Ann
    api/engines.statistical.solvers
    api/engines.statistical.walk
    api/engines.timedomain.engine
+   api/engines.timedomain.error_propagation
    api/engines.timedomain.jtol
    api/engines.timedomain.objective
    api/engines.timedomain.s_curve

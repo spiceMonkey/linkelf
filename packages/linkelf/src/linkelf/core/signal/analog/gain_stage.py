@@ -38,12 +38,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from linkelf.core import constants
 from linkelf.core.signal.analog.circuit_contract import UnrealizableResponse
 
 __all__ = ["DeviceFigures", "GainStage", "InverterStage", "LoadedInverterStage", "CmlStage", "STAGE_TOPOLOGIES"]
-
-_BOLTZMANN = 1.380649e-23
-
 
 @dataclass(frozen=True)
 class DeviceFigures:
@@ -252,7 +250,7 @@ class GainStage:
     def e_n_v_per_rthz(self) -> float:
         """sqrt((N k T / g_m)(gamma_noise + 1 / A - 1 / A_v0)), V/sqrt(Hz)."""
         d = self.die
-        return math.sqrt(self.NOISE_FACTOR * _BOLTZMANN * float(d.temperature_k) / self.g_m_s
+        return math.sqrt(self.NOISE_FACTOR * constants.BOLTZMANN_J_PER_K * float(d.temperature_k) / self.g_m_s
                          * (float(d.gamma_noise) + 1.0 / float(self.gain) - 1.0 / float(d.a_v0)))
 
     @property

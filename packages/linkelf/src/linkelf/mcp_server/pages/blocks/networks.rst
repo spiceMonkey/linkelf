@@ -1184,17 +1184,22 @@ TxPort
      - ohm
      - ``None``
      - finite, not negative; 0 is an ideal voltage source
-     - Termination per leg (802.3 R_d). Give this or ``path``.
+     - Termination per leg (802.3 R_d). Give this or ``sparams``.
    * - ``c_f``
      - F
      - ``0.0``
      - not negative; with ``r_ohm`` only
      - Shunt capacitance per leg (802.3 C_d), at the port, behind the resistor.
+   * - ``sparams``
+     - —
+     - ``None``
+     - a ``.s1p`` or ``.s2p`` file; keyword only
+     - Instead of ``r_ohm`` and ``c_f``. A ``.s1p`` is one leg's or the pair's by its reference, see ``s1p_as``.
    * - ``path``
      - —
      - ``None``
-     - a ``.s1p`` or ``.s2p`` file
-     - Instead of ``r_ohm`` and ``c_f``. A ``.s1p`` is one leg's or the pair's by its reference, see ``s1p_as``.
+     - as ``sparams``
+     - The old name of ``sparams``, still accepted.
    * - ``z0_ohm``
      - ohm
      - ``50.0``
@@ -1293,11 +1298,16 @@ RxPort
      - ``0.0``
      - not negative; with ``r_ohm`` only
      - Shunt capacitance per leg (802.3 C_d).
+   * - ``sparams``
+     - —
+     - ``None``
+     - a ``.s1p`` or ``.s2p`` file; keyword only
+     - Instead of ``r_ohm`` and ``c_f``. A ``.s1p`` is one leg's or the pair's by its reference, see ``s1p_as``.
    * - ``path``
      - —
      - ``None``
-     - a ``.s1p`` or ``.s2p`` file
-     - Instead of ``r_ohm`` and ``c_f``. A ``.s1p`` is one leg's or the pair's by its reference, see ``s1p_as``.
+     - as ``sparams``
+     - The old name of ``sparams``, still accepted.
    * - ``z0_ohm``
      - ohm
      - ``50.0``

@@ -57,6 +57,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from linkelf.core import constants
 from linkelf.core.signal.analog.circuit_contract import FreeVariable, UnrealizableResponse, check_values
 from linkelf.core.signal.optical.photodetector import (UNIFORM_TRANSIT_F3DB_TAU, quantum_responsivity_a_per_w, rc_response,
                                                        transit_response)
@@ -65,7 +66,7 @@ __all__ = ["SiContactedGePin", "LateralGePin", "VerticalGePin", "GE_PIN_FORMS", 
            "GE_ELECTRON_SATURATION_M_PER_S", "GE_HOLE_SATURATION_M_PER_S", "GE_ABSORPTION_1310_PER_M", "EPSILON_0", "palmer_factor"]
 
 #: F/m
-EPSILON_0 = 8.8541878128e-12
+EPSILON_0 = constants.VACUUM_PERMITTIVITY_F_PER_M
 #: germanium's relative permittivity (S. M. Sze and K. K. Ng, *Physics of Semiconductor Devices*, 3rd ed., Appendix G: 16.2)
 GE_RELATIVE_PERMITTIVITY = 16.2
 #: germanium's saturated electron drift velocity near 300 K, m/s (Jacoboni et al., Phys. Rev. B 24, 1014 (1981))

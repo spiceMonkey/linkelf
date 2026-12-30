@@ -63,9 +63,9 @@ from linkelf.blocks.linear import RationalFilter, _same_kind
 from linkelf.blocks.network import SparamsOption
 from linkelf.blocks.stages import Filter, Source, Stage, TransferCurve
 from linkelf.blocks.tx_dsp import TxFfe
-from linkelf.warn import _warn_outside, LevelDoubleCountWarning, LinkElfWarning, NotFromCircuitWarning
+from linkelf.warn import _warn_outside, LevelDoubleCountWarning, LinkElfWarning, NotFromCircuitWarning, TableRangeWarning
 
-__all__ = ["Tia", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "LaserDriver", "DriverFfe", "StatedDriverFfe", "CtleStage", "Ctle", "CTLE_DISCRETIZATIONS", "CtleNoiseDoubleCountWarning",
+__all__ = ["Tia", "TIA_DISCRETIZATIONS", "TiaNoiseDoubleCountWarning", "TxDriver", "SwitchingDriver", "LaserDriver", "DriverFfe", "StatedDriverFfe", "CtleStage", "Ctle", "CTLE_DISCRETIZATIONS", "CtleNoiseDoubleCountWarning",
            "CtleNonlinearityDoubleCountWarning", "CtleOverloadWarning", "StatedFigures", "TxFrontEndDoubleCountWarning"]
 
 
@@ -152,6 +152,9 @@ def _single_pole(gain, bandwidth_hz, timebase: TimeBase) -> Zpk:
     return pole._replace(gain=float(gain) * pole.gain)
 
 
+#: values of :attr:`Tia.discretization`
+TIA_DISCRETIZATIONS = ("bilinear", "matched")
+
 #: a driver's response forms (:class:`TxDriver`'s ``response``)
 _DRIVER_RESPONSES = ("pole", "bessel-thomson")
 
@@ -187,6 +190,19 @@ def _values(psd: NS.Psd, f_hz) -> np.ndarray:
     """A :class:`~linkelf.core.noise.declarations.Psd`'s densities on ``f_hz``, as a declaration of it reads them."""
     decl = NS.NoiseDeclaration("_", "voltage", psd, NS.Node("_", "output"))
     return NS.density(decl, f_hz, math.inf).psd
+
+
+def _warn_noise_tables(block, before=None) -> None:
+    """Warn of a noise table of a block that draws its own noise (``noise_input_v2_per_hz``, ``noise_output_v2_per_hz``) that ends
+    inside the band, where it falls to 0 (:func:`~linkelf.core.noise.declarations.noise_table_note`, rule 4); once: not
+    again on a copy with the same table."""
+    for what in ("noise_input_v2_per_hz", "noise_output_v2_per_hz"):
+        value = getattr(block, what)
+        if value is None or getattr(before, what, None) is value:
+            continue
+        text = NS.noise_table_note(f"{block.name}.{what}", _spectrum(block.name, what, value), 0.5 / block.timebase.dt_s)
+        if text is not None:
+            _warn_outside(text, TableRangeWarning, stacklevel=3, skip_file_prefixes=_SKIP_FRAMES)
 
 
 @dataclass(frozen=True)
@@ -374,6 +390,12 @@ class Tia(SparamsOption):
     stated : StatedFigures, optional, keyword only
         The system level's figures a circuit took over (:meth:`with_circuit`): kept for comparison
         (:meth:`figures`), drawn only where the circuit does not model the property or its switch is off.
+    discretization : {"bilinear", "matched"}, optional, keyword only
+        How its response runs on the samples (:func:`~linkelf.core.operators.sampled_filters.discretize_zpk`, rule 7).
+        ``"bilinear"``, the default, squeezes the whole analog band under half the sample rate, so a white noise through one pole
+        loses power where nothing filters it after the TIA: 6.9 % for a pole at 0.75 f_b and 32 samples per UI, and below 0.1 %
+        once a receiver's filter follows, as in every design here. ``"matched"`` keeps the analog pole's noise (within 0.2 % there),
+        for a chain with no filter after the TIA; the signal comes about half a sample earlier.
 
     Attributes
     ----------
@@ -569,12 +591,17 @@ class Tia(SparamsOption):
     circuit_compression: bool = field(default=True, kw_only=True)
     noise_source: object = field(default=None, kw_only=True)
     stated: StatedFigures | None = field(default=None, kw_only=True, repr=False)
+    discretization: str = field(default="bilinear", kw_only=True)
     source: object = field(default=None, init=False, repr=False, compare=False)
     _curves: tuple = field(default=(), init=False, repr=False)
     _level_notes: tuple = field(default=(), init=False, repr=False)
 
     def __post_init__(self):
         self.source = None
+        if self.discretization not in TIA_DISCRETIZATIONS:
+            raise ValueError(f"{self.name}: discretization must be one of {TIA_DISCRETIZATIONS}, not {self.discretization!r}")
+        if self.sparams is not None and self.discretization != "bilinear":
+            raise ValueError(f"{self.name}: a measured TIA (sparams) runs in its section's response: it has no pole to discretize")
         if self.loading is not None:
             if not isinstance(self.loading, TiaLoading):
                 raise ValueError(f"{self.name}: loading is a TiaLoading, not {type(self.loading).__name__}")
@@ -637,7 +664,7 @@ class Tia(SparamsOption):
                                  "capacitance: C_pd is the photodiode's port's; give c_pd_f 0")
             if self.averaged_noise_a_per_rthz is not None:
                 self._calibrate()
-            self.filter = RationalFilter(self.name, zpk, self.timebase)
+            self.filter = RationalFilter(self.name, zpk, self.timebase, discretization=self.discretization)
             # its transimpedance and bandwidth are the circuit's, not knobs (Block.knobs reads the block's KNOBS); and where the circuit
             # has noise of its own, a flat figure is not its knob either (one home for the noise)
             drop = ("z_t_ohm", "bandwidth_hz") + (("noise_a_per_rthz",) if self.circuit_noise and self.circuit.has_noise else ())
@@ -664,7 +691,7 @@ class Tia(SparamsOption):
             response = _single_pole(self.z_t_ohm, self.bandwidth_hz, self.timebase)
         else:
             response = _second_order(self.z_t_ohm, self.bandwidth_hz, self._shape_q(), self.timebase)
-        self.filter = RationalFilter(self.name, response, self.timebase)
+        self.filter = RationalFilter(self.name, response, self.timebase, discretization=self.discretization)
         self._curves = self._curves_in_run()
         self._warn_forms()
 
@@ -1158,7 +1185,15 @@ class Tia(SparamsOption):
                           skip_file_prefixes=_SKIP_FRAMES)
 
     def z_t(self, f_hz) -> np.ndarray:
-        """The transimpedance at ``f_hz`` in V/A: the response of the process view.
+        """The old name of :meth:`z_t_sampled`, still accepted (rule 10): a circuit's ``z_t`` is the analog transfer."""
+        return self.z_t_sampled(f_hz)
+
+    def z_t_sampled(self, f_hz) -> np.ndarray:
+        """The transimpedance at ``f_hz`` in V/A as a run applies it: the response of the process view, on the sample grid.
+
+        The analog transfer is the circuit's own (``tia.circuit.z_t``): the two agree well below half the sample rate and part near it,
+        by the bilinear transform's warp. In the same way ``bandwidth_hz`` is the bandwidth the block was given and
+        ``circuit.bandwidth_hz`` the one its circuit has.
 
         Raises
         ------
@@ -1174,7 +1209,7 @@ class Tia(SparamsOption):
     def transfer(self) -> NS.Transfer:
         """The block's transfer, current to voltage, for :func:`~linkelf.core.noise.declarations.refer` and
         the ``transfers`` of :func:`~linkelf.blocks.noise.place_noise`."""
-        return NS.Transfer(self.z_t, "current", "voltage")
+        return NS.Transfer(self.z_t_sampled, "current", "voltage")
 
     def _output_level(self):
         """The output-referred level, form 3: the spectrum given, the circuit's (with what its pin sees, in the pin form, and the front
@@ -1195,7 +1230,8 @@ class Tia(SparamsOption):
                 parts.append(NS.Psd(fn=_CircuitOutputDensity(self.circuit, self.filter.sos, fs)))
             for k, (e2, zpk) in enumerate(() if self.buffer is None else self.buffer.noise_parts()):
                 parts.append(NS.Psd(fn=_BufferDensity(e2, RationalFilter(f"{self.name}.buffer" + (f".{k}" if k else ""), zpk,
-                                                                         self.timebase).sos, fs)))
+                                                                         self.timebase, discretization=self.discretization).sos,
+                                                          fs)))
         parts = tuple(p for p in parts if p is not None)
         if len(parts) <= 1:
             return parts[0] if parts else None
@@ -1612,6 +1648,7 @@ class TxDriver(SparamsOption):
                                                                  self.response_order), self.timebase)
         self._drawn = self._draws()
         self._warn_forms(_rebuilt_from(self))
+        _warn_noise_tables(self, _rebuilt_from(self))
 
     @property
     def input_kinds(self):
@@ -3201,6 +3238,7 @@ class Ctle(SparamsOption):
         self._level_notes = self._levels()
         self._warn_forms(before)
         self._warn_levels(before)
+        _warn_noise_tables(self, before)
 
     # ------------------------------------------------------------------ the two levels
 
@@ -3775,20 +3813,21 @@ class Ctle(SparamsOption):
         if self.sparams is not None:
             return (Filter("measured", form=self.measured()),)
         drawn = self._output_referred()
-        noise = (Source("noise", declares=drawn),) if drawn else ()          # drawn by the code before it, held at its output
+        noise = (Source("noise", declares=drawn),) if drawn else ()          # drawn by the code before it, joining after its curves
         stated = tuple(c for c in self._curves if c is not self.transfer_curve)  # a stated curve the system level answers for
         if self.compresses:
             laws = self._path.describe()
             curves = tuple(TransferCurve(name, self.forward if k == 0 else None, curve=law.curve, takes=law.takes, gives=law.gives)
                            for k, (name, law) in enumerate(laws))   # each law of its path, its own loop run by the one forward
-            return (*curves, Filter("response", form=self.filter.zpk, h=self._h), *noise, *stated, self.curve_stage())
-        return (Filter("response", self.forward, form=self.filter.zpk, h=self._h), *noise, *stated, self.curve_stage())
+            return (*curves, Filter("response", form=self.filter.zpk, h=self._h), *stated, self.curve_stage(), *noise)
+        return (Filter("response", self.forward, form=self.filter.zpk, h=self._h), *stated, self.curve_stage(), *noise)
 
     def large_signal_path(self):
         """Its one large-signal path, whichever level gives it: its circuit's (a pair's law in the degeneration's
         loop, :meth:`CtleCircuit.large_signal <linkelf.core.signal.analog.ctle_contract.CtleCircuit.large_signal>`), and on its
         output each curve that runs, the system level's (:class:`~linkelf.core.signal.analog.circuit_contract.OutputCurvePath`); None
-        when it runs linear. A time-domain run applies the same: the circuit's path in its step, the curves after its output noise.
+        when it runs linear. A time-domain run applies the same: the circuit's path in its step, then the curves, then its output noise
+        (rule 1).
 
         Examples
         --------
@@ -3809,9 +3848,23 @@ class Ctle(SparamsOption):
     def _running(self):
         """The code of a step: as every block's (:meth:`Block._running <linkelf.blocks.base.Block._running>`, its ``transfer_curve``
         on its output), and a stated curve the system level answers for on its output before it."""
+        if not self.bypass and self._curves_inside:
+            return self.forward
         if self.bypass or self.sparams is not None or all(c is self.transfer_curve for c in self._curves):
             return super()._running()
         return _with_curves(self, self._curves)
+
+    @property
+    def _curves_inside(self) -> bool:
+        """Whether :meth:`forward` applies the block's curves itself, before its output noise joins (rule 1)."""
+        return bool(self._curves and self.sparams is None and (self._drawn[1] or self._recomputes_noise()))
+
+    def _bent(self, x):
+        """``x`` through the curves that run on the output, where :meth:`forward` applies them itself; else ``x``."""
+        if self._curves_inside:
+            for curve in self._curves:
+                x = curve.output(x)
+        return x
 
     def _linear(self, f_hz) -> LinearView:
         f_hz = np.asarray(f_hz, dtype=float)
@@ -3903,6 +3956,7 @@ class Ctle(SparamsOption):
                 st["w"] = None if st["w"] is None else sos_df2_switch(self._sos_of(st, st["index"]), self._sos_of(st, i), st["w"])
                 st["index"] = i
             y[a:b], st["w"] = sos_df2_chunk(self._sos_of(st, i), held[a:b], st["w"])
+            y[a:b] = self._bent(y[a:b])
             if st.get("noise_set") is not None:                        # the output noise of the setting in force
                 st["noise_set"], v = self._setting_noise(st["noise_set"], self._setting_block(st, i), int(start + a), int(b - a))
                 y[a:b] += v
@@ -3927,6 +3981,7 @@ class Ctle(SparamsOption):
             x, st["pairs"] = self._path.process(x, st["pairs"])
         else:
             x, st["filter"] = sos_chunk(self.filter.sos, x, st["filter"])
+        x = self._bent(x)
         if st["noise_out"]:
             st["noise_out"], v = noise_read(st["noise_out"], x.size)
             x = x + v

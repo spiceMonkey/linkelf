@@ -149,10 +149,11 @@ class Distribution:
         return float(self.x[1] - self.x[0]) if len(self.x) > 1 else 0.0
 
 
-Quantity = Literal["voltage", "timing"]
+Quantity = Literal["voltage", "current", "timing"]
 
 _UNITS: dict[str, tuple[str, ...]] = {
     "voltage": ("V^2/Hz", "V"),        # spectrum unit, distribution unit
+    "current": ("A^2/Hz", "A"),
     "timing": ("UI^2/Hz", "UI"),
 }
 
@@ -164,6 +165,8 @@ class NoiseSource:
     One class for every kind of noise, with ``quantity`` saying what it disturbs:
 
     - ``"voltage"``: amplitude noise (thermal, crosstalk, quantization), in V^2/Hz or V;
+    - ``"current"``: a noise current on a waveform in A (a TIA's input-referred noise where it joins the photocurrent), in A^2/Hz
+      or A;
     - ``"timing"``: jitter (random, PLL phase noise, sinusoidal, dual-Dirac), in UI^2/Hz or UI.
 
     Give it a ``spectrum`` (one-sided PSD) or a ``distribution`` (for bounded or non-Gaussian
@@ -186,7 +189,7 @@ class NoiseSource:
 
     def __post_init__(self):
         if self.quantity not in _UNITS:
-            raise ValueError(f"{self.source_id}: quantity must be 'voltage' or 'timing'")
+            raise ValueError(f"{self.source_id}: quantity must be 'voltage', 'current' or 'timing'")
         if self.spectrum is None and self.distribution is None:
             raise ValueError(f"{self.source_id}: give a spectrum, a distribution, or both")
         psd_unit, dist_unit = _UNITS[self.quantity]
@@ -202,6 +205,10 @@ class NoiseSource:
         return cls(source_id, "voltage", *_parts(f_hz, psd_v2_per_hz, x_v, p, "voltage"), **kw)
 
     @classmethod
+    def current(cls, source_id: str, *, f_hz=None, psd_a2_per_hz=None, x_a=None, p=None, **kw):
+        return cls(source_id, "current", *_parts(f_hz, psd_a2_per_hz, x_a, p, "current"), **kw)
+
+    @classmethod
     def timing(cls, source_id: str, *, f_hz=None, psd_ui2_per_hz=None, x_ui=None, p=None, **kw):
         return cls(source_id, "timing", *_parts(f_hz, psd_ui2_per_hz, x_ui, p, "timing"), **kw)
 
@@ -214,11 +221,11 @@ def _parts(f_hz, psd, x, p, quantity):
 
 
 def same_quantity(sources) -> Quantity:
-    """The common quantity of ``sources``; raises if they mix voltage and timing."""
+    """The common quantity of ``sources``; raises if they mix voltage, current and timing."""
     qs = {s.quantity for s in sources}
     if len(qs) != 1:
         raise ValueError(f"cannot combine noise of different quantities: {sorted(qs)}; "
-                         "convert timing to voltage explicitly first")
+                         "convert them to one explicitly first")
     return qs.pop()
 
 

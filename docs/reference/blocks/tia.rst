@@ -325,6 +325,11 @@ Knobs
      - a :class:`~linkelf.blocks.analog.StatedFigures`, set by :meth:`~linkelf.blocks.analog.Tia.with_circuit`; keyword only
      - What the system level stated before the circuit was attached, compared with the circuit's figures by
        :meth:`~linkelf.blocks.analog.Tia.figures` and run where the circuit does not model it.
+   * - ``discretization``
+     - —
+     - ``'bilinear'``
+     - ``"bilinear"`` or ``"matched"``; keyword only; ``"bilinear"`` with ``sparams``
+     - How its response runs on the samples, see Noise.
    * - ``source``
      - —
      - derived
@@ -350,11 +355,20 @@ Without that declaration ``noise_a_per_rthz`` reaches no run: a ``noise_a_per_rt
 place is not simulated. Every run says so in its warnings (a walk and a time-domain run, naming the block, its source and the
 ``configure`` call that places it). The block's ``noise`` field stays empty, so that the placed noise is not declared twice.
 
-**The noise does not pass through the block.** Placed, the input-referred density is referred to the block's output through the
+**The noise does not pass through the block**, but where the block has a curve. On a linear TIA the placed input-referred density is referred to the block's output through the
 block's own response, :math:`S_\mathrm{out}(f) = i_n^2 \, |Z_T(f)|^2`, and a :doc:`NoiseAdder <noise_adder>` after the block adds a
-stream of that shape. The TIA's process view never sees the noise. Its pole shapes the noise by the magnitude squared, as it
-would, but a transfer curve on the block (an output compression given with ``with_curve``) does not act on it: the noise is that of
-the small-signal gain, and is not compressed with the signal.
+stream of that shape. The TIA's process view never sees the noise: its response shapes the noise by the magnitude squared, as it
+would. On a TIA with a transfer curve that is not linear (an output compression given with ``with_curve``) the input-referred noise is
+added as a current at the block's input instead, so that it passes the response and is compressed with the signal, and an
+output-referred noise joins after both (a noise joins where it is stated).
+
+**What the samples do to its noise** (``discretization``). The default, the bilinear transform, squeezes the whole
+analog band under half the sample rate. A white noise through one pole at 0.75 of the symbol rate then has 6.9 % less power than the
+analog pole gives it at 32 samples per UI, where nothing filters it after the TIA. Behind a receiver's filter, as in every design
+here, the loss is below 0.1 %. For a chain with no filter after the TIA, ``discretization="matched"`` places each pole and zero at its
+own decay over a sample and keeps the gain at DC: the noise through one pole is then within 0.2 % of the analog one's, the gain within
+0.004 dB up to half the symbol rate, and the signal comes about half a sample earlier. For a second-order response at that rate it reads 0.6 % high
+where the default reads 0.7 % low, so it is an option for one pole.
 
 Without the transfer the placement refuses a current source. The linear view gives the same noise referred to the
 output, one voltage source per form.
@@ -494,8 +508,8 @@ Not modelled
 From the docstring: with the gain and pole, the frequency shape of real TIA noise (give form 2 or 3, or build the TIA from its
 circuit), input capacitance and source impedance (the bandwidth is given, not derived), a second pole and peaking; with the circuit,
 a second amplifier pole inside the loop, the amplifier's output resistance, peaking inductors, a differential stage, and correlation
-between :math:`e_n` and :math:`i_n` (the source admittance is the pin form's); with either, shot noise of its own beyond a gate current's, output swing limits and compression (a
-curve compresses the signal and not the noise), and DC offset. One figure for the one-pole stand-in of a circuit: for a white input
+between :math:`e_n` and :math:`i_n` (the source admittance is the pin form's); with either, shot noise of its own beyond a gate current's, output swing limits and compression of its
+own (a curve is given), and DC offset. One figure for the one-pole stand-in of a circuit: for a white input
 current at the same DC transimpedance and -3 dB bandwidth, a pole reads the output noise :math:`\sqrt{2}` high in continuous time
 against a Butterworth circuit (noise bandwidths :math:`\pi/2` and 1.11 times :math:`f_{3dB}`).
 

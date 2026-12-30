@@ -76,7 +76,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from linkelf.core.noise.devices import loaded_pairs_noise_v2_per_hz
-from linkelf.core.noise.pll import BOLTZMANN
+from linkelf.core.constants import BOLTZMANN_J_PER_K as BOLTZMANN
 from linkelf.core.operators.filters import allpole_zpk, sos_chunk
 from linkelf.core.operators.sampled_filters import discretize_zpk
 from linkelf.core.operators.transfer_curves import PAIR_LAWS, DifferentialPairLaw

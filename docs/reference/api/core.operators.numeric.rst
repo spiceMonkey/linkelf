@@ -11,3 +11,4 @@ linkelf.core.operators.numeric
 
    round_half_away
    db_to_ratio
+   interp_polar

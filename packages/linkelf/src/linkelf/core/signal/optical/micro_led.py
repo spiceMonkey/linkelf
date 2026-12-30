@@ -67,6 +67,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from linkelf.core import constants
 from linkelf.core.noise.optical.thermal_light import light_modes, thermal_light_rin
 from linkelf.core.signal.analog.circuit_contract import UnrealizableResponse
 from linkelf.core.signal.optical.field import ELEMENTARY_CHARGE_C, SPEED_OF_LIGHT_M_S
@@ -75,10 +76,10 @@ from linkelf.core.signal.optical.vcsel import VcselPort
 __all__ = ["MicroLedLaw", "MicroLedSteady", "MicroLedStream", "micro_led_new", "micro_led_read"]
 
 _Q = ELEMENTARY_CHARGE_C
-_H = 6.626_070_15e-34
+_H = constants.PLANCK_J_S
 _HBAR = _H / (2 * math.pi)
-_K = 1.380_649e-23
-_M0 = 9.109_383_7015e-31
+_K = constants.BOLTZMANN_J_PER_K
+_M0 = constants.ELECTRON_MASS_KG
 _ZERO_C = 273.15
 
 

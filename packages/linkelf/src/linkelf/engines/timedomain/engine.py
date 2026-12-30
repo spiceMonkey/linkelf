@@ -233,11 +233,13 @@ def _wired_latency_ui(link: Link) -> int:
     Added along the through path, for each block not bypassed: a transmitter's hold delay, its edge filter and its FFE's taps;
     a sample-rate FIR (a network section, a :class:`~linkelf.blocks.fir.ConvolutionFIR`, a fiber) up to its last tap of at least
     half its largest; a block's declared ``delay_samples`` and ``latency_samples``; a symbol-spaced FFE's taps; a sequence
-    detector's depth; less the sampler's ``phase_samples``, which counts from the start of the run. An estimate from above for
+    detector's depth; less the sampler's ``phase_samples``, which counts from the start of the run. Each block's samples are at its
+    own rate (``samples_per_ui``; a block with no time base takes the rate of the one before it). An estimate from above for
     FIRs, and none for a rational filter's group delay, which the search's margin holds."""
-    samples, ui, m = 0.0, 0.0, 1
+    total, m = 0.0, 1
     for name in link.through:
         el = link.blocks[name]
+        samples = ui = 0.0
         m = el.timebase.samples_per_ui if getattr(el, "timebase", None) is not None else m
         if el.bypass:
             continue
@@ -265,7 +267,8 @@ def _wired_latency_ui(link: Link) -> int:
                 samples += float(delay)
             elif getattr(el, "n_taps", None):
                 samples += float(el.n_taps)
-    return int(np.ceil(max(samples, 0.0) / m + ui))
+        total += samples / m + ui
+    return int(np.ceil(max(total, 0.0)))
 
 
 def _delay_reach_ui(link: Link, n_ui: int) -> tuple[int, int]:

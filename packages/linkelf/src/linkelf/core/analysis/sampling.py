@@ -16,8 +16,11 @@ large where its absolute error is small. Hence two figures: the error against th
 - Each sample: RMS error over RMS jitter noise = G(sigma M) rho_2 / (M^2 sigma), with G(s) the RMS of u (1 - u) / 2 for a
   Gaussian offset of s samples (:func:`blend_rms`): rho_2 / (2 M) while the jitter is well below a sample, falling as 1 / M, and
   0.0913 rho_2 / (M^2 sigma) once it is above half a sample, falling as 1 / M^2.
-- The noise's RMS reads high by about (rho_2 / M)^2 / 8: the blend's error is even in the offset and the noise odd, so they add
-  in power.
+- The noise's RMS reads high by about (rho_2 / M)^2 / 8 of the first-order noise while the offsets are below a sample, and by less
+  once they are above. The blend is linear in the offset's size on each side of a sample, so a sample reads p' tau, odd in the offset
+  tau (in samples), and (1/2) p'' abs(tau), even in it, which add in power: the ratio of their powers is (rho_2 / M)^2 / 4. This is not
+  half the square of each sample's error: the waveform's own second-order term, (1/2) p'' tau^2, is even too and goes with the
+  error (their sum is the blend's), so the RMS rises by more than the error alone would raise it.
 
 **The sampler.** A sampler reads between samples by its interpolator, whatever moves its instant (jitter, a clock recovery, a
 phase between samples). Four-point Lagrange is off by u (1 - u) (1 + u) (2 - u) / 24 times the waveform's fourth difference,
@@ -137,7 +140,8 @@ def hold_jitter_error(pulse, samples_per_ui, jitter_ui, *, n_levels=2, mode="edg
     --------
     A Gaussian pulse of 0.4 UI RMS read at its peak, at 16 samples per UI and with 0.01 UI of jitter. The pulse is flat where it is
     read, so its jitter noise is small and its curvature large against its slope: each sample of the jitter noise is off by
-    0.39 of that noise, which is 0.15 % of the cursor.
+    0.39 of that noise, which is 0.15 % of the cursor, and the noise's RMS reads 13 % high (12.8 % against the exact waveform's in a
+    draw of 400,000; module notes, on why it is not half the square of 0.39).
 
     >>> m = 16
     >>> t = (np.arange(8 * m) - 4 * m) / m

@@ -309,7 +309,7 @@ def write(ctx, result, said, record: dict, link=None, profile=None, *, ber=None,
                      "mimeType": "application/json"})
     for d in data:
         d["uri"] = f"linkelf://job/{ctx.record['job']}/data/{d['name']}" if d.get("kept") else None
-    view = result_view(result, p, link=link, profile=profile, walk_ber=ber, standing=standing)
+    view = result_view(result, p, link=link, walk_ber=ber, standing=standing)
     ctx.phase("drawing the plots")
     drawn, plot_note = plots.draw(folder, result, p, link=link, profile=profile)
     summary = {"format": SUMMARY_FORMAT, "job": ctx.record["job"], "analysis": p["analysis"], "engine": p["engine"], "state": "finished",
@@ -350,7 +350,7 @@ def sweep_row(p: dict, handle: str, value, got: dict, said) -> dict:
     """One point of a sweep, condensed from what its run gave (``got``: its result, link, profile, and what is read beside them): the
     figures ``run`` would lead with, the slicer margin, its verdict, its warnings and its result's digest, which is ``run``'s own."""
     result = got["result"]
-    view = result_view(result, p, link=got["link"], profile=got["profile"], walk_ber=got["ber"], standing=got["standing"])
+    view = result_view(result, p, link=got["link"], walk_ber=got["ber"], standing=got["standing"])
     figures = [f for f in [*view["lead"], *(f for f in view["second"] if f["name"] in ("margin_db", "A_s", "A_ni", "eye_height_v",
                                                                                          "eye_width_ui"))]]
     return {"value": value, "link": handle, "figures": figures, "verdict": view["verdict"] or None, "target": view["target"],

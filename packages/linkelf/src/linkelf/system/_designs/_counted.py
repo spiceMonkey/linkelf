@@ -92,19 +92,21 @@ def statement(errors: int, n: int, interval, unit: str = "bits") -> str:
     return f"{int(errors)} errors in {int(n):,} {unit}, {what} {int(errors) / int(n):.2g} (99 %: {lo:.2g} to {hi:.2g})"
 
 
-def counted(r, target: float, *, bits: bool = True) -> Count:
+def counted(r, target: float, *, bits: bool = True, floor=None) -> Count:
     """A time-domain run's count (``r.values["errors"]``) against ``target``: its bits (``bits``) or its symbols, the 99 % interval
     widened by the count's own dispersion, and the verdict.
 
     A count with errors takes the two-sided 99 % interval; a count with none takes ``(0, the one-sided 99 % upper bound)``, the bound
     its verdict is judged by (:func:`~linkelf.core.analysis.interference_tolerance.error_ratio_verdict`, about 4.6 / n), so that the
-    statement "BER below x at 99 %" and the verdict read one number."""
+    statement "BER below x at 99 %" and the verdict read one number. ``floor``: the link's dispersion for a count of few error events
+    (:func:`~linkelf.core.analysis.measure.verdict_dispersion`), given where the count is a verdict's; a search's
+    counts, which rank settings, go without."""
     from linkelf.core.analysis.interference_tolerance import error_ratio_verdict
-    from linkelf.core.analysis.measure import clustered_interval, count_dispersion
+    from linkelf.core.analysis.measure import clustered_interval, verdict_dispersion
 
     e = r.values["errors"]
     errors, n = (int(e.bit_errors), int(e.n_bits)) if bits else (int(e.symbol_errors), int(e.n_symbols))
-    spread = count_dispersion(r.values)
+    spread = verdict_dispersion(r.values, floor)
     verdict = error_ratio_verdict(errors, n, target, confidence=CONFIDENCE, dispersion=spread)
     lo, hi = clustered_interval(errors, n, spread, CONFIDENCE) if errors else (0.0, float(verdict.bounds[1]))
     return Count(errors, n, errors / n if n else math.nan, (float(lo), float(hi)), float(spread), verdict,

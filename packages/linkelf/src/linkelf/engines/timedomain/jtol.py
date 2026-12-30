@@ -31,6 +31,7 @@ import numpy as np
 from linkelf.blocks.transmitter import JitterDoubleCountWarning
 from linkelf.core.noise import jitter as NS
 from linkelf.engines.timedomain.engine import TimeDomainEngine
+from linkelf.engines.timedomain.error_propagation import PropagationFloor
 
 __all__ = ["sj_runner"]
 
@@ -67,17 +68,18 @@ def sj_runner(conf, stimulus, *, tx="tx", sampler=None, periods=4.0, min_symbols
         than one tap).
 
     clustered : bool, default False
-        True: the run returns ``(symbol errors, symbols, dispersion)``, the count with its measured dispersion
+        True: the run returns ``(symbol errors, symbols, dispersion, events)``, the count with its measured dispersion
         (``values["error_clustering"]``), so :func:`~linkelf.core.analysis.jtol.ser_trial` widens its interval
-        where the errors come in bursts. False: the count alone, errors taken as independent, as every recorded tolerance was
-        found. Either way a trial decided on fewer than about 20 error events, or on none (an error-free pass), is in effect
-        binomial and not conservative where the receiver propagates errors (:func:`~linkelf.core.analysis.measure.clustered_interval`'s notes).
+        where the errors come in bursts, and with its error events: where a trial holds few of them, or none, and the receiver
+        propagates errors, :func:`~linkelf.core.analysis.jtol.jtol_point` takes the link's own dispersion (``run.floor``, measured once a runner without the sinusoid). False: the count alone, errors taken as independent, as every recorded
+        tolerance was found; not conservative where the receiver propagates errors.
 
     Returns
     -------
     callable
         ``run(f_hz, amplitude_pp_ui, batch) -> ErrorCount``; ``run.last`` holds the last Result, with
-        ``("sj_injection", jitter_mode)`` in its provenance's ``methods``; ``run.jitter_mode`` the mode.
+        ``("sj_injection", jitter_mode)`` in its provenance's ``methods``; ``run.jitter_mode`` the mode; ``run.floor`` the link's
+        dispersion for few error events (``clustered``), else None.
 
     Notes
     -----
@@ -118,9 +120,12 @@ def sj_runner(conf, stimulus, *, tx="tx", sampler=None, periods=4.0, min_symbols
         count = r.values["errors"]
         if clustered:
             spread = r.values.get("error_clustering")
-            return int(count.symbol_errors), int(count.n_symbols), float(spread.dispersion) if spread is not None else 1.0
+            if spread is None:
+                return count
+            return int(count.symbol_errors), int(count.n_symbols), float(spread.dispersion), int(spread.events)
         return count
 
     run.last = None
     run.jitter_mode = jitter_mode
+    run.floor = PropagationFloor(conf, stimulus, engine=eng, mode=mode, seed=int(seed), skip_ui=int(skip_ui)) if clustered else None
     return run

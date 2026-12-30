@@ -714,14 +714,14 @@ def _start_at_lock(receiver: Link, c: JitterCase, phase_rad: float) -> Link:
 # ------------------------------------------------------------------ the verdicts
 
 def case_symbols(profile, case, *, settle_ui: int, n_symbols: int | None = None, max_symbols: int | None = None,
-                 stimulus: Stimulus | None = None) -> tuple[int, int]:
+                 stimulus: Stimulus | None = None, floor=None) -> tuple[int, int]:
     """How long a case's run is: ``(n_symbols, needed)``, where ``needed`` is the counted symbols a proven pass needs: at least
     ``min_periods`` whole periods of the case's jitter and an error-free count that proves the criterion the run's pattern takes
     (:func:`~linkelf.system.rx_interference.symbols_needed`: for a PRBS31Q run at Clause 163 or Annex 120F the bit error ratio's
     bits, two per PAM4 symbol; for the FEC symbol error ratio its FEC symbols, five PAM4 symbols each). ``n_symbols``
     default: ``settle_ui``, ``needed`` and :data:`DELAY_MARGIN_UI` (the link's delay, whose symbols are not counted; Annex 174A's
     pass needs about 5e11 test blocks, the jitter's periods only), capped at ``max_symbols``. ``stimulus``: what the
-    run sends (default PRBS31Q as 802.3 generates it).
+    run sends (default PRBS31Q as 802.3 generates it). ``floor``: the link's dispersion, which scales the count's symbols (:func:`~linkelf.system.rx_interference.symbols_needed`).
 
     Examples
     --------
@@ -736,14 +736,14 @@ def case_symbols(profile, case, *, settle_ui: int, n_symbols: int | None = None,
     c = jitter_case(p, case)
     ip = interference_profile(p)
     periods = int(math.ceil(float(p.value("min_periods")) * _baud(p) / c.f_hz))
-    count = RI.symbols_needed(ip, stimulus)
+    count = RI.symbols_needed(ip, stimulus, floor=floor)
     need = periods
-    floor = 0
+    least = 0
     if count is not None:
         need = max(need, count)
     else:
-        floor = FLOOR_SYMBOLS
-    n = int(settle_ui) + max(need, floor) + DELAY_MARGIN_UI if n_symbols is None else int(n_symbols)
+        least = FLOOR_SYMBOLS
+    n = int(settle_ui) + max(need, least) + DELAY_MARGIN_UI if n_symbols is None else int(n_symbols)
     if max_symbols is not None:
         n = min(n, int(max_symbols))
     return n, need
@@ -759,7 +759,8 @@ def _decided(res):
     return np.asarray(dec)[first + delay - dec_start: last + delay - dec_start], sym[first:last]
 
 
-def judge_decisions(ip: Profile, decided, sent, *, pmd=None, confidence=None, stimulus: Stimulus | None = None, estimate=None):
+def judge_decisions(ip: Profile, decided, sent, *, pmd=None, confidence=None, stimulus: Stimulus | None = None, estimate=None,
+                    floor=None):
     """A run's decided symbols judged by an interference tolerance profile's error criterion for the pattern the run sent, as
     :func:`~linkelf.system.rx_interference.run_interference_tolerance` judges (the shared rule,
     :func:`~linkelf.system.rx_interference.judge_error_criterion`): a PRBS31Q run at Clause 163 or Annex 120F by the bit
@@ -779,7 +780,8 @@ def judge_decisions(ip: Profile, decided, sent, *, pmd=None, confidence=None, st
     tuple
         ``(verdict, checks, criterion, held, needed)``.
     """
-    return RI.judge_error_criterion(ip, decided, sent, stimulus=stimulus, pmd=pmd, confidence=confidence, estimate=estimate)
+    return RI.judge_error_criterion(ip, decided, sent, stimulus=stimulus, pmd=pmd, confidence=confidence, estimate=estimate,
+                                    floor=floor)
 
 
 @dataclass(frozen=True)
@@ -912,6 +914,7 @@ def run_jitter_tolerance(calibration, *, receiver: Link | Callable | None = None
         every case where the clause has one per case (and the reverse); a case not of the table.
     """
     from linkelf.engines.timedomain.engine import TimeDomainEngine
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
 
     first = calibration if isinstance(calibration, JitterCalibration) else next(iter(calibration.values()))
     p = _profile(first.profile)
@@ -944,13 +947,15 @@ def run_jitter_tolerance(calibration, *, receiver: Link | Callable | None = None
             if trained[key]:
                 link = link.with_settings(trained[key])
         conf = configure(link, *profiles)
-        n, need = case_symbols(p, c, settle_ui=settle_ui, n_symbols=n_symbols, max_symbols=max_symbols, stimulus=stimulus)
         mode = "closed_loop" if link.routes else "open_loop"
+        floor = PropagationFloor(conf, stimulus, engine=engine, mode=mode, seed=seed, skip_ui=int(settle_ui))
+        n, need = case_symbols(p, c, settle_ui=settle_ui, n_symbols=n_symbols, max_symbols=max_symbols, stimulus=stimulus,
+                               floor=floor if n_symbols is None else None)
         res = engine.run(conf, stimulus, int(n), seed=seed, mode=mode, skip_ui=int(settle_ui))
         decided, sent = _decided(res)
         verdict, crit_checks, criterion, held, needed = judge_decisions(          # the criterion the pattern takes
             ip, decided, sent, pmd=pmd, confidence=confidence, stimulus=stimulus,
-            estimate=lambda res=res, conf=conf, sent=sent: RI.decision_estimate(res, conf, sent))
+            estimate=lambda res=res, conf=conf, sent=sent: RI.decision_estimate(res, conf, sent), floor=floor)
         periods = float(sent.size) * c.f_hz / _baud(p)
         enough = periods >= float(p.value("min_periods"))
         checks = list(cal.checks)

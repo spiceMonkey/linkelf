@@ -874,12 +874,12 @@ def stressed_input_link(calibration: StressedInputCalibration, case, receiver: L
 
 
 def stressed_input_symbols(profile, case, *, settle_ui: int, n_symbols: int | None = None,
-                           max_symbols: int | None = None) -> tuple[int, int]:
+                           max_symbols: int | None = None, dispersion: float = 1.0) -> tuple[int, int]:
     """How long a case's run is: ``(n_symbols, needed)``, ``needed`` the counted symbols a proven pass needs: the more of
     ``min_periods`` whole periods of the case's jitter and the bits an error-free run needs to prove the BER under 120G.1.1's limit at
     the profile's confidence (:func:`~linkelf.system.stressed_rx.ber_check`), at two bits per PAM4 symbol. ``n_symbols`` default:
     ``settle_ui``, ``needed`` and :data:`~linkelf.system.rx_jitter_tolerance.DELAY_MARGIN_UI` (the link's delay), capped at
-    ``max_symbols``.
+    ``max_symbols``. ``dispersion``: the link's, where its errors cluster: the bits are that many times more.
 
     Examples
     --------
@@ -896,7 +896,7 @@ def stressed_input_symbols(profile, case, *, settle_ui: int, n_symbols: int | No
     t = stressed_input_test(p)
     baud = float(p.value("baud_gbd")) * 1e9
     periods = int(math.ceil(t.min_periods * baud / c.f_hz))
-    _, bits = ber_check(0, 1, t.ber_max, confidence=t.confidence)
+    _, bits = ber_check(0, 1, t.ber_max, confidence=t.confidence, dispersion=dispersion)
     need = max(periods, int(math.ceil(bits / 2)))
     n = int(settle_ui) + need + DELAY_MARGIN_UI if n_symbols is None else int(n_symbols)
     if max_symbols is not None:
@@ -1179,7 +1179,8 @@ def run_stressed_input(profile, calibrations, receiver, *, cases=None, rates_ppm
     TypeError
         A calibration that is not a :class:`StressedInputCalibration`; a receiver that is not a link.
     """
-    from linkelf.core.analysis.measure import clustered_interval, count_dispersion
+    from linkelf.core.analysis.measure import clustered_interval, verdict_dispersion
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
     from linkelf.engines.timedomain.engine import TimeDomainEngine
     from linkelf.engines.timedomain.objective import decided_and_sent
     from linkelf.system.rx_jitter_tolerance import _overall
@@ -1220,8 +1221,10 @@ def run_stressed_input(profile, calibrations, receiver, *, cases=None, rates_ppm
                         raise TypeError("the receiver is a Link, or a function of a calibration giving one")
                 link = stressed_input_link(cal, c, rx, rate_ppm=rate)
                 conf = configure(link, *profiles)
-                n, _ = stressed_input_symbols(p, c, settle_ui=settle_ui, n_symbols=n_symbols, max_symbols=max_symbols)
                 mode = "closed_loop" if link.routes else "open_loop"
+                floor = PropagationFloor(conf, stimulus, engine=engine, mode=mode, seed=seed, skip_ui=int(settle_ui))
+                n, _ = stressed_input_symbols(p, c, settle_ui=settle_ui, n_symbols=n_symbols, max_symbols=max_symbols,
+                                              dispersion=floor() if n_symbols is None else 1.0)
                 res = engine.run(conf, stimulus, int(n), seed=seed, mode=mode, skip_ui=int(settle_ui))
                 prov = prov or res.provenance
                 warnings += [f"{unit}: {w}" for w in res.provenance.warnings]
@@ -1230,7 +1233,7 @@ def run_stressed_input(profile, calibrations, receiver, *, cases=None, rates_ppm
                 bits, errs = int(count.n_bits), int(count.bit_errors)
                 if bits < 1:
                     raise ValueError(f"{unit}: the run counted no bits: give more n_symbols")
-                spread = count_dispersion(res.values)            # errors in bursts prove less than their number
+                spread = verdict_dispersion(res.values, floor)   # errors in bursts prove less than their number
                 chk, bits_needed = ber_check(errs, bits, t.ber_max, confidence=t.confidence, source=p.parameters["ber_max"].source,
                                              dispersion=spread)
                 periods = float(sent.size) * c.f_hz / baud

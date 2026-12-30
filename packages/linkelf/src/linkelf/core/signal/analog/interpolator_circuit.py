@@ -85,7 +85,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from linkelf.core.noise.devices import switched_pair_noise_a2_per_hz
-from linkelf.core.noise.pll import BOLTZMANN
+from linkelf.core.constants import BOLTZMANN_J_PER_K as BOLTZMANN
 from linkelf.core.operators.transfer_curves import PAIR_LAWS
 from linkelf.core.signal.analog.circuit_contract import UnrealizableResponse
 from linkelf.core.signal.analog.interpolator_contract import InterpolatorCircuit, InterpolatorLoading, InterpolatorResponse

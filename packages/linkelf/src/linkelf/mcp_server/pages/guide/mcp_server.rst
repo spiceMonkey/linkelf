@@ -254,8 +254,8 @@ the result is that function's, to the bit:
        count reaches, by a line of Q against the received power through counted points, labelled an extrapolation. The
        micro-ring link's is read against the OCI's limit, the larger of -8.2 dBm and TDEC less 9.6 dB, at TP3
        (:func:`~linkelf.system.tdec.judge_sensitivity`): met where the sensitivity's interval lies at or below -8.2 dBm, whatever the
-       TDEC; above it the rule is given and no verdict, since the transmitter's TDEC is a run of its own. The 400G link takes it with
-       its DFE; the micro-VCSEL and micro-LED lanes do not.
+       TDEC; above it the rule is given and no verdict, since the transmitter's TDEC is a run of its own. The micro-VCSEL and
+       micro-LED lanes do not take it.
    * - ``tdecq``
      - time_domain
      - :func:`~linkelf.system.tdecq.run_tdecq` on the pluggable's transmitter (``create_link`` with the option ``part`` set to
@@ -301,9 +301,9 @@ says in its notes how far to trust it, in the words of the design's own page.
    * - ``pam4-400g-cpx-dr-tfln``, a 400G co-packaged or near-package link
      - ``ber`` and ``sensitivity`` in the time domain; ``tdecq`` on its transmitter, an exploration figure. The corner ``c2m_5db`` puts
        the module 5 dB further from its host, and the design value ``c2m_loss_db`` any loss between; the option ``detector`` is its 1-tap DFE (``dfe``) or its
-       sequence detector (``mlsd``), ``alpha`` their target
-     - The statistical engine, since its modulator's and its photodiode's curves are not linear: the time domain. ``sensitivity`` with the
-       sequence detector, whose levels would not follow the light: a sweep of ``ber`` over the design value ``channel_loss_db``
+       sequence detector (``mlsd``), ``alpha`` their target; ``laser_noise`` false takes the laser's noise out, and ``jitter`` true adds
+       the receiver's clock's random jitter
+     - The statistical engine, since its modulator's and its photodiode's curves are not linear: the time domain
    * - ``nrz-32g-vcsel-npo-mmf``, a micro-VCSEL lane (:doc:`vcsel_lane`)
      - ``ber`` in the time domain. Its corners are its driver and package, its least-energy points, a slow drive, and another fiber.
        ``check`` false leaves out the counts that check the reading, most of the run's time

@@ -13,6 +13,7 @@ linkelf.warn
    LinkElfRuntimeWarning
    LevelDoubleCountWarning
    NotFromCircuitWarning
+   TableRangeWarning
    enable_warning_style
    disable_warning_style
    style_warning

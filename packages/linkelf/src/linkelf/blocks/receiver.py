@@ -225,7 +225,7 @@ class Sampler(Block):
              Knob("jitter_dd_ui", "value", "UI"))
     observables = frozenset({"clipped", "edges", "slips", "timing"})
     output_kind = "samples"
-    noise: tuple = field(init=False)
+    _noise: tuple = field(init=False, repr=False)
 
     def __post_init__(self):
         from linkelf.blocks.transmitter import _check_homes, _extra_jitter_sources, _warn_two_levels
@@ -258,7 +258,7 @@ class Sampler(Block):
             srcs.append(NoiseSource.timing(f"{self.name}.dd", x_ui=[-self.jitter_dd_ui, self.jitter_dd_ui],
                                            p=[0.5, 0.5]))
         srcs += _extra_jitter_sources(self.name, self.jitter_extra)
-        self.noise = tuple(srcs) + self.jitter_sources
+        self._noise = tuple(srcs) + self.jitter_sources
         _check_homes(self)                                         # one home per jitter, the band rule
 
     @property
@@ -282,12 +282,12 @@ class Sampler(Block):
         return dataclasses.replace(self, jitter_rj_ui=0.0, jitter_dd_ui=0.0, jitter_extra=(), jitter_sources=())
 
     def stages(self) -> tuple:
-        return (Source("jitter", what="jitter", declares=self.noise),           # drawn by the code of the decision
+        return (Source("jitter", what="jitter", declares=self._noise),           # drawn by the code of the decision
                 self.curve_stage(), Decision("sample", self.forward, acts="sample"))
 
     def _linear(self, f_hz) -> LinearView:
         f_hz = np.asarray(f_hz, dtype=float)
-        return LinearView(f_hz=f_hz, h=np.ones(f_hz.shape, dtype=complex), noise=self.noise,
+        return LinearView(f_hz=f_hz, h=np.ones(f_hz.shape, dtype=complex), noise=self._noise,
                           note="sampling: the statistical engine samples the pulse at its own cursor")
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
@@ -449,7 +449,7 @@ class AdcQuantizer(Block):
     input_kinds = frozenset({"samples"})
     output_kind = "samples"
     through_observables = {"clipped": 0}
-    noise: tuple = field(init=False)
+    _noise: tuple = field(init=False, repr=False)
     adc: object = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -474,7 +474,7 @@ class AdcQuantizer(Block):
                 self._thresholds_v = np.sort((levels[1:] + levels[:-1]) / 2 + inl * self.adc.lsb_v, axis=1)
                 square = float(np.mean(inl ** 2))
         f_b = 1 / self.timebase.ui_s
-        self.noise = () if self.adc is None else (NoiseSource.voltage(
+        self._noise = () if self.adc is None else (NoiseSource.voltage(
             f"{self.name}.quantization", f_hz=[0.0, f_b / 2],
             psd_v2_per_hz=[(self.adc.lsb_v**2 / 12 + square * self.adc.lsb_v**2) / (f_b / 2)] * 2),)
 
@@ -494,12 +494,12 @@ class AdcQuantizer(Block):
         return AdcChunk(y, np.abs(x) > self.adc.clip_v)
 
     def stages(self) -> tuple:
-        return (Source("quantization", declares=self.noise),                   # the linear view's; the code quantizes
+        return (Source("quantization", declares=self._noise),                   # the linear view's; the code quantizes
                 self.curve_stage(), Decision("quantize", self.forward, acts="quantize"))
 
     def _linear(self, f_hz) -> LinearView:
         f_hz = np.asarray(f_hz, dtype=float)
-        return LinearView(f_hz=f_hz, h=np.ones(f_hz.shape, dtype=complex), noise=self.noise,
+        return LinearView(f_hz=f_hz, h=np.ones(f_hz.shape, dtype=complex), noise=self._noise,
                           note="linearized ADC: uniform quantization noise LSB^2/12, valid without saturation")
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
@@ -561,6 +561,7 @@ class SymbolFFE(TapEqualizer, Block):
     tap_mask: np.ndarray | None = field(init=False, repr=False)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.taps = np.atleast_1d(np.asarray(self.taps, dtype=float)).ravel()
         self.floating_banks, self.tap_mask = check_banks(self.taps, self.floating_banks, self.n_fixed, what=self.name)
         if self.tap_mask is not None and not (0 <= self.cursor < self.taps.size and self.tap_mask[self.cursor]):
@@ -1316,6 +1317,9 @@ class MlseDetector(Block):
     input_kinds = frozenset({"samples"})
     output_kind = "samples"
 
+    def __post_init__(self):
+        self._refuse_noise()
+
     def no_through(self) -> str:
         return "it makes the decisions"
 
@@ -1497,6 +1501,7 @@ class DecisionFeedback(TapEqualizer, Block):
     tap_mask: np.ndarray | None = field(init=False, repr=False)
 
     def __post_init__(self):
+        self._refuse_noise()
         if self.bypass:                      # off: its plain slicer, a slicer having no through
             self.taps, self.floating_banks, self.n_fixed, self.bypass = (), (), None, False
         if self.feedback not in ("decisions", "known"):

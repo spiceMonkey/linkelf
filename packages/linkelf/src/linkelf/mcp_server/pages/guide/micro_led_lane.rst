@@ -49,7 +49,7 @@ a host whose error correction takes 2e-4 (``corrected``); and the steered driver
    light = run_system(configure(build_link(q), q), TimeDomainEngine(), n_symbols=2000).values["reading"]
    print(f"under the light code: {light['target']:.2g} at the slicer, margin {light['margin_db']:.1f} dB, {light['pj_per_bit']['total']:.2f} pJ/bit, {light['pj_per_bit']['total'] * (1 + LIGHT_CODE['parity'] / LIGHT_CODE['data']):.2f} for a bit of payload")
 
-Its error ratio is read bit by bit as the micro-VCSEL lane's is (:doc:`vcsel_lane`), and checked against counted errors where they can be counted: 172 errors in 60,000 bits where the reading says 180. The clock is ideal but for a stated random jitter, as such links forward it on a channel of its own.
+Its error ratio is read bit by bit as the micro-VCSEL lane's is (:doc:`vcsel_lane`), and checked against counted errors where they can be counted: 172 errors in 60,000 bits where the reading says 180. The run's verdict is the reading's, by its margin, unless the errors counted prove a fail; a run at settings given to it reads nothing, and its verdict is its count's. The clock is ideal but for a stated random jitter, as such links forward it on a channel of its own.
 
 The light code
 --------------

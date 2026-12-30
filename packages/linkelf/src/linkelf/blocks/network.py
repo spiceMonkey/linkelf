@@ -115,7 +115,7 @@ from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
 from linkelf.blocks.linear import AcCoupling, ConvolutionFIR
 from linkelf.blocks.stages import Filter
 from linkelf.io.com_channels import read_channel_sparameters
-from linkelf.warn import _warn_outside, LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning, TableRangeWarning
 from linkelf.io.touchstone import (limit_frequency_range, mixed_mode, port_order_doubt, port_order_given, read_touchstone,
                                    renormalize, reorder_ports, resolve_port_order)
 
@@ -126,7 +126,7 @@ __all__ = ["Network", "S2pNetwork", "S4pNetwork", "TouchstoneNetwork", "PackageN
            "touchstone_checks", "FrontEndBeyondDataWarning", "RlgcLine", "EsdNetwork", "network_norton"]
 
 
-class FrontEndBeyondDataWarning(LinkElfWarning):
+class FrontEndBeyondDataWarning(TableRangeWarning):
     """A TIA referred to its pin whose source side is read from files whose data end below its front end's -3 dB point or its
     resonance. Beyond the data each file is extended by the section's rules, so
     the front end's response and the TIA's noise there rest on the extension, not on a measurement: a bond read to 60 GHz on the
@@ -238,6 +238,7 @@ class S2pNetwork(Network):
     KNOBS = (Knob("ac_coupled", "value"),)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.f_hz = np.asarray(self.f_hz, dtype=float)
         self.s = S2p(*(np.asarray(x) for x in self.s))
 
@@ -302,6 +303,7 @@ class S4pNetwork(Network):
     ports: int = field(default=4, init=False)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.f_hz = np.asarray(self.f_hz, dtype=float)
         self.s = MixedS4p(*(np.asarray(x) for x in self.s))
         self._differential = S2pNetwork(self.name, self.f_hz, self.s.sdd, self.z0_ohm, self.kappa1, self.kappa2,
@@ -511,6 +513,7 @@ class TouchstoneNetwork(Network):
     port_order_origin: str = field(init=False)
 
     def __post_init__(self):
+        self._refuse_noise()
         if self.mode != "dd":
             raise NotImplementedError(f"{self.name}: only the differential part (mode 'dd'), not {self.mode!r}: "
                                       "the other parts need the n-port view, ports=4")
@@ -734,6 +737,7 @@ class PackageNetwork(Network):
     _no_knob_why = _measured_refusal
 
     def __post_init__(self):
+        self._refuse_noise()
         _four_port_ready(self)
         _take_model(self, ("length_mm", "z_pkg_ohm", "gamma_coeffs_per_mm", "tau_ns_per_mm"),
                          {"c_pad_f": 0.0, "c_ball_f": 0.0, "l_comp_h": 0.0, "c_bump_f": 0.0, "z_cm_ohm": None})
@@ -853,6 +857,7 @@ class BoardNetwork(Network):
     _no_knob_why = _measured_refusal
 
     def __post_init__(self):
+        self._refuse_noise()
         _four_port_ready(self)
         _take_model(self, ("length_mm", "z_c_ohm", "gamma_coeffs_per_mm", "tau_ns_per_mm"),
                          {"c_near_f": 0.0, "c_far_f": 0.0, "z_cm_ohm": None})
@@ -942,6 +947,7 @@ class RlgcLine(Network):
     ports: int = field(default=2, kw_only=True)
 
     def __post_init__(self):
+        self._refuse_noise()
         _four_port_ready(self)
         rlgc_line_s2p(np.zeros(1), self.length_mm, self.r_dc_ohm_per_mm, self.l_h_per_mm, self.c_f_per_mm, self.z0_ohm,
                       skin_corner_hz=self.skin_corner_hz, tan_delta=self.tan_delta)
@@ -1014,6 +1020,7 @@ class NetworkGroup(Network):
     ports: int = field(default=2, kw_only=True)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.blocks = tuple(self.blocks)
         _four_port_ready(self)
         references = sorted({b.z0_ohm for b in self.blocks})
@@ -1856,6 +1863,7 @@ class ConnectorNetwork(Network):
     _no_knob_why = _measured_refusal
 
     def __post_init__(self):
+        self._refuse_noise()
         _four_port_ready(self)
         _take_model(self, ("l_h", "c_f"), {})
         if self._data is None and not (0 <= self.l_h < np.inf and 0 <= self.c_f < np.inf):
@@ -1993,8 +2001,7 @@ class EsdNetwork(Network):
         if self.core_port not in (1, 2):
             raise ValueError(f"{self.name}: core_port is 2 (a receiver's input, after the pad) or 1 (a transmitter's output, before "
                              f"it), not {self.core_port!r}")
-        if self.noise:
-            raise ValueError(f"{self.name}: a network section realizes no noise source: leave noise empty")
+        self._refuse_noise()
         cls = self.topology
         if isinstance(cls, str):
             if cls not in ESD_TOPOLOGIES:
@@ -2129,6 +2136,21 @@ def _read_end(name, path, z0_ohm, f_max_hz, port_order, s1p_as=None):
             tuple(order.tolist()))
 
 
+class _OldName(str):
+    """What the old name of a field reads after the block is built: the value its new name holds. ``dataclasses.replace`` hands it
+    back, and it then counts as not given."""
+
+
+def _file_given(name: str, sparams, path) -> tuple:
+    """``(sparams, path)`` of a port whose network file may come under its old name ``path`` (rule 6): the file under
+    ``sparams``, and ``path`` reading the same."""
+    if path is not None and not isinstance(path, _OldName):
+        if sparams is not None and str(sparams) != str(path):
+            raise ValueError(f"{name}: a port reads one file: give it as sparams ({sparams}); path is its old name, and it says {path}")
+        sparams = path if sparams is None else sparams
+    return sparams, None if sparams is None else _OldName(sparams)
+
+
 @dataclass
 class _Port(Network):
     """What a Tx output and a receiver input share: a termination from R and C, or from a file."""
@@ -2150,21 +2172,24 @@ class _Port(Network):
     c_cm_f: float | None = field(default=None, kw_only=True)
     z_ohm: object = field(default=None, kw_only=True)
     s1p_as: str | None = field(default=None, kw_only=True)
+    sparams: str | Path | None = field(default=None, kw_only=True)
     _modes: np.ndarray | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self):
-        given = [self.r_ohm is not None, self.path is not None, self.z_ohm is not None]
+        self._refuse_noise()
+        self.sparams, self.path = _file_given(self.name, self.sparams, self.path)
+        given = [self.r_ohm is not None, self.sparams is not None, self.z_ohm is not None]
         if sum(given) != 1:
-            raise ValueError(f"{self.name}: give r_ohm (and c_f), a file in path, or an impedance z_ohm, one of them")
+            raise ValueError(f"{self.name}: give r_ohm (and c_f), a file in sparams, or an impedance z_ohm, one of them")
         if self.s1p_as is not None:
             if self.s1p_as not in ("single_ended", "differential"):
                 raise ValueError(f'{self.name}: s1p_as must be "single_ended" or "differential", or None for the reading the '
                                  f".s1p's reference gives, not {self.s1p_as!r}")
-            if self.path is None:
+            if self.sparams is None:
                 raise ValueError(f"{self.name}: s1p_as says how a .s1p file reads, and there is no file: r_ohm, c_f and z_ohm are "
                                  "per leg")
-            if Path(self.path).suffix.lower() != ".s1p":
-                raise ValueError(f"{self.name}: s1p_as says how a .s1p file reads; {Path(self.path).name} is not one (a .s2p or "
+            if Path(self.sparams).suffix.lower() != ".s1p":
+                raise ValueError(f"{self.name}: s1p_as says how a .s1p file reads; {Path(self.sparams).name} is not one (a .s2p or "
                                  "larger file holds the pair's pins)")
         common_mode_declared = self.r_cm_ohm is not None or self.c_cm_f is not None
         if self.z_ohm is not None:
@@ -2175,12 +2200,12 @@ class _Port(Network):
                 raise ValueError(f"{self.name}: an impedance z_ohm holds the whole termination: give no c_f, common mode or port_order "
                                  "with it")
             return
-        if self.path is not None:
+        if self.sparams is not None:
             if self.c_f:
                 raise ValueError(f"{self.name}: a file already holds the capacitance; c_f goes with r_ohm")
             if common_mode_declared:
                 raise ValueError(f"{self.name}: r_cm_ohm and c_cm_f go with r_ohm: a file holds its own common mode")
-            f_hz, gamma, self._modes, self.port_order_used = _read_end(self.name, self.path, self.z0_ohm, self.f_max_hz,
+            f_hz, gamma, self._modes, self.port_order_used = _read_end(self.name, self.sparams, self.z0_ohm, self.f_max_hz,
                                                                        self.port_order, self.s1p_as)
             self.measured = f_hz, gamma
         elif port_order_given(self.port_order):
@@ -2216,7 +2241,7 @@ class _Port(Network):
         differential only)."""
         if self.z_ohm is not None:
             return False
-        return self.path is None or self._modes is not None
+        return self.sparams is None or self._modes is not None
 
     def four_port_problem(self, section: str) -> str:
         """Why this end cannot close a 4-port section."""
@@ -2277,7 +2302,7 @@ class _Port(Network):
         """The impedance matrix in both modes in ohm, (n_freq, 2, 2), between (V_d, V_c) and (I_d, I_c), as in
         :func:`~linkelf.core.signal.analog.network.impedance_of_mixed_reflection`."""
         f_hz = np.asarray(f_hz, dtype=float)
-        if self.path is not None or self.z_ohm is not None:
+        if self.sparams is not None or self.z_ohm is not None:
             return impedance_of_mixed_reflection(self.reflection_modes(f_hz), self.z0_ohm)
         if self.r_cm_ohm is None and self.c_cm_f is None:
             return mode_matrix(self.impedance(f_hz), 0.0, 0.0, self.impedance(f_hz) / 4)
@@ -2326,6 +2351,8 @@ class TxPort(_Port):
     c_f : float, default 0
         Shunt capacitance per leg (802.3 C_d), at the port, behind the resistor.
     path : str or Path, optional
+        The old name of ``sparams``, still accepted.
+    sparams : str or Path, optional
         Instead of ``r_ohm`` and ``c_f``: a ``.s1p`` file (one port: one leg's or the pair's, as its reference says; see Notes),
         a ``.s2p`` file (one pair), or a larger file with a ``port_order``.
     z0_ohm : float, default 50
@@ -2463,6 +2490,8 @@ class RxPort(_Port):
     c_f : float, default 0
         Shunt capacitance per leg (802.3 C_d).
     path : str or Path, optional
+        The old name of ``sparams``, still accepted.
+    sparams : str or Path, optional
         Instead of ``r_ohm`` and ``c_f``: a ``.s1p`` file (one port: one leg's or the pair's, as its reference says; see Notes),
         a ``.s2p`` file (one pair), or a larger file with a ``port_order``.
     z0_ohm : float, default 50
@@ -3399,6 +3428,7 @@ class NetworkSection(Block):
     wrapped_precursor: str = field(default="fold", kw_only=True)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.blocks = tuple(self.blocks)
         self.response = self._respond()
         self.ports = self.response.ports

@@ -167,11 +167,16 @@ modulator another one.
      - ``0.0``
      - finite, not negative, per leg
      - The junction's capacitance; 0: no junction branch, and the curve takes the port's voltage.
+   * - ``sparams``
+     - —
+     - ``None``
+     - a ``.s1p`` file; keyword only
+     - The port's measured impedance, in place of ``r_termination_ohm``.
    * - ``path``
      - —
      - ``None``
-     - a ``.s1p`` file
-     - The port's measured impedance, in place of ``r_termination_ohm``.
+     - as ``sparams``
+     - The old name of ``sparams``, still accepted.
    * - ``z0_ohm``
      - ohm
      - ``50.0``

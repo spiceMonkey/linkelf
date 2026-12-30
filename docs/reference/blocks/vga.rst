@@ -9,7 +9,8 @@ What it models
 A variable gain amplifier on the waveform, normally right after the TIA. It sets how large the signal is
 at the ADC's fixed range. It models gain, bandwidth and noise. The ADC is what clips.
 
-Chain inside the block: input noise, gain, bandwidth, output noise. Whether it is bypassed is a system configuration
+Chain inside the block: input noise, gain, bandwidth, output noise. A curve given to the block (``with_curve``) bends the signal and
+the input noise, and the output noise joins after it. Whether it is bypassed is a system configuration
 choice: ``bypass=True`` keeps the block, so the block names and the seeded streams of every other block stay as
 they were.
 
@@ -106,11 +107,6 @@ Knobs
      - ``4096``
      - positive integer
      - Shaping-filter length of the noise streams.
-   * - ``noise``
-     - —
-     - derived
-     - —
-     - The sources referred to the output at the realized gain.
    * - ``setting``
      - —
      - derived
@@ -156,7 +152,7 @@ this block's ``"input"`` or ``"output"`` node and referred to that same side. Th
 VGA has none, and input-referred noise follows the gain in force. Input noise goes through the gain and the bandwidth;
 output noise joins after them.
 
-``noise`` holds the sources referred to the output at the realized gain, for the linear view. Noise placed by
+The linear view carries the sources referred to the output at the realized gain (``vga.linear(f).noise``). Noise placed by
 :func:`~linkelf.blocks.noise.place_noise` at the VGA's nodes also works, and it stays when the VGA is bypassed. With ``sparams``,
 ``noise_declared`` is refused, because a section realizes no noise.
 
@@ -256,7 +252,8 @@ holds, against the realized eye margin: 0.09 dB off at a clip probability of 1e-
 Not modelled
 ------------
 
-From the docstring: compression and saturation. The ADC is what clips.
+Compression and saturation of its own: without a curve the block is linear at any level, and its linear view's note says so. The ADC is
+what clips. A curve is given with :meth:`Block.with_curve <linkelf.blocks.base.Block.with_curve>`.
 
 Also: a bandwidth that moves with the gain, a noise figure that varies other than by input-referred noise following
 the gain, DC offset, and the settling of a gain change: an update is a pure delay. A measured table does not
@@ -275,7 +272,7 @@ Example
 >>> vga.setting.gain_db
 7.5
 >>> r = vga.process(Chunk(np.ones(8), 0, tb), vga.init_state(tb, np.random.default_rng(0)))
->>> r.observables["gain_db"], [s.source_id for s in vga.noise]
+>>> r.observables["gain_db"], [s.source_id for s in vga.linear([1e9]).noise]
 (7.5, ['vga.input_noise'])
 >>> Vga("vga", tb, gain_db=7.3, bypass=True).linear([1e9]).h.tolist()
 [(1+0j)]

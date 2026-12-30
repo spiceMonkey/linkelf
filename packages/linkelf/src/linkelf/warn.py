@@ -52,8 +52,8 @@ import os
 import sys
 import warnings
 
-__all__ = ["LinkElfWarning", "LinkElfRuntimeWarning", "LevelDoubleCountWarning", "NotFromCircuitWarning", "enable_warning_style",
-           "disable_warning_style", "style_warning"]
+__all__ = ["LinkElfWarning", "LinkElfRuntimeWarning", "LevelDoubleCountWarning", "NotFromCircuitWarning", "TableRangeWarning",
+           "enable_warning_style", "disable_warning_style", "style_warning"]
 
 
 try:
@@ -78,7 +78,8 @@ except NameError:
         :class:`~linkelf.core.noise.optical.laser.RinDoubleCountWarning`,
         :class:`~linkelf.core.noise.optical.laser.RinTableRangeWarning`,
         :class:`~linkelf.core.noise.optical.laser.FrequencyNoiseTableRangeWarning`,
-        :class:`~linkelf.core.noise.optical.laser.FrequencyNoiseBandWarning`, :class:`LinkElfRuntimeWarning`); a warning
+        :class:`~linkelf.core.noise.optical.laser.FrequencyNoiseBandWarning`, :class:`TableRangeWarning`, the kind of the four
+        named for a table's range, :class:`LinkElfRuntimeWarning`); a warning
         with no class of its own is raised as this one.
 
         Examples
@@ -121,6 +122,24 @@ except NameError:
         Examples
         --------
         >>> issubclass(LevelDoubleCountWarning, LinkElfWarning)
+        True
+        """
+
+    class TableRangeWarning(LinkElfWarning):
+        """A table was read beyond its ends where that matters: the part beyond holds, or would hold, more than a tenth of the result
+        (rule 4).
+
+        The rule: beyond its ends a table's end value is held. The warnings of single tables are kinds of this one, so that one filter
+        reaches them all: :class:`~linkelf.core.signal.optical.depletion.PhaseTableRangeWarning` (a measured arm; it warns of any
+        excursion), :class:`~linkelf.core.noise.optical.laser.RinTableRangeWarning`,
+        :class:`~linkelf.core.noise.optical.laser.FrequencyNoiseTableRangeWarning` and
+        :class:`~linkelf.blocks.network.FrontEndBeyondDataWarning`. Raised as itself by an electro-absorption modulator whose drive
+        spends more than a tenth of a run beyond its curve's voltages, and for a table of a declared noise that ends inside the band:
+        that one is not held, it falls to 0 above its last point, and the text says so.
+
+        Examples
+        --------
+        >>> issubclass(TableRangeWarning, LinkElfWarning)
         True
         """
 

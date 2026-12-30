@@ -41,7 +41,7 @@ a host whose error correction takes 2e-4 (``corrected``); and the steered driver
    :start-at: p = micro_led_npo_profile()
    :end-before: m, n = 32, 9000
 
-Its error ratio is read bit by bit as the micro-VCSEL lane's is (:doc:`vcsel_lane`), and checked against counted errors where they can be counted: 172 errors in 60,000 bits where the reading says 180. The clock is ideal but for a stated random jitter, as such links forward it on a channel of its own.
+Its error ratio is read bit by bit as the micro-VCSEL lane's is (:doc:`vcsel_lane`), and checked against counted errors where they can be counted: 172 errors in 60,000 bits where the reading says 180. The run's verdict is the reading's, by its margin, unless the errors counted prove a fail; a run at settings given to it reads nothing, and its verdict is its count's. The clock is ideal but for a stated random jitter, as such links forward it on a channel of its own.
 
 The light code
 --------------

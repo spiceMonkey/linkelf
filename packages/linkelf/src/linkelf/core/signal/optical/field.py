@@ -39,14 +39,16 @@ from typing import NamedTuple
 
 import numpy as np
 
+from linkelf.core import constants
+
 __all__ = ["SPEED_OF_LIGHT_M_S", "ELEMENTARY_CHARGE_C", "dbm_to_w", "w_to_dbm", "wavelength_to_frequency_hz",
            "frequency_to_wavelength_m", "field_power_w", "field_frequencies_hz", "apply_field_transfer", "delay_field",
            "total_power_w", "OmaEr", "levels_to_oma_er", "oma_er_to_levels"]
 
 #: speed of light in vacuum, m/s (exact in the SI)
-SPEED_OF_LIGHT_M_S = 299_792_458.0
+SPEED_OF_LIGHT_M_S = constants.SPEED_OF_LIGHT_M_S
 #: elementary charge, C (exact in the SI since 2019)
-ELEMENTARY_CHARGE_C = 1.602_176_634e-19
+ELEMENTARY_CHARGE_C = constants.ELEMENTARY_CHARGE_C
 
 
 # ------------------------------------------------------------------ units

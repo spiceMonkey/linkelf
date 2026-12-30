@@ -327,6 +327,7 @@ class DigitalCdr(ClockRecovery):
              Knob("latency_ui", "value", "UI"))
 
     def __post_init__(self):
+        self._refuse_noise()
         from linkelf.blocks.clock.base import CLOCK_MODES, LOCK_FROM, ReferenceClock
 
         if self.mode not in CLOCK_MODES:

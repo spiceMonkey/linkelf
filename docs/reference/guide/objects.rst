@@ -212,11 +212,12 @@ and a run warns in ``provenance.warnings`` where one of them costs more than a s
   error events and the dispersion), :func:`~linkelf.core.analysis.measure.clustered_interval` widens the interval by it (95 % in
   the same runs), and every check that says "proven" (a receiver test's BER, an error-ratio verdict, the reference designs'
   time-domain figures) takes the widened one. The jitter tolerance's stopping rule takes it on request
-  (``sj_runner(..., clustered=True)``). The dispersion is the run's own, so it needs error events to measure: a verdict from
-  fewer than about 20, or from an error-free run, is in effect binomial and not conservative where errors propagate. With the
-  true ratio at the limit and bursts of 2 errors on average, an error-free run of the length a pass needs occurs with
-  probability 0.10 (0.25 with bursts of 3.3) against the nominal 0.01; with 5 events expected a nominal 95 % interval covers in
-  91 to 92 % of runs. Read such a pass as "no error in n symbols".
+  (``sj_runner(..., clustered=True)``). A run needs error events to measure its dispersion, so a verdict from fewer than
+  20 of them, or from an error-free run, takes the link's own where that is larger, measured where the same link errs often
+  (:class:`~linkelf.engines.timedomain.error_propagation.PropagationFloor`), and an error-free pass needs that many times more
+  symbols. Taken as independent, errors at the limit in bursts of 2 on average would pass so with probability 0.10 (0.25 with bursts
+  of 3.3) against the nominal 0.01. A link whose errors cannot propagate (a slicer, a DFE given the symbols sent) keeps D = 1 and runs
+  nothing more.
 - **The samples per UI.** The engine's default is 32. A transmitter's jitter moves each symbol by an offset that falls between
   two samples, placed by a linear blend of the two whole-sample shifts, and a sampler reads between samples by its interpolator.
   The blend's error is set by the pulse's curvature against its slope where it is read, not by the rise time alone:

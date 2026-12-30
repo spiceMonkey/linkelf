@@ -279,11 +279,6 @@ Knobs
      - The transmitter disabled (IEEE Std 802.3-2022 93.7.6 and 93.7.7; 802.3ck-2022 162.8.2, 162.8.6 and 162.8.7; P802.3dj D3.3
        179.8.7): a constant 0 V, no Tx noise or quantization, nothing declared; chunks and delay as when enabled. False: today's
        numbers to the last bit (:func:`~linkelf.system.tx_voltage.transmitter_disabled`).
-   * - ``noise``
-     - —
-     - derived
-     - —
-     - The sources it declares, see Noise.
    * - ``tap_mask``
      - —
      - derived
@@ -303,7 +298,7 @@ Knobs
 Noise
 -----
 
-The block declares its sources in ``noise`` and realizes them itself in the process view. Names and units:
+The block works its sources out from its settings, declares them in its linear view and on its stages, and realizes them itself in the process view. Names and units:
 
 - ``<name>.tx_noise``: voltage, with ``snr_tx_db`` or ``noise_rms_v`` given. One-sided PSD
   :math:`\sigma^2 \, (2 / f_b) \, \mathrm{sinc}^2(f / f_b) \, |E(f)|^2`, with E the edge filter.
@@ -523,7 +518,7 @@ Example
 >>> r = tx.process(Chunk(np.array([3, 0, 3, 1]), 0, tb, "symbols", ""), state)
 >>> r.out.kind, r.out.n, r.out.unit, tx.delay_samples
 ('waveform', 64, 'V', 8)
->>> [s.source_id for s in tx.noise]
+>>> [s.source_id for s in tx.linear([1e9]).noise]
 ['tx.tx_noise', 'tx.rj']
 
 A bank of one tap, 5 UI out, on a plain symbol: one sample per UI of the waveform, after the hold's delay.

@@ -34,7 +34,7 @@ from linkelf.blocks.link import Link, LinkError
 from linkelf.blocks.stages import Source
 from linkelf.blocks.analog import (_SKIP_FRAMES, Ctle, CtleNoiseDoubleCountWarning, Tia, TiaNoiseDoubleCountWarning, TxDriver,
                                   TxFrontEndDoubleCountWarning)
-from linkelf.warn import _warn_outside, LinkElfWarning
+from linkelf.warn import _warn_outside, LinkElfWarning, TableRangeWarning
 
 __all__ = ["NoiseAdder", "PlacedNoise", "place_noise", "SineInterferer", "BlockNoiseNotTakenWarning"]
 
@@ -92,8 +92,9 @@ class NoiseAdder(Block):
 
     def __post_init__(self):
         self.noise = tuple(self.noise)
-        if self.noise and same_quantity(self.noise) != "voltage":
-            raise ValueError(f"{self.name}: a noise adder takes voltage sources; timing goes to a sampler or Tx")
+        if self.noise and same_quantity(self.noise) == "timing":
+            raise ValueError(f"{self.name}: a noise adder takes voltage sources, or current ones on a waveform in A; timing goes to a "
+                             "sampler or Tx")
         if self.coherence is not None:
             c = np.asarray(self.coherence, dtype=float)
             if c.shape != (len(self.noise),) * 2:
@@ -105,6 +106,15 @@ class NoiseAdder(Block):
     @property
     def input_kinds(self):
         return frozenset({self.kind})
+
+    @property
+    def input_domain(self) -> str:
+        """``"A"`` where its sources are currents (a TIA's input-referred noise on the photocurrent), else ``"V"``."""
+        return "A" if self.noise and self.noise[0].quantity == "current" else "V"
+
+    @property
+    def output_domain(self) -> str:
+        return self.input_domain
 
     def quiet(self) -> "NoiseAdder":
         """A through: the same block bypassed, so the noise streams of the other blocks stay as they are."""
@@ -336,7 +346,10 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
       A declared dual-Dirac and a declared duty-cycle, lane-skew, bounded or periodic level at one clock are its two levels of
       jitter, and the placed block warns of them as when built so (:class:`~linkelf.blocks.transmitter.JitterDoubleCountWarning`).
     - **Input-referred** sources of a block in ``transfers`` are referred to its output
-      (:func:`~linkelf.core.noise.declarations.refer`); current sources must be.
+      (:func:`~linkelf.core.noise.declarations.refer`); current sources must be. **A current into a block with a curve** (a
+      :class:`~linkelf.blocks.analog.Tia` whose curve is not linear) is not referred: it is added at the block's input, to the
+      photocurrent, so it passes the response and the curve with the signal (rule 1: a noise joins where it is
+      stated). With no curve the two are the same noise at the output, and it is referred there.
     - **A measured TIA's input-referred current** (a :class:`~linkelf.blocks.analog.Tia` built with ``sparams``) is
       referred as the photocurrent is, through its network section's transfer from the section's current source to the voltage at its
       load, S_out(f) = S_in(f) abs(h(f))^2, and added after the section, at the output of the
@@ -399,6 +412,11 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
     clocks: dict[str, dict] = {}
     tx_noise: dict[str, list] = {}
 
+    for text in (NS.noise_table_note(d.source_id, d.level, fs / 2) for d in decls if d.quantity != "timing"):
+        if text is not None:                           # a table that ends inside the band falls to 0 there (rule 4)
+            _warn_outside(text, TableRangeWarning, stacklevel=2, skip_file_prefixes=_SKIP_FRAMES)
+            notes.append(text)
+
     sections: dict = {}
     for d in decls:
         if d.referred == "input" and d.quantity == "current" and d.node.side != "slicer" and _measured(blocks.get(d.owner)):
@@ -407,6 +425,16 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
             record.append({"source_id": d.source_id, "node": d.node.label(), "how": f"referred through the network section "
                            f"{section!r} (its current source to its load) and realized after it, shaped by the blocks downstream"})
             src = NoiseSource.voltage(d.source_id, f_hz=d.level.f_hz, psd_v2_per_hz=d.level.psd)
+            by_node.setdefault(d.node.label(), []).append((d.source_id, src))
+            node_of[d.node.label()] = d.node
+            continue
+        if d.referred == "input" and d.quantity == "current" and d.node == NS.Node(d.owner, "input") and _bends(blocks.get(d.owner)):
+            # the block has a curve: the noise joins at its input, before its response and its curve, as the signal does (rule 1)
+            r = NS.density(d, grid, fs / 2)
+            notes += list(r.warnings)
+            record.append({"source_id": d.source_id, "node": d.node.label(), "how": "realized at the node as a current, before the "
+                           "block's response and its curve", **({"assumed": list(r.warnings)} if r.warnings else {})})
+            src = NoiseSource.current(d.source_id, f_hz=r.f_hz, psd_a2_per_hz=r.psd)
             by_node.setdefault(d.node.label(), []).append((d.source_id, src))
             node_of[d.node.label()] = d.node
             continue
@@ -541,6 +569,14 @@ def place_noise(link: Link, noise, *, n_fft: int = 4096, names: dict | None = No
     new = Link(blocks=blocks, through=tuple(through), aggressors=list(link.aggressors), routes=list(link.routes),
                adapters=dict(link.adapters), feeds=dict(link.feeds), feed_symbols=dict(link.feed_symbols), _said=link._said)
     return PlacedNoise(new, record, tuple(dict.fromkeys(notes)), _fields_set(tx_noise, clocks))
+
+
+def _bends(block) -> bool:
+    """Whether ``block`` runs a curve that is not linear on its output (its ``transfer_curve``, or a stated one)."""
+    if block is None or getattr(block, "bypass", False):
+        return False
+    curves = (*getattr(block, "_curves", ()), getattr(block, "transfer_curve", None))
+    return any(c is not None and not c.is_linear for c in curves)
 
 
 def _measured(block) -> bool:

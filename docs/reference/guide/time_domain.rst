@@ -111,6 +111,12 @@ errors has a binomial interval; a DFE, a sequence detector or a precoder makes b
 (:func:`~linkelf.core.analysis.measure.count_dispersion`). The figures LinkElf reports are counted with their two-sided 99 %
 interval.
 
+A run with few errors, or none, cannot measure how they cluster. A verdict from fewer than 20 error events on a link whose errors
+propagate takes the dispersion of the link itself, where that is larger
+(:func:`~linkelf.core.analysis.measure.verdict_dispersion`): :class:`~linkelf.engines.timedomain.error_propagation.PropagationFloor`
+runs the same link with noise added ahead of its decisions until it errs by the hundreds and measures it there. It costs a few runs of
+60,000 symbols, and nothing on a link whose errors are independent. An error-free pass then needs that many times more symbols.
+
 What sets the accuracy
 ----------------------
 

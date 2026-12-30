@@ -29,7 +29,8 @@ field :func:`~linkelf.core.signal.optical.laser.cw_laser_field` gives on the who
 first.
 
 **Each noise as a number or a spectrum** (:doc:`/guide/laser_noise`). The RIN is a level in dB/Hz, a table
-``(f_hz, dB/Hz)`` (straight in dB against linear frequency, as before), a callable, or a
+``(f_hz, dB/Hz)`` (read as a profile of the same points; from a first point at 0 Hz straight against frequency up to
+the second), a callable, or a
 :class:`~linkelf.core.noise.optical.laser.RinProfile`, the RIN spectrum type: one-sided, straight in dB against log frequency between its
 points, so that a relaxation-oscillation peak given by a few points keeps its shape, with its integrated RIN over a band in closed
 form. A table is held flat beyond its ends inside the run's band, 0 to :math:`f_s/2`, and the block warns when a held part, above

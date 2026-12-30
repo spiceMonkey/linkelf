@@ -180,16 +180,11 @@ Knobs
      - between 0 and half the sample rate
      - The track-and-hold's bandwidth, one pole: one value, or one per interleaved lane, UI k sampled by lane k mod M. None: no pole.
        The statistical walk takes each lane's own pulse and noise. The edge samples do not go through it.
-   * - ``noise``
-     - —
-     - derived
-     - —
-     - The sources it declares, see Noise.
 
 Noise
 -----
 
-It declares timing sources in ``noise``, and realizes them itself in the process view:
+It works its timing sources out from its settings, declares them in its linear view and on its stages, and realizes them itself in the process view:
 
 - ``<name>.rj``: white to :math:`f_b / 2`.
 - ``<name>.dd``: a distribution at plus and minus ``jitter_dd_ui``.
@@ -353,7 +348,7 @@ Example
 >>> r = smp.process(Chunk(np.arange(12.0), 0, tb), smp.init_state(tb, np.random.default_rng(0)))
 >>> r.out.kind, r.out.start, r.out.values.tolist()
 ('samples', 0, [1.0, 5.0, 9.0])
->>> [s.source_id for s in Sampler("smp", tb, phase_samples=1, jitter_rj_ui=0.01, jitter_dd_ui=0.02).noise]
+>>> [s.source_id for s in Sampler("smp", tb, phase_samples=1, jitter_rj_ui=0.01, jitter_dd_ui=0.02).linear([1e9]).noise]
 ['smp.rj', 'smp.dd']
 
 Gallery: :ref:`sphx_glr_auto_examples_td_plot_sampler_dfe.py` shows the functions underneath.

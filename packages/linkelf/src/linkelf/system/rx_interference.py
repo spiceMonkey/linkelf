@@ -103,7 +103,7 @@ from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.analysis import error_ratio as E
 from linkelf.core.analysis import fixture_differences as D
 from linkelf.core.analysis import interference_tolerance as IT
-from linkelf.core.analysis.measure import error_clustering
+from linkelf.core.analysis.measure import error_clustering, error_free_trials, verdict_dispersion
 from linkelf.core.analysis.transition_time import EDGE_REFERENCES, TransitionTimes, pam4_transition_times
 from linkelf.core.noise.devices import injected_noise_flat, injected_noise_highpass
 from linkelf.core.types import NoiseSource, Stimulus
@@ -1295,22 +1295,34 @@ def _spread(errors, span=0) -> float:
 _BIT_EVENT_SPAN = 4
 
 
-def _fec_criterion(p: Profile, decided, sent, confidence):
+def _floored(errors, span, unit, floor) -> float:
+    """The dispersion of a count in the unit ``unit(decided, sent)`` gives (:func:`_spread`), or the link's in that unit where the
+    count holds few events and that is larger (``floor``, a
+    :class:`~linkelf.engines.timedomain.error_propagation.PropagationFloor`)."""
+    hit = np.asarray(errors) != 0
+    if floor is None or not hit.size:
+        return _spread(errors, span)
+    c = error_clustering(hit, np.zeros(hit.shape, dtype=bool), span_ui=span)
+    return verdict_dispersion({"error_clustering": c}, lambda: floor.of(unit, span))
+
+
+def _fec_criterion(p: Profile, decided, sent, confidence, floor=None):
     crit = dict(p.value("error_criterion"))
     bits = E.pam4_bit_errors(decided, sent)
-    groups = IT.fec_symbol_errors(bits, int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS)))
+    per = int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS))
+    groups = IT.fec_symbol_errors(bits, per)
     if groups.size == 0:
         raise ValueError("the run holds no whole FEC symbol: give more n_symbols")
     # errors in bursts prove less than their number: each count's own dispersion widens its bounds
     fec = IT.error_ratio_verdict(int(np.count_nonzero(groups)), int(groups.size), float(crit["limit"]), confidence=confidence,
-                                 dispersion=_spread(groups))
+                                 dispersion=_floored(groups, 0, lambda d, s: IT.fec_symbol_errors(E.pam4_bit_errors(d, s), per), floor))
     out = {"judged_by": "fec_symbol_error_ratio", "fec_symbols": fec}
     src = p.parameters["error_criterion"].source
     checks = [Check("fec_symbol_error_ratio", "max", fec.limit, fec.ratio, fec.limit - fec.ratio, fec.ratio < fec.limit, src,
                     fec.verdict != "not proven")]
     if crit.get("ber_alternative") is not None:
         ber = IT.error_ratio_verdict(int(np.count_nonzero(bits)), int(bits.size), float(crit["ber_alternative"]), confidence=confidence,
-                                     dispersion=_spread(bits, _BIT_EVENT_SPAN))
+                                     dispersion=_floored(bits, _BIT_EVENT_SPAN, E.pam4_bit_errors, floor))
         out["bits"] = ber
     return fec.verdict, checks, out, {"fec_symbols": fec.n}, {"fec_symbols": fec.n_needed}
 
@@ -1421,7 +1433,7 @@ def prbs31q_ber_limit(profile) -> float | None:
     return float(dict(p.value("error_criterion"))["limit"]) / float(pc["fec_divisor"])
 
 
-def _ber_criterion(p: Profile, decided, sent, confidence, estimate=None):
+def _ber_criterion(p: Profile, decided, sent, confidence, estimate=None, floor=None):
     """A PRBS31Q run where the clause sets its own criterion: the bit error ratio against :func:`prbs31q_ber_limit` (the verdict),
     the FEC symbol error ratio of the same decisions reported beside it (informative), the estimate where it is not a pass."""
     crit, pc = dict(p.value("error_criterion")), dict(p.value("prbs31q_criterion"))
@@ -1430,10 +1442,11 @@ def _ber_criterion(p: Profile, decided, sent, confidence, estimate=None):
     if bits.size == 0:
         raise ValueError("the run holds no decided bit: give more n_symbols")
     ber = IT.error_ratio_verdict(int(np.count_nonzero(bits)), int(bits.size), limit, confidence=confidence,
-                                 dispersion=_spread(bits, _BIT_EVENT_SPAN))
-    groups = IT.fec_symbol_errors(bits, int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS)))
+                                 dispersion=_floored(bits, _BIT_EVENT_SPAN, E.pam4_bit_errors, floor))
+    per = int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS))
+    groups = IT.fec_symbol_errors(bits, per)
     fec = (IT.error_ratio_verdict(int(np.count_nonzero(groups)), int(groups.size), float(crit["limit"]), confidence=confidence,
-                                  dispersion=_spread(groups))
+                                  dispersion=_floored(groups, 0, lambda d, s: IT.fec_symbol_errors(E.pam4_bit_errors(d, s), per), floor))
            if groups.size else None)
     src = p.parameters["prbs31q_criterion"].source
     verdict, note = ber.verdict, ""
@@ -1449,7 +1462,7 @@ def _ber_criterion(p: Profile, decided, sent, confidence, estimate=None):
 
 
 def judge_error_criterion(profile, decided, sent, *, stimulus: Stimulus | None = None, pmd: str | None = None,
-                          confidence: float | None = None, estimate=None):
+                          confidence: float | None = None, estimate=None, floor=None):
     """A receiver test run's decided symbols judged by the criterion its pattern takes (:func:`run_criterion`): the one rule of the
     interference, jitter and amplitude tolerance builders.
 
@@ -1482,6 +1495,9 @@ def judge_error_criterion(profile, decided, sent, *, stimulus: Stimulus | None =
     estimate : callable or mapping, optional
         The bit error ratio criterion's estimate where the verdict is not a pass: a mapping, or a function of nothing giving one
         (the builders give the decision variable's, :func:`decision_estimate`).
+    floor : PropagationFloor, optional
+        The link's own dispersion for a count of few error events (:class:`~linkelf.engines.timedomain.error_propagation.PropagationFloor`), taken in the criterion's unit (the bit, the FEC
+        symbol). Default none. Annex 174A takes none: its trial is the test block, which holds whole bursts.
 
     Returns
     -------
@@ -1502,18 +1518,14 @@ def judge_error_criterion(profile, decided, sent, *, stimulus: Stimulus | None =
     if kind == "annex_174a":
         return _annex_174a(p, decided, sent, pmd, conf)
     if kind == "bit_error_ratio":
-        return _ber_criterion(p, decided, sent, conf, estimate)
-    return _fec_criterion(p, decided, sent, conf)
+        return _ber_criterion(p, decided, sent, conf, estimate, floor)
+    return _fec_criterion(p, decided, sent, conf, floor)
 
 
-def _n_needed(limit: float, confidence: float) -> int:
-    return int(math.floor(math.log(1.0 - confidence) / math.log1p(-float(limit)))) + 1
-
-
-def symbols_needed(profile, stimulus: Stimulus | None = None, *, confidence: float | None = None) -> int | None:
+def symbols_needed(profile, stimulus: Stimulus | None = None, *, confidence: float | None = None, floor=None) -> int | None:
     """The PAM4 symbols an error-free run must count to prove a pass of the criterion its pattern takes (:func:`run_criterion`):
     the bit error ratio's bits over two, or the FEC symbols times five (ten bits each); None for Annex 174A (a proven
-    pass is out of reach).
+    pass is out of reach). ``floor``: the link's dispersion (:func:`judge_error_criterion`), which scales them.
 
     Examples
     --------
@@ -1526,9 +1538,12 @@ def symbols_needed(profile, stimulus: Stimulus | None = None, *, confidence: flo
     if kind == "annex_174a":
         return None
     if kind == "bit_error_ratio":
-        return (_n_needed(prbs31q_ber_limit(p), conf) + 1) // 2
+        spread = 1.0 if floor is None else floor.of(E.pam4_bit_errors, _BIT_EVENT_SPAN)
+        return (error_free_trials(prbs31q_ber_limit(p), conf, spread) + 1) // 2
     crit = dict(p.value("error_criterion"))
-    return _n_needed(float(crit["limit"]), conf) * int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS)) // 2
+    per = int(crit.get("bits_per_symbol", IT.FEC_SYMBOL_BITS))
+    spread = 1.0 if floor is None else floor.of(lambda d, s: IT.fec_symbol_errors(E.pam4_bit_errors(d, s), per))
+    return error_free_trials(float(crit["limit"]), conf, spread) * per // 2
 
 
 def decision_estimate(result, conf: ConfiguredLink, sent) -> dict:
@@ -1648,6 +1663,7 @@ def run_interference_tolerance(calibration: NoiseCalibration, *, receiver: Link 
         A run whose decisions hold no whole FEC symbol or test block.
     """
     from linkelf.engines.timedomain.engine import TimeDomainEngine
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
 
     p = _profile(calibration.profile)
     if precoding and str(p.value("precoding")) != "requested by the receiver":
@@ -1674,7 +1690,8 @@ def run_interference_tolerance(calibration: NoiseCalibration, *, receiver: Link 
     decided = np.asarray(dec)[first + delay - dec_start: last + delay - dec_start]
     sent = sym[first:last]
     verdict, crit_checks, criterion, held, needed = judge_error_criterion(       # the criterion the pattern takes
-        p, decided, sent, stimulus=stimulus, pmd=pmd, confidence=conf_level, estimate=lambda: decision_estimate(res, conf, sent))
+        p, decided, sent, stimulus=stimulus, pmd=pmd, confidence=conf_level, estimate=lambda: decision_estimate(res, conf, sent),
+        floor=PropagationFloor(conf, stimulus, engine=engine, mode="open_loop", seed=seed))
     ch = calibration.channel
     checks = [Check("test_channel_il_db", "range", ch.case.il_max_db if ch.case.il_max_db is not None else ch.case.il_min_db, ch.il_db,
                     ch.check.margin_db, ch.check.passed, p.parameters["tests"].source)]

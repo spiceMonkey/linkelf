@@ -42,6 +42,7 @@ from linkelf.blocks import (DecisionFeedback, LaserDriver, Link, MultimodeFiber,
 from linkelf.blocks.linear import AcCoupling, SlowCorner
 from linkelf.blocks.network import network_norton, series_l, series_r, shunt_c
 from linkelf.blocks.optical import VcselNoiseDoubleCountWarning
+from linkelf.core.constants import ELEMENTARY_CHARGE_C
 from linkelf.core.noise.devices import front_end_noise
 from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.operators.filters import Zpk
@@ -66,7 +67,7 @@ from linkelf.system.receiver_power import decision_power
 
 __all__: list[str] = []
 
-_Q_C = 1.602176634e-19
+_Q_C = ELEMENTARY_CHARGE_C
 _AC_OHM = 100.0
 #: the input capacitances and the stages' gains a TIA is searched over
 _TIA_C_IN = tuple(np.geomspace(10e-15, 160e-15, 13))

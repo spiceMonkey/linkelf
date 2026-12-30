@@ -44,6 +44,7 @@ class ConvolutionFIR(Block):
     _plan: object = field(init=False, repr=False)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.taps = np.asarray(self.taps, dtype=float).ravel()
         self._plan = overlap_save_plan(self.taps, self.block_len or max(1024, self.taps.size))
 
@@ -113,6 +114,7 @@ class RationalFilter(Block):
     sos: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
+        self._refuse_noise()
         stages = [self.zpk] if isinstance(self.zpk, Zpk) else list(self.zpk)
         self.zpk = tuple(stages)
         fs = 1 / self.timebase.dt_s
@@ -215,6 +217,7 @@ class SlowCorner(Block):
     KNOBS = (Knob("coupling", "value"),)
 
     def __post_init__(self):
+        self._refuse_noise()
         c = self.coupling
         if not (c.c_f > 0 and c.z_d_ohm > 0):
             raise ValueError(f"{self.name}: AC coupling needs a capacitor and a load, not {c}")
@@ -254,6 +257,9 @@ class SampleDelay(Block):
     views = frozenset({"linear", "process"})
     noise_dependent = False
     KNOBS = (Knob("n", "index", "entries"),)
+
+    def __post_init__(self):
+        self._refuse_noise()
 
     @property
     def input_kinds(self):

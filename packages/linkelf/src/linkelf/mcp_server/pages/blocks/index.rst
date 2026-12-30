@@ -232,12 +232,39 @@ no two-port view, and end the section. See :doc:`networks`.
 Transfer curves
 ------------------------------
 
-Every analog block supplies a transfer curve (:class:`~linkelf.blocks.stages.TransferCurve`): the identity unless a characterized curve
+Every analog block supplies a transfer curve (:class:`~linkelf.blocks.stages.TransferCurve`), but the pieces of a network section, which
+are linear by construction: the identity unless a characterized curve
 replaces it (:meth:`Block.with_curve <linkelf.blocks.base.Block.with_curve>`), while an optical block holds its device's own curve, a
 modulator's transmission or a photodetector's square law. In the transmit DSP, the level table, the memoryless DPD and the DPD FFE
 shape the symbols before the DAC. The statistical engine walks a link's pulse while every curve is linear and
 refuses it otherwise, naming the curved blocks and the time-domain engine, which runs each block's filter and then its curve
 (:doc:`/guide/time_domain`). What a block leaves out of its device's behaviour, its page says under "Not modelled".
+
+What holds on every block
+-------------------------
+
+Ten conventions, each checked on every block it reaches:
+
+- **A noise joins where it is stated.** An input-referred noise joins before the block's response and its curve, an output-referred one
+  after both.
+- **A block's field** ``noise`` **is what the user gives, at its output.** What a block works out itself (a transmitter's, a sampler's, a
+  VGA's, a converter's) is in its linear view and its stages. A block that realizes none refuses one when it is built: declare it to
+  :func:`~linkelf.system.config.configure`, or put a :doc:`NoiseAdder <noise_adder>` after the block.
+- **A table is read by its kind.** A phase noise, a laser's RIN or another table in dB is straight in dB against log frequency; a
+  response with a phase is read in magnitude and phase; an electro-absorption modulator's curve is straight in dB against its voltage,
+  other device curves are smooth and monotone; a declared density in V²/Hz or A²/Hz is straight between its points.
+- **Beyond a table's ends its end value is held**, and a :class:`~linkelf.warn.TableRangeWarning` says so where that part matters. Two
+  are read otherwise: a declared noise's table falls to 0 above its last point, and the same warning says when that matters; a
+  transfer curve given by its points goes on straight at its end slope (:class:`~linkelf.core.operators.transfer_curves.CurvePoints`).
+- **A view's note on compression is written from the curve the block holds.**
+- **A measured network is** ``sparams=`` **and a modulator's electro-optic response** ``eo_s21=``. A port's ``path=`` is the old name of
+  ``sparams=`` and still works.
+- **A response runs by the bilinear transform**, and each page gives what that costs. A TIA with no filter after it can take
+  ``discretization="matched"``, which keeps one pole's noise.
+- **What a noiseless pass takes away is what a block's stages declare**, a noise, a jitter, or the interference of a reflection's copies.
+- **Every analog block has a transfer curve**, the identity where it is linear, but the pieces of a network section.
+- **A physical constant has one home**, :mod:`linkelf.core.constants`; a TIA's sampled transfer is ``z_t_sampled``, its circuit's analog
+  one ``z_t``.
 
 Reading a page
 --------------

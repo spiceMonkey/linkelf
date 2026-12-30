@@ -490,14 +490,17 @@ def _known(at: ConfiguredLink) -> ConfiguredLink:
 
 def _time_domain(conf, settings, search, der_target, engine, stimulus, n_symbols, settle_ui, seed, propagation=False) -> SystemResult:
     from linkelf.blocks.base import Probe
-    from linkelf.core.analysis.measure import binomial_interval, clustered_interval, count_dispersion
+    from linkelf.core.analysis.measure import binomial_interval, clustered_interval, verdict_dispersion
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
 
     at = _at(conf, settings)
     r = engine.run(at, stimulus, int(n_symbols) + int(settle_ui), mode="closed_loop", seed=int(seed), skip_ui=int(settle_ui),
                    record=("dfe", CDR, Probe("sampler", "timing")))
     e = r.values["errors"]
     errors, n = int(e.symbol_errors), int(e.n_symbols)
-    spread = count_dispersion(r.values)                         # a DFE's bursts prove less than their number
+    # a DFE's bursts prove less than their number; from few of them the link's own dispersion is taken
+    spread = verdict_dispersion(r.values, PropagationFloor(at, stimulus, engine=engine, mode="closed_loop", seed=int(seed),
+                                                           skip_ui=int(settle_ui)))
     lo, hi = clustered_interval(errors, n, spread, 0.99)
     verdict = error_ratio_verdict(errors, n, der_target, confidence=0.99, dispersion=spread)
     first, phase = r.values["outputs"].get(CDR, (0, np.zeros(0)))

@@ -2776,7 +2776,7 @@ def _count_span(p: Profile, n_ui: int) -> dict:
 
 
 def _count(conf: ConfiguredLink, settings: Mapping, target: float, n_symbols: int, *, seed: int, loop: bool,
-           stimulus: Stimulus | None = None, record=(), settle_ui: int | None = None) -> tuple:
+           stimulus: Stimulus | None = None, record=(), settle_ui: int | None = None, verdict: bool = False) -> tuple:
     """A time-domain count (:func:`~linkelf.system._designs.nrz_optical_reference._count`) that also waits for the link's reflections:
     by default after the training and 20,000 UI, or after the longest round trip, the AC coupling's settling and
     20,000 UI (:func:`_reflection_settle_ui`), the later; with no reflection, the shared count's as before. A ``settle_ui`` given
@@ -2792,7 +2792,8 @@ def _count(conf: ConfiguredLink, settings: Mapping, target: float, n_symbols: in
             warnings.warn(f"settle_ui {int(settle_ui)} is shorter than the reflections' wait, {wait} UI (their longest round trip, the "
                           "AC coupling's settling and 20,000 UI): the count holds UIs before every copy has arrived and settled",
                           LinkElfWarning, stacklevel=2)
-    return _shared_count(conf, settings, target, n_symbols, seed=seed, loop=loop, stimulus=stimulus, record=record, settle_ui=settle_ui)
+    return _shared_count(conf, settings, target, n_symbols, seed=seed, loop=loop, stimulus=stimulus, record=record, settle_ui=settle_ui,
+                         verdict=verdict)
 
 
 def _plants(link: Link) -> list[str]:
@@ -3027,7 +3028,7 @@ def _counted_run(conf, p, settings, search, stimulus, n_symbols, seed, settle_ui
     plain = _plain(settings)
     at = _at(conf, plain)
     c, r, settle = _count(conf, plain, target, n_symbols, seed=seed, loop=True, stimulus=stimulus,
-                          record=("dfe", CDR, Probe("sampler", "timing")), settle_ui=settle_ui)
+                          record=("dfe", CDR, Probe("sampler", "timing")), settle_ui=settle_ui, verdict=True)
     timing = _timing(r, settle)
     x, sent = C.slicer_samples(r, settle)
     margin = C.slicer_margin(x, sent, plain["dfe.levels_v"], plain.get("dfe.thresholds_v"))
@@ -3152,13 +3153,14 @@ def stepped(conf: ConfiguredLink, settings: Mapping, x_db: float, *, at_ui: int 
 
 
 def count_lowered(conf: ConfiguredLink, settings: Mapping, profile: Profile, x_db: float, n_symbols: int, *, seed: int = 1,
-                  stimulus: Stimulus | None = None, record=(), lanes=None, at_ui: int | None = None) -> tuple:
+                  stimulus: Stimulus | None = None, record=(), lanes=None, at_ui: int | None = None,
+                  verdict: bool = False) -> tuple:
     """A count with the received power moved by ``x_db`` dB: where it is lowered and the loop runs live, the
     loop pulls in at the design power and the power steps down within the run (:func:`stepped`, at ``at_ui``, default
     :func:`step_ui`), the count after the step's wait; else the link at that power from the start (:func:`_at_power`), as before.
     ``lanes``: the lanes moved (:func:`stepped`); given, a power moved from the start is each lane's own (:func:`_at_lane_power`).
-    The loop keeps the coefficients ``settings`` give (the design's; nothing here measures its detector again). Returns
-    ``(Count, result, settle_ui, step_ui)``, ``step_ui`` None where the power did not step.
+    The loop keeps the coefficients ``settings`` give (the design's; nothing here measures its detector again). ``verdict``: a count
+    of few error events takes the link's own dispersion. Returns ``(Count, result, settle_ui, step_ui)``, ``step_ui`` None where the power did not step.
 
     Raises
     ------
@@ -3171,7 +3173,8 @@ def count_lowered(conf: ConfiguredLink, settings: Mapping, profile: Profile, x_d
     target = _num(profile, "DER_0")
     if float(x_db) < 0.0 and _live(conf):
         c, s, settle, at = stepped(conf, settings, x_db, lanes=lanes, at_ui=at_ui)
-        cnt, r, used = _count(c, s, target, n_symbols, seed=seed, loop=True, stimulus=stim, record=record, settle_ui=settle)
+        cnt, r, used = _count(c, s, target, n_symbols, seed=seed, loop=True, stimulus=stim, record=record, settle_ui=settle,
+                              verdict=verdict)
         view = loop_report(r)
         if not _locked_before(view, at):
             raise ValueError(f"{profile.name}: the clock recovery locked at UI {int(view['lock']['lock_ui'])}, not before the power "
@@ -3180,7 +3183,7 @@ def count_lowered(conf: ConfiguredLink, settings: Mapping, profile: Profile, x_d
                              "design power showed)")
         return cnt, r, used, at
     c, s = _at_power(conf, settings, x_db) if lanes is None else _at_lane_power(conf, settings, x_db, lanes)
-    cnt, r, used = _count(c, s, target, n_symbols, seed=seed, loop=True, stimulus=stim, record=record)
+    cnt, r, used = _count(c, s, target, n_symbols, seed=seed, loop=True, stimulus=stim, record=record, verdict=verdict)
     return cnt, r, used, None
 
 
@@ -3527,10 +3530,10 @@ def stressed_receiver_test(profile: Profile, signal, settings: Mapping, *, sj_hz
 
 
 def srs_count(conf: ConfiguredLink, settings: Mapping, profile: Profile, x_db: float, n_symbols: int, *, seed: int = 1,
-              record=()) -> tuple:
+              record=(), verdict: bool = False) -> tuple:
     """A count of the stressed receiver test with the victim's received OMA moved by ``x_db`` from the SRS limit, the neighbours
     held at the aggressor OMA (:func:`count_lowered` on the victim's lane alone). Returns ``(Count, result, settle_ui, step_ui)``."""
-    return count_lowered(conf, settings, profile, x_db, n_symbols, seed=seed, record=record, lanes=("",))
+    return count_lowered(conf, settings, profile, x_db, n_symbols, seed=seed, record=record, lanes=("",), verdict=verdict)
 
 
 def _at_limit_counts(count, goal: float, n0: int, cap: int) -> dict:
@@ -3569,8 +3572,8 @@ def sensitivity_verdict(conf: ConfiguredLink, settings: Mapping, profile: Profil
     tp3 = float(mrm_cpo_nrz_power_budget(profile, reflections=_reflects(conf.link))["tp3_oma_dbm"])
     x = limit - tp3
     goal = _num(profile, "DER_0")
-    v = _at_limit_counts(lambda n: count_lowered(conf, _plain(settings), profile, x, n, record=(Probe("sampler", "timing"),)), goal,
-                         start_n, C.VERDICT_CAP_BITS if cap_n is None else cap_n)
+    v = _at_limit_counts(lambda n: count_lowered(conf, _plain(settings), profile, x, n, record=(Probe("sampler", "timing"),),
+                                                 verdict=True), goal, start_n, C.VERDICT_CAP_BITS if cap_n is None else cap_n)
     return {**v, "limit_dbm": limit, "limit_rule": row["expression"] + " dBm OMA at TP3 (the OCI's Table 2-3)", "tdec_db": float(tdec_db),
             "x_db": x, "tp3_oma_dbm": tp3}
 
@@ -3633,8 +3636,8 @@ def stressed_sensitivity(conf: ConfiguredLink, settings: Mapping, profile: Profi
     x = s["x_db"]
     lo, hi = s["x_interval_db"]
     srs = limit + x
-    v = _at_limit_counts(lambda n: srs_count(conf, _plain(settings), profile, 0.0, n, record=(Probe("sampler", "timing"),)), goal,
-                         verdict_n, C.VERDICT_CAP_BITS if verdict_cap_n is None else verdict_cap_n)
+    v = _at_limit_counts(lambda n: srs_count(conf, _plain(settings), profile, 0.0, n, record=(Probe("sampler", "timing"),),
+                                             verdict=True), goal, verdict_n, C.VERDICT_CAP_BITS if verdict_cap_n is None else verdict_cap_n)
     return {"srs_oma_dbm": srs, "srs_oma_interval_dbm": (limit + lo, limit + hi), "limit_dbm": limit, "verdict": v["verdict"],
             "met": v["verdict"] == "met", "at_limit": v, "margin_db": limit - srs, "margin_interval_db": (-hi, -lo),
             "aggressor_oma_dbm": float(oci.value("srs_aggressor_oma_dbm")), "trials": s["trials"], "loops": seen,

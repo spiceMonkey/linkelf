@@ -204,13 +204,9 @@ _READING_SECOND = (("rx_mean_dbm", "the average received power at the photodiode
                    ("eye_open_ui", "the eye's opening in time at the slicer, UI"))
 
 
-def _reading_figures(lead: list, second: list, notes: list, v: dict, target, verdict, profile):
-    """The figures of a lane judged by its own reading, added to ``lead``, ``second`` and ``notes``; its verdict: the run's, or, where the
-    run's is its count's alone, the reading's by the rule the design's builder gives (``verdict_of``), but for a count that proves a
-    fail."""
-    from linkelf.system._designs import builder_of
-
-    rule = getattr(builder_of(profile), "verdict_of", None)
+def _reading_figures(lead: list, second: list, notes: list, v: dict, target, verdict) -> None:
+    """The figures of a lane judged by its own reading, added to ``lead``, ``second`` and ``notes``, with what its run's verdict
+    rests on."""
     r = v["reading"]
     lead += [figure(k, r[k], w) for k, w in _READING_LEAD]
     lead += [figure("target", target, "the target bit error ratio, DER_0 (the profile's)"),
@@ -223,14 +219,7 @@ def _reading_figures(lead: list, second: list, notes: list, v: dict, target, ver
     for i, c in enumerate(v.get("checks") or ()):
         second.append(figure(f"check_{i + 1}", {k: plain(c[k]) for k in ("reading", "ber", "interval", "errors", "n_bits", "x_db", "agrees")},
                              f"errors counted at less light, where the reading gives {c['reading']:g}: whether the count bears it out"))
-    basis = v.get("verdict_basis")
-    if rule is not None:
-        counted, basis = verdict, "the reading, bit by bit, at the lane's own received power"
-        verdict = "fail" if counted == "fail" else rule(float(r["margin_db"]))
-        notes.append(f"the package's result.verdict is its count's alone, {counted!r}: {v['statement']}, and no count of this length reaches "
-                     f"{target:g}")
-    notes.append(f"the verdict against the target: {verdict} ({basis}); within 0.2 dB of nothing it is not proven")
-    return verdict
+    notes.append(f"the verdict against the target: {verdict} ({v['verdict_basis']}); within 0.2 dB of nothing it is not proven")
 
 
 def _limited(f: dict, checks) -> dict:
@@ -269,7 +258,7 @@ def _found_figures(lead: list, second: list, notes: list, v: dict, plan: dict, w
     lead.append(figure("margin_db", _first(margins), f"the slicer margin at the target error ratio there, simulated by {eng}"))
 
 
-def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, standing=None) -> dict:
+def result_view(result, plan: dict, *, link=None, walk_ber=None, standing=None) -> dict:
     """A run's result in the terms its field reads: ``lead`` (the figures read first), ``second`` (those read after),
     ``verdict``, ``target``, ``ctle`` (:func:`ctle_view` of the link at the run's settings) and ``notes``. A design leads with its bit
     error ratio against its target; an optical design, which runs in the time domain, with its count (errors, bits,
@@ -287,8 +276,6 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
         The job's plan (:func:`~linkelf.mcp_server.analyses.plan`).
     link : Link, optional
         The link the run took, for its CTLE when the result holds no link at its settings.
-    profile : Profile, optional
-        The run's profile.
     walk_ber : float, optional
         The walk's bit error ratio of a linear link (:func:`~linkelf.system.link_analysis.walk_ber`), where the run
         gave one.
@@ -303,7 +290,7 @@ def result_view(result, plan: dict, *, link=None, profile=None, walk_ber=None, s
     optical = kind in ("nrz_optical", "pluggable", "mrm")
     powers = _MRM_POWER if kind == "mrm" else _OPTICAL_POWER
     if a == "ber" and isinstance(v.get("reading"), dict):
-        verdict = _reading_figures(lead, second, notes, v, target, verdict, profile)
+        _reading_figures(lead, second, notes, v, target, verdict)
     elif a in ("ber", "sensitivity") and e == "time_domain":
         errors = v.get("errors")
         if errors is not None and "bit_errors" not in v:                  # run_system's count

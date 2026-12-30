@@ -205,7 +205,8 @@ Its laser's RIN and phase noise, declared in its :class:`~linkelf.blocks.stages.
 :class:`~linkelf.blocks.optical.OpticalNoise` and realized by its code, as a :doc:`CwLaser <cw_laser>`'s: each a number or a
 spectrum, and the same three warnings: a RIN table or a profile's table held beyond its points where that
 part gives more than a tenth, and a profile's frequency noise left out below the lowest frequency drawn where it gives more than a
-tenth of the phase's change over the line's coherence delay.
+tenth of the phase's change over the line's coherence delay. A drive that, with the bias, is outside the curve's voltages for more
+than a tenth of a run is said too, once (:class:`~linkelf.warn.TableRangeWarning`): the transmission is held at the curve's end there.
 
 Engine views
 ------------

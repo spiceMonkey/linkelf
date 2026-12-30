@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 
 from dataclasses import dataclass, field
 
@@ -14,7 +15,7 @@ from linkelf.blocks.base import Block, Knob, ProcessResult
 from linkelf.blocks.linear import ConvolutionFIR, RationalFilter
 from linkelf.blocks.stages import Filter, Source, TransferCurve
 from linkelf.core.noise.optical.laser import _check_laser_profile, _check_rin
-from linkelf.core.noise.phase_noise import PhaseNoiseProfile
+from linkelf.core.noise.phase_noise import SHARE_REPORTED, PhaseNoiseProfile
 from linkelf.core.noise.streams import _MR_LOWEST
 from linkelf.core.signal.optical.laser import cw_laser_new, cw_laser_read
 from linkelf.core.signal.optical.modulators import ea_curve_at_corner, electro_absorption_phase, electro_absorption_transmission
@@ -23,8 +24,12 @@ from linkelf.core.types import Chunk, Response, SettingUpdate, TimeBase
 from linkelf.blocks.optical.electrodes import LumpedElectrode
 from linkelf.blocks.optical.common import (OpticalNoise, _FIELD_UNIT, _OpticalPower, _PowerReport, _check_grid, _electrical_filter,
                                            _electrical_run, _electrical_stage, _filtered, _pole)
+from linkelf.warn import TableRangeWarning
 
 __all__ = ["CwLaser", "Eml"]
+
+#: the samples of a drive an EML reads before it says that the drive leaves its curve: fewer are a start, not a run
+_BEYOND_SAMPLES = 1024
 
 
 def _polarizations(value) -> int:
@@ -287,6 +292,9 @@ class Eml(_OpticalPower, Block):
 
     Warns
     -----
+    TableRangeWarning
+        Once in a run whose drive, the bias included, is outside a tabulated curve's voltages for more than a tenth of its samples: the
+        transmission is held at the curve's end there (:class:`~linkelf.warn.TableRangeWarning`).
     RinTableRangeWarning
         When a run starts it, its laser's RIN table held flat beyond its ends where that part holds more than a tenth of the RIN's
         variance, as :class:`CwLaser` warns (:class:`~linkelf.core.noise.optical.laser.RinTableRangeWarning`).
@@ -474,7 +482,22 @@ class Eml(_OpticalPower, Block):
         laser = cw_laser_new(1 / timebase.dt_s, dbm_to_w(self.power_dbm), rng, linewidth_hz=self.linewidth_hz,
                              rin_db_per_hz=self.rin_db_per_hz, phase0_rad=self.phase0_rad, n_fft=_N_FFT, phase_noise=self.phase_noise,
                              f_min_hz=self.phase_noise_f_min_hz, name=self.name)
-        return {"laser": laser, "electrode": None, "optical": None}
+        return {"laser": laser, "electrode": None, "optical": None, "beyond": (0, 0)}
+
+    def _count_beyond(self, v, seen: tuple) -> tuple:
+        """``(samples beyond the curve's voltages, samples)`` with ``v``'s added, and the run's one warning when they pass a tenth
+        (rule 4); a callable curve has no ends."""
+        if callable(self.curve) or seen is None:
+            return seen
+        lo, hi = float(self.curve[0][0]), float(self.curve[0][-1])
+        x = v + self.bias_v
+        out, n = seen[0] + int(np.count_nonzero((x < lo) | (x > hi))), seen[1] + x.size
+        if out <= SHARE_REPORTED * n or n < _BEYOND_SAMPLES:
+            return out, n
+        warnings.warn(f"{self.name}: its drive, the bias included, is outside its curve's voltages ({lo:g} to {hi:g} V) for more than a "
+                      "tenth of the run, and the transmission is held at the curve's end there; give a curve that covers the bias and "
+                      "the drive's swing", TableRangeWarning, stacklevel=2)
+        return None                                               # said: once per run
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
         if chunk.kind != "waveform":
@@ -482,6 +505,7 @@ class Eml(_OpticalPower, Block):
         state = dict(state)
         laser, state["laser"] = cw_laser_read(state["laser"], chunk.n)
         v, state["electrode"] = _electrical_run(self.electrode, np.asarray(chunk.values, dtype=float), state["electrode"])
+        state["beyond"] = self._count_beyond(v, state["beyond"])
         e = _components(laser * self.transmission(v), _polarizations(self.polarizations))
         e, state["optical"] = _filtered(self.optical, e, state["optical"])
         return ProcessResult(out=Chunk(e, chunk.start, self.timebase, "field", _FIELD_UNIT, carrier_hz=self.carrier_hz),

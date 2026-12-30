@@ -26,4 +26,5 @@ linkelf.core.noise.declarations
    refer
    slicer_rms
    to_noise_source
+   noise_table_note
    NoiseDeclarationWarning

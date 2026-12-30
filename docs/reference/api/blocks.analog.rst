@@ -29,6 +29,8 @@ Constants
 
 .. autodata:: CTLE_DISCRETIZATIONS
 
+.. autodata:: TIA_DISCRETIZATIONS
+
 Methods
 -------
 
@@ -49,6 +51,7 @@ Methods
    Tia.from_response
    Tia.from_shunt_feedback
    Tia.z_t
+   Tia.z_t_sampled
    Tia.with_circuit
    Tia.figures
    Tia.from_network

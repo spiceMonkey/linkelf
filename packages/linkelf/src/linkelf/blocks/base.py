@@ -311,8 +311,42 @@ class Block:
 
     def quiet(self) -> Self:
         """The same block with the noise its own code draws switched off, for a noiseless time-domain pass (a design's small-signal
-        pulse, its levels). This block draws none, so it is itself."""
+        pulse, its levels). This block draws none, so it is itself.
+
+        What it takes away is read from the block's stages, what they declare as noise, jitter or interference
+        (:class:`~linkelf.blocks.stages.Source`): after it they declare none of the three (rule 8). Three declarations
+        stay, none a draw of the block's own code: a converter's rounding, which the samples themselves decide; a TIA's noise, which
+        ``configure`` places on a :class:`~linkelf.blocks.noise.NoiseAdder`; and that adder's, bypassed by its own ``quiet``."""
         return self
+
+    def _refuse_noise(self) -> None:
+        """Refuse sources in ``noise``: for a block whose code draws none and declares none (rule 2: a block's
+        field ``noise`` holds sources the user gives at its output, and a block that takes none says so when it is built)."""
+        held = getattr(self, "noise", ())
+        if held:
+            raise ValueError(f"{self.name}: a {type(self).__name__} realizes no noise, and it was given "
+                             f"{', '.join(str(getattr(s, 'source_id', s)) for s in held)}: declare the noise to configure(link, ..., "
+                             "noise=...), or give it to a NoiseAdder after the block")
+
+    def curve_words(self) -> str:
+        """What the block's output does to a large signal, in words, from the curve it holds (rule 5): the note of a
+        linear view, which is the small signal's, says it with these and never with a fixed text.
+
+        Examples
+        --------
+        >>> from linkelf.blocks import FIRBlock
+        >>> from linkelf.blocks.stages import TransferCurve
+        >>> from linkelf.core.types import TimeBase
+        >>> b = FIRBlock("fir", [1.0], TimeBase(ui_s=1 / 53.125e9, samples_per_ui=4))
+        >>> b.curve_words()
+        'no compression modelled'
+        >>> b.with_curve(TransferCurve.saturation(output_swing_v=0.35, source="design")).curve_words()
+        'the small-signal response; its characterized curve acts on the waveform (design)'
+        """
+        curve = self.transfer_curve
+        if curve is None or curve.is_linear:
+            return "no compression modelled"
+        return f"the small-signal response; its {curve.form} curve acts on the waveform" + (f" ({curve.source})" if curve.source else "")
 
     # the path through the block
     def no_through(self) -> str:

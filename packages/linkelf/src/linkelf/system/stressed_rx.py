@@ -93,7 +93,7 @@ from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.blocks.tx_dsp import TxPrecoder
 from linkelf.core.analysis import error_ratio as E
 from linkelf.core.analysis.jtol import ser_verdict
-from linkelf.core.analysis.measure import count_dispersion
+from linkelf.core.analysis.measure import verdict_dispersion
 from linkelf.core.analysis.optical import signal_checks as S
 from linkelf.core.analysis.optical import tdecq as T
 from linkelf.core.noise.jitter import PeriodicJitter
@@ -1269,11 +1269,9 @@ def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 
     errors in bursts (a DFE's) make the plain interval too narrow, and with a dispersion above 1 it is widened
     (:func:`~linkelf.core.analysis.measure.clustered_interval`), so a count near the target is proven later. The dispersion is of
     the symbol errors, taken for the bits. The stressed receiver test of IEEE Std 802.3-2022 121.1.1 states its BER for errors
-    random enough. A check proven from fewer than about 20 error events, or from none, is in effect binomial and not
-    conservative where errors propagate: the run's dispersion needs events to measure and the bits needed are
-    not scaled by any; with the true BER at the target and bursts of 2 errors on average an error-free run of the bits needed
-    occurs with probability 0.10 (0.25 with bursts of 3.3) against the nominal 0.01
-    (:func:`~linkelf.core.analysis.measure.clustered_interval`'s notes).
+    random enough. A run of fewer than about 20 error events does not measure the dispersion of a receiver that propagates errors:
+    the tests give the link's own there (:func:`~linkelf.core.analysis.measure.verdict_dispersion`). The bits
+    needed are scaled by the dispersion given.
 
     Returns
     -------
@@ -1289,6 +1287,8 @@ def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 
     (True, True)
     >>> ber_check(8, 10_000, 2.4e-4)[0].proven, ber_check(8, 10_000, 2.4e-4, dispersion=3.0)[0].proven          # bursts of three
     (True, False)
+    >>> ber_check(0, 30_000, 2.4e-4, dispersion=2.0)[0].proven, ber_check(0, 30_000, 2.4e-4, dispersion=2.0)[1]
+    (False, 38372)
     """
     k, n, t = int(bit_errors), int(bits), float(target)
     if n < 1 or k < 0 or k > n:
@@ -1301,7 +1301,7 @@ def ber_check(bit_errors: int, bits: int, target: float, *, confidence: float = 
     measured = k / n
     said = ser_verdict(k, n, t, alpha, dispersion=dispersion)
     passed = measured < t
-    need = int(math.ceil(math.log(alpha) / math.log1p(-t)))
+    need = int(math.ceil(max(float(dispersion), 1.0) * math.log(alpha) / math.log1p(-t)))
     return Check("ber", "max", t, measured, t - measured, passed, source, said == ("pass" if passed else "fail")), need
 
 
@@ -1608,6 +1608,8 @@ def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_s
     the values the runs give, the configured links, the first run's provenance and the runs' warnings."""
     family = str(p.value("family"))
     conf_level = float(p.value("confidence"))
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
+
     links, verdicts, values_lane, decided_all, sent_all, prov, warnings = {}, {}, [], [], [], None, []
     for i, link in enumerate(lane_links):
         conf = configure(link, *tx_profiles)
@@ -1623,8 +1625,9 @@ def _run_lanes(p: Profile, lane_links: Sequence[Link], *, er_args, stimulus, n_s
         links[f"lane{i}"] = conf
         if family == "ber":
             bits = int(res.values["errors"].n_bits)
+            floor = PropagationFloor(conf, stimulus, engine=engine, mode=run_mode, seed=seed + i, skip_ui=skip_ui)
             chk, need = ber_check(int(res.values["errors"].bit_errors), bits, float(p.value("ber_target")), confidence=conf_level,
-                                  source=p.parameters["ber_target"].source, dispersion=count_dispersion(res.values))
+                                  source=p.parameters["ber_target"].source, dispersion=verdict_dispersion(res.values, floor))
             verdicts[f"lane{i}"] = ("fail" if not chk.passed else "pass") if chk.proven else "not proven"
             values_lane.append({"ber": float(res.values["ber"]), "ber_check": chk, "held": bits, "needed": need})
     out = {"decided": decided_all, "sent": sent_all}

@@ -146,6 +146,7 @@ from typing import Callable, NamedTuple
 
 import numpy as np
 
+from linkelf.core import constants
 from linkelf.core.noise.jitter import PeriodicJitter
 from linkelf.core.noise.phase_noise import PhaseNoiseProfile
 from linkelf.core.noise.supply import Rail, SupplyCoupling, SupplyNoise
@@ -156,7 +157,7 @@ __all__ = ["BOLTZMANN", "HOLDS", "BANG_BANG_CORRELATION_LIMIT", "BANG_BANG_PEAKI
            "pll_noise", "bang_bang_gain", "sigma_delta_ntf_power"]
 
 #: Boltzmann's constant, J/K (exact since the 2019 SI)
-BOLTZMANN = 1.380649e-23
+BOLTZMANN = constants.BOLTZMANN_J_PER_K
 #: how a digital loop's word reaches its oscillator: a zero-order hold, or the lecture's pure gain T
 HOLDS = ("zoh", "gain")
 #: the lag-1 correlation of a bang-bang detector's input jitter above which :func:`pll_noise` warns that the detector's

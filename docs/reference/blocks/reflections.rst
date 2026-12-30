@@ -137,6 +137,10 @@ Noise
 None declared: the MPI comes out of the field model, from the laser's phase noise. A random phase is
 a draw per run from the block's generator, which the engine spawns from the run's seed.
 
+The copies are declared as what they are, an interference: the block's first stage is a ``Source`` of ``what="interference"`` that names
+the pairs applied, and :meth:`~linkelf.blocks.base.Block.quiet` takes the copies away with the noises and jitters, so a noiseless
+pass holds none of the three.
+
 Engine views
 ------------
 

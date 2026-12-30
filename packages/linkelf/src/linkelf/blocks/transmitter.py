@@ -246,7 +246,7 @@ class TxDac(Block):
     input_kinds = frozenset({"samples"})
     output_kind = "samples"
     through_observables = {"dac_clipped": 0}
-    noise: tuple = field(init=False)
+    _noise: tuple = field(init=False, repr=False)
     quantizer: object = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -256,7 +256,7 @@ class TxDac(Block):
         if self.errors is not None:
             self._check_errors()
         f_b = 1 / self.timebase.ui_s
-        self.noise = () if self.quantizer is None else (NoiseSource.voltage(
+        self._noise = () if self.quantizer is None else (NoiseSource.voltage(
             f"{self.name}.quantization", f_hz=[0.0, f_b / 2], psd_v2_per_hz=[self.quantization_v2 / (f_b / 2)] * 2),)
 
     def _check_errors(self) -> None:
@@ -349,7 +349,7 @@ class TxDac(Block):
         return float(np.max(np.abs(self.levels_v[:, lo: hi + 1])))
 
     def stages(self) -> tuple:
-        return (Source("quantization", declares=self.noise),                   # the linear view's; the code quantizes
+        return (Source("quantization", declares=self._noise),                   # the linear view's; the code quantizes
                 Decision("convert", self.forward, acts="quantize"), self.curve_stage())
 
     def _linear(self, f_hz) -> LinearView:
@@ -357,7 +357,7 @@ class TxDac(Block):
         note = "linearized DAC: uniform quantization noise LSB^2/12, valid without saturation"
         if self.has_errors:
             note += "; its lanes' mean gain, its level errors as a noise of their variance, what differs between its lanes left out"
-        return LinearView(f_hz=f_hz, h=np.full(f_hz.shape, complex(self.mean_gain)), noise=self.noise, note=note)
+        return LinearView(f_hz=f_hz, h=np.full(f_hz.shape, complex(self.mean_gain)), noise=self._noise, note=note)
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         return None
@@ -595,7 +595,7 @@ class PamTransmitter(Block):
              Knob("ffe", "block"), Knob("dpd", "block"), Knob("precoder", "block"))
     observables = frozenset({"dac_clipped", "jitter_clipped"})
     input_kinds = frozenset({"symbols", "samples"})
-    noise: tuple = field(init=False)
+    _noise: tuple = field(init=False, repr=False)
     tap_mask: np.ndarray | None = field(init=False, repr=False)
     mapper: PamMapper = field(init=False, repr=False)
     tx_ffe: TxFfe = field(init=False, repr=False)
@@ -666,10 +666,10 @@ class PamTransmitter(Block):
             srcs.append(NoiseSource.timing(f"{self.name}.dd", x_ui=[-self.jitter_dd_ui, self.jitter_dd_ui],
                                            p=[0.5, 0.5]))
         srcs += _extra_jitter_sources(self.name, self.jitter_extra)
-        self.noise = tuple(srcs) + self.jitter_sources
+        self._noise = tuple(srcs) + self.jitter_sources
         _check_homes(self)                                         # one home per jitter, the band rule
         if self.disabled:                                       # off: a constant level, nothing of its own (the docstring)
-            self.noise = ()
+            self._noise = ()
 
     def _take_ffe(self) -> None:
         """The FFE given as a block: ``ffe_taps``, ``floating_banks`` and ``n_fixed`` become its own, and given ones must agree."""
@@ -932,8 +932,8 @@ class PamTransmitter(Block):
 
     # linear view
     def stages(self) -> tuple:
-        voltage = tuple(n for n in self.noise if n.quantity == "voltage")
-        timing = tuple(n for n in self.noise if n.quantity == "timing")
+        voltage = tuple(n for n in self._noise if n.quantity == "voltage")
+        timing = tuple(n for n in self._noise if n.quantity == "timing")
         dsp = ()                                                                         # declared; the filter's code runs them
         if self.tx_ffe.is_lut:
             dsp += (Filter("dpd ffe", form=self.tx_ffe.table),)
@@ -952,7 +952,7 @@ class PamTransmitter(Block):
         h = np.exp(-2j * np.pi * f_hz[:, None] * n[None, :] * self.timebase.dt_s) @ h_t
         if sos is not None:                                     # a driver's node pole, its response exactly
             h = h * sos_response(sos, f_hz, 1 / self.timebase.dt_s)
-        return LinearView(f_hz=f_hz, h=h, noise=self.noise,
+        return LinearView(f_hz=f_hz, h=h, noise=self._noise,
                           note="per-symbol response: input is one level per UI at the symbol rate")
 
     # process view

@@ -347,10 +347,10 @@ def voltage_tolerance_signal(profile, *, mode: str | None = None, engine=None, t
     return StressedInputCalibration(values=values, budget={}, provenance=prov, links={label: configure(Link.chain(gen))})
 
 
-def voltage_tolerance_symbols(profile, *, settle_ui: int, mode: str | None = None) -> tuple[int, int]:
+def voltage_tolerance_symbols(profile, *, settle_ui: int, mode: str | None = None, dispersion: float = 1.0) -> tuple[int, int]:
     """How long the voltage tolerance's run is: ``(n_symbols, needed)``, ``needed`` the symbols an error-free run needs to prove the
     BER under 120G.1.1's limit at the profile's confidence (two bits per PAM4 symbol), ``n_symbols`` that after ``settle_ui`` with
-    the link's delay.
+    the link's delay. ``dispersion``: the link's, where its errors cluster: the symbols are that many times more.
 
     Examples
     --------
@@ -362,7 +362,7 @@ def voltage_tolerance_symbols(profile, *, settle_ui: int, mode: str | None = Non
 
     p = _profile(profile)
     vt = voltage_tolerance_spec(p, mode if str(p.value("side")) == "host" else None)
-    _, bits = ber_check(0, 1, vt.ber_max, confidence=vt.confidence)
+    _, bits = ber_check(0, 1, vt.ber_max, confidence=vt.confidence, dispersion=dispersion)
     need = int(math.ceil(bits / 2))
     return int(settle_ui) + need + DELAY_MARGIN_UI, need
 
@@ -422,7 +422,8 @@ def run_voltage_tolerance(profile, receiver, *, mode: str | None = None, signal:
     TypeError
         A receiver that is not a link.
     """
-    from linkelf.core.analysis.measure import clustered_interval, count_dispersion
+    from linkelf.core.analysis.measure import clustered_interval, verdict_dispersion
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
     from linkelf.engines.timedomain.engine import TimeDomainEngine
     from linkelf.engines.timedomain.objective import decided_and_sent
     from linkelf.system.stressed_rx import ber_check
@@ -452,16 +453,17 @@ def run_voltage_tolerance(profile, receiver, *, mode: str | None = None, signal:
         raise TypeError("the receiver is a Link, or a function of the signal giving one")
     link = stressed_input_link(signal, None, rx)
     conf = configure(link, *profiles)
-    n, _ = voltage_tolerance_symbols(p, settle_ui=settle_ui, mode=mode)
-    n = n if n_symbols is None else int(n_symbols)
-    res = engine.run(conf, Stimulus(vt.pattern, convention="802.3"), int(n), seed=seed, mode="closed_loop" if link.routes else "open_loop",
-                     skip_ui=int(settle_ui))
+    stimulus, run_mode = Stimulus(vt.pattern, convention="802.3"), "closed_loop" if link.routes else "open_loop"
+    floor = PropagationFloor(conf, stimulus, engine=engine, mode=run_mode, seed=seed, skip_ui=int(settle_ui))
+    n = (voltage_tolerance_symbols(p, settle_ui=settle_ui, mode=mode, dispersion=floor())[0] if n_symbols is None
+         else int(n_symbols))
+    res = engine.run(conf, stimulus, int(n), seed=seed, mode=run_mode, skip_ui=int(settle_ui))
     _, sent = decided_and_sent(res.values)
     count = res.values["errors"]
     bits, errs = int(count.n_bits), int(count.bit_errors)
     if bits < 1:
         raise ValueError("the run counted no bits: give more n_symbols")
-    spread = count_dispersion(res.values)                        # errors in bursts prove less than their number
+    spread = verdict_dispersion(res.values, floor)               # errors in bursts prove less than their number
     chk, needed = ber_check(errs, bits, vt.ber_max, confidence=vt.confidence, source=p.parameters["ber_max"].source, dispersion=spread)
     verdict = ("pass" if chk.passed else "fail") if chk.proven else "not proven"
     est = None

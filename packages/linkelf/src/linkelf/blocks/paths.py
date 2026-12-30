@@ -111,7 +111,8 @@ class PulseSpan(NamedTuple):
     left_sum : float
         The sum of the magnitudes of the response's UI-spaced samples past the span: as far as it was followed, and past that an
         estimate from the response's own decay over the last stretch followed (two halves of it, whose sums' ratio continues as a
-        geometric series), whatever the Filter that leaves the tail, a rational one or one applied through its H(f). Infinite
+        geometric series), whatever the Filter that leaves the tail, a rational one or one applied through its H(f): exact for an
+        exponential tail, about 3 times low for one that falls as t^-1.5 (a skin effect's). Infinite
         where that stretch does not decay, or where the path's delays put the whole response past what was followed: nothing is
         known of what lies past. From :func:`path_pulse`: at the worst phase, over the pulse's peak. In a walk's result: at the
         sampling phase (a crosstalk path's worst), through the Rx FFE, over the main cursor.
@@ -354,20 +355,16 @@ def _applied(steps, aggressor) -> list:
     return [s for s in pulse_filters(steps, aggressor=aggressor) if _is_rational(s.stage) or not hasattr(s.block, "taps")]
 
 
-def _wrapped(tx, m, ffe) -> int:
-    """The samples a Tx FFE, as ``ffe`` applies it, puts at the end of the stretch it is applied over that are not the response's
-    there: 0 for one that filters linearly, as :func:`_on_pulse` does. An FFE applied circularly (a statistical run's
-    verification switch) puts what its taps before the main one bring ahead of the stretch's first sample at its end instead,
-    and a path whose response starts at once (a crosstalk path of a sheet) has a part of its start there: the start, wrapped, not
-    a tail. ``ffe`` is the caller's, so what it wraps is read from it: a unit sample at the start of a stretch of zeros longer
-    than twice the taps, where whatever lies in the later half was wrapped there. The count runs from the earliest such sample
-    to the end, in whole UI."""
-    if tx is None or tx.ffe_taps.size < 2 or main_tap(tx) <= 0:
+def _ahead(tx, m) -> int:
+    """The samples at the end of a stretch that a Tx FFE applied over it does not give as the response's: its taps before the main one
+    read the pulse that much later, past the stretch's end (up to the earliest of them that is not 0). A linear FFE
+    (:func:`_on_pulse`) reads zeros there, so the stretch's last UIs lack those taps; one applied circularly (a
+    statistical run's verification switch) reads the stretch's start, which a path whose response starts at once (a crosstalk path
+    of a sheet) does not have at 0. Either way what is read there is no tail."""
+    if tx is None or tx.ffe_taps.size < 2:
         return 0
-    probe = np.zeros((2 * tx.ffe_taps.size + 2) * m)
-    probe[0] = 1.0
-    late = np.flatnonzero(np.asarray(ffe(tx.ffe_taps, main_tap(tx), m, probe))[probe.size // 2:])
-    return 0 if not late.size else -(-(probe.size // 2 - int(late[0])) // m) * m
+    before = np.flatnonzero(tx.ffe_taps[:main_tap(tx)])
+    return (main_tap(tx) - int(before[0])) * m if before.size else 0
 
 
 def _formed(base, n, steps, f_baud_hz, m, tx, ffe) -> tuple:
@@ -495,8 +492,12 @@ def _beyond(far, start, m, peak, tolerance) -> tuple:
     tail's sum exactly. A last stretch at rounding's level has nothing after it. One that does not fall (rho of 1 or more) says
     nothing of what follows: infinite where it holds more than a tenth of the tolerance, its own sum once more below that.
 
-    ``far`` is the response alone: what a Tx FFE applied circularly wraps to the end of the stretch it is applied over
-    (:func:`_wrapped`) is cut off before this reads it, or the response's own start is read as a tail that rises."""
+    A tail that falls as a power of time (a skin effect's, t^-1.5) falls ever more slowly than its last ratio says, and is read
+    low: at 0.29 of what follows for t^-1.5 and 0.43 for t^-2, the windows a quarter of the time since it began, lower still for a
+    stretch short against that time.
+
+    ``far`` is the response alone: the end of the stretch a Tx FFE is applied over, where its taps before the main one read past
+    that end (:func:`_ahead`), is cut off before this reads it."""
     ui = (far.size - start) // m
     w = max(ui // 8, min(_DECAY_UI, ui // 2)) * m
     if w <= 0 or not peak:
@@ -540,13 +541,13 @@ def _spanned(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse, span_ui=
         reach = max(reach, own + 2 * _DECAY_UI * m)        # room for a decay to be read past the FIRs, the hold and the Tx FFE
     end = int(min(cap, n0 + reach)) if math.isfinite(reach) else cap
 
-    # what a Tx FFE applied circularly wraps to the end of the stretch it is applied over is the response's start, not its tail:
-    # the stretch is formed that much longer and cut, so that neither the decay nor what a span leaves out is read on it
-    wrap = _wrapped(tx, m, ffe)
+    # the last UIs of a stretch, where the Tx FFE's taps before its main one read past the stretch's end (_ahead), are not the
+    # response's: the stretch is formed that much longer and cut, so that neither the decay nor what a span leaves out is read there
+    ahead = _ahead(tx, m)
 
     def followed(size):
-        far_ir, far = _formed(base, size + wrap, applied, f_baud_hz, m, tx, ffe)
-        if wrap:
+        far_ir, far = _formed(base, size + ahead, applied, f_baud_hz, m, tx, ffe)
+        if ahead:
             far_ir, far = far_ir[:size], far[:size]
         peak = float(np.max(np.abs(far)))
         return far_ir, far, peak, (_beyond(far, n0 + int(own), m, peak, tolerance) if applied else (0.0, 0.0))
@@ -585,8 +586,8 @@ def _span_said(name, span, tolerance=PULSE_TOLERANCE, against="the pulse's peak"
     if span.rule == "firs":
         if span.left_sum < 1.0:
             return ""
-        folds = ("A response applied through its H(f) folds back into a span it runs past, so the pulse formed is not the path's: "
-                 "span_ui=None forms it over a span that follows the link")
+        folds = ("The pulse formed over such a span is not the path's (a rational filter's response is cut there, and one applied "
+                 "through its H(f) folds back into a span it runs past): span_ui=None forms it over a span that follows the link")
         if math.isinf(span.left_sum):                     # not a figure: what lies past the span could not be measured
             return (f"{name}: its pulse is formed over its FIRs' own span, {span.span_ui:g} UI, and what the path's response holds "
                     f"past that is not known: where it was followed to, {span.followed_ui:g} UI, it does not decay, or it starts "
@@ -596,16 +597,37 @@ def _span_said(name, span, tolerance=PULSE_TOLERANCE, against="the pulse's peak"
                 f"than the span, or a tail that long. {folds}")
     if span.left_sum <= tolerance:
         return ""
+    if math.isinf(span.left_sum):                         # not a figure, here either
+        return (f"{name}: its pulse is formed over {span.span_ui:g} UI and what the path's response holds past that is not known: where "
+                f"it was followed to, {span.followed_ui:g} UI, it does not decay, or it starts later than that (the response has not "
+                f"died out within the {PULSE_SPAN_LIMIT_UI} UI past its FIRs that a span takes, so interference, or the pulse itself, "
+                "is left out). A corner that slow is a SlowCorner, whose wander a statistical run takes as noise; the time domain runs "
+                "the filter, or a delay that long, itself")
     out = (f"{name}: its pulse is formed over {span.span_ui:g} UI and the path's response past that, followed to {span.followed_ui:g} UI, "
            f"holds {span.left_sum:.3g} of {against} in the sum of its UI-spaced samples (root sum of squares {span.left_rms:.3g}), "
            f"above {tolerance:g}, so interference is left out")
     if span.limited:
-        more = ("where it was followed to it does not decay, or it starts later than that, so what lies past is not known"
-                if math.isinf(span.left_sum) else "the figures add an estimate of what lies past where it was followed to, from its decay there")
+        more = "the figures add an estimate of what lies past where it was followed to, from its decay there"
         return out + (f" (the response has not died out within the {PULSE_SPAN_LIMIT_UI} UI past its FIRs that a span takes; {more}): "
                       "a corner that slow is a SlowCorner, whose wander a statistical run takes as noise; the time domain runs the "
                       "filter itself")
     return out + (": give a longer span_ui, or None for the span the link's blocks need" if span.rule == "given" else "")
+
+
+def _outside_pulse(cursor, size, span=None) -> str:
+    """What a sampling instant that is no sample of the pulse says: the sample and the pulse's length, and where the pulse was cut at
+    the limit of a span, or at the FIRs' own, that this is why."""
+    out = f"the sampling instant is sample {int(cursor)}, outside a pulse of {int(size)}"
+    if span is None or int(cursor) < int(size):
+        return out
+    if span.limited and span.rule == "link":
+        return out + (f": the pulse stops at the {PULSE_SPAN_LIMIT_UI} UI past its FIRs that a span takes at most (PULSE_SPAN_LIMIT_UI, "
+                      "its PulseSpanWarning), and the link's delay puts the sampler later; take the delay out of the link, or run the "
+                      "time domain, which follows any delay")
+    if span.left_sum > PULSE_TOLERANCE:
+        return out + (f": the pulse is formed over {span.span_ui:g} UI (span_ui) and the path's response runs on past that; "
+                      "span_ui=None follows the link")
+    return out
 
 
 class _PathPulse(tuple):
@@ -641,8 +663,9 @@ def path_pulse(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse, span_u
     a response applied through H(f) that runs past it, a delay longer than the span among them, folds back into it there, and
     ``"firs"`` says nothing of what it leaves out (its :class:`PulseSpan` holds it) unless that is as large as the pulse's own
     peak, a delay longer than the span or a tail that long: the pulse formed is then not the path's, and it is said. The decay
-    is read over 4 UI or more at a time, never a single UI, and never on what a Tx FFE applied circularly wraps to the end of
-    the stretch followed, which is the response's start.
+    is read over 4 UI or more at a time, never a single UI, and never on the end of the stretch where a Tx FFE's taps before its
+    main one read past it. The estimate is an exponential tail's; one that falls as t^-1.5 (a skin effect's) holds about 3 times
+    more.
 
     Parameters
     ----------
@@ -656,9 +679,9 @@ def path_pulse(path, f_baud_hz, m, *, length=None, lead=0, ffe=_on_pulse, span_u
     lead : int, default 0
         Zeros at the start, so that what an FFE's precursor taps put before the channel's first sample is not cut off.
     ffe : callable, optional
-        ``ffe(taps, main, m, pulse)``: how the Tx FFE is applied. One that filters circularly puts the response's start, as its
-        taps before the main one bring it ahead of the first sample, at the end of the stretch it is applied over: the response
-        is followed over a stretch that much longer and cut, so that the wrapped start is never read as a tail.
+        ``ffe(taps, main, m, pulse)``: how the Tx FFE is applied. Its taps before the main one read past the end of the stretch it is
+        applied over (zeros, or the response's start where it filters circularly): the response is followed over a stretch that
+        much longer and cut, so that neither is read as its tail.
     span_ui : float, "link" or "firs", optional
         The pulse's span in UI, from the path's first sample (``lead`` comes on top of it). Default None, or ``"link"``: found from
         the link, as above. ``"firs"``: the FIRs' own length, at least 64 UI, with nothing followed into the pulse: the span a walk
@@ -770,7 +793,8 @@ def _voltage_sources(path) -> list:
             if all(hasattr(d, "spectrum") for d in voltage):
                 out += [(i, d) for d in voltage]
             else:
-                out += [(i + 1, d) for d in step.block.noise]
+                realized = step.block._noise if hasattr(step.block, "_noise") else step.block.noise        # worked out, or given
+                out += [(i + 1, d) for d in realized]
         elif isinstance(step.stage, Filter) and callable(getattr(step.block, "driver_noise_source", None)):
             d = step.block.driver_noise_source()
             if d is not None and (i, d.source_id) not in [(j, e.source_id) for j, e in out]:
@@ -1076,7 +1100,7 @@ def noise_spectra(link, *, num_ui: int = 2 ** 12, span_ui="firs") -> NoiseSpectr
     ir, pulse = walked[0][:2]
     cursor = sampling_sample(sampler, tx, lead)
     if not 0 <= cursor < pulse.size:
-        raise ValueError(f"the sampling instant is sample {cursor}, outside a pulse of {pulse.size}")
+        raise ValueError(_outside_pulse(cursor, pulse.size, walked[0].span))
     power = pam_power(int(tx.n_levels))
     rj_ui, dd_ui = jitter_levels(paths[0])
     spectra, tones = clock_spectra(paths[0]), clock_tones(paths[0])

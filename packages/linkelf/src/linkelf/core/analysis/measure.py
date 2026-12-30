@@ -24,6 +24,7 @@ engine's level PDFs) are :func:`linkelf.core.analysis.measure.level_histogram_ad
 
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 import numpy as np
@@ -34,7 +35,8 @@ from linkelf.core.operators.distributions import BinnedPdf
 from linkelf.core.operators.numeric import _vector, round_half_away
 
 __all__ = ["ErrorCount", "error_count_new", "error_count_add", "binomial_interval", "ErrorClustering", "error_clustering",
-           "clustered_interval", "count_dispersion", "pam_ser_awgn", "symbol_delay", "alignment_correlation",
+           "clustered_interval", "count_dispersion", "MIN_VERDICT_EVENTS", "verdict_dispersion", "error_free_trials",
+           "pam_ser_awgn", "symbol_delay", "alignment_correlation",
            "EyeHistogram", "eye_histogram_new", "eye_histogram_add", "Tie", "tie_from_waveform", "DualDiracFit",
            "dual_dirac_fit", "Pam4Levels", "pam4_eye_levels", "LevelHistogram", "level_histogram_new",
            "level_histogram_add", "level_histogram_pdf"]
@@ -116,7 +118,8 @@ def binomial_interval(errors, n, confidence=0.95):
     count take that one with the run's own dispersion (the stressed receiver and stressed input tests, the voltage and
     interference tolerance, the designs' time-domain runs); the jitter tolerance's runner
     (:func:`~linkelf.engines.timedomain.jtol.sj_runner`) counts its errors as independent unless asked (``clustered=True``),
-    as every recorded tolerance was found. Neither is conservative on few error events: see :func:`clustered_interval`'s notes.
+    as every recorded tolerance was found. On few error events a run's own dispersion says little: :func:`verdict_dispersion` takes
+    the link's there.
 
     Parameters
     ----------
@@ -261,15 +264,11 @@ def clustered_interval(errors, n, dispersion=1.0, confidence=0.95):
     itself measured from the run's events, so with few of them (under about ten) the interval is still short: coverage 90 % at
     8 errors a run and 87 % at 4. An error-free run measures none.
 
-    **Few error events, or none**. The dispersion is the run's own, so a verdict from fewer than about 20 error
-    events is in effect binomial and not conservative where errors propagate (a DFE fed its decisions, a sequence detector, a
-    precoder and its decoder): with 5 events expected, a nominal 95 % interval covers the true ratio in 91 to 92 % of runs. An
-    error-free run measures no dispersion at all and is judged with D = 1: with the true ratio at the limit and bursts of 2
-    errors on average, a run of the length an error-free pass needs (``n_needed`` of
-    :func:`~linkelf.core.analysis.interference_tolerance.error_ratio_verdict`) is error-free with probability 0.10, and with
-    bursts of 3.3 with 0.25, against the nominal 0.01. Such a pass says "no error in n symbols", not "the ratio is under the
-    limit at the confidence stated". Where the receiver's propagation is known from another run, give its dispersion here; a
-    floor taken from the link itself is a later step.
+    **Few error events, or none**. A run's own dispersion says little of fewer than about 20 error events
+    and nothing of none. Taken with D = 1, a link at the limit whose errors come in bursts of 2 on average is error-free over the
+    length an error-free pass needs with probability 0.10, and with bursts of 3.3 with 0.25, against the nominal 0.01. Give D from
+    the link itself there: :func:`verdict_dispersion`, with the floor :class:`~linkelf.engines.timedomain.error_propagation.PropagationFloor`
+    measures. With it the same link passes so with probability 0.01 or less.
 
     Examples
     --------
@@ -311,6 +310,52 @@ def count_dispersion(values) -> float:
     """
     spread = values.get("error_clustering") if hasattr(values, "get") else None
     return max(float(getattr(spread, "dispersion", 1.0)), 1.0)
+
+
+#: a count of fewer error events than this says too little of how its errors cluster
+MIN_VERDICT_EVENTS = 20
+
+
+def verdict_dispersion(values, floor=None) -> float:
+    """The dispersion a verdict on a run's count takes: the run's own (:func:`count_dispersion`) where it
+    holds :data:`MIN_VERDICT_EVENTS` error events or more, else the larger of that and the link's, ``floor``.
+
+    Parameters
+    ----------
+    values : mapping
+        A result's ``values``, with its ``error_clustering``; one that holds none gives 1, errors taken as independent.
+    floor : float or callable, optional
+        The link's dispersion measured where its errors are many, or a function of nothing giving it, called only where it is
+        needed (:class:`~linkelf.engines.timedomain.error_propagation.PropagationFloor`). None: the run's own at any number of events.
+
+    Returns
+    -------
+    float
+        At least 1.
+
+    Examples
+    --------
+    >>> few = {"error_clustering": error_clustering([0, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0])}
+    >>> verdict_dispersion(few), verdict_dispersion(few, 2.9), verdict_dispersion(few, lambda: 1.5)
+    (2.0, 2.9, 2.0)
+    """
+    own = count_dispersion(values)
+    clustering = values.get("error_clustering") if hasattr(values, "get") else None
+    if floor is None or clustering is None or int(clustering.events) >= MIN_VERDICT_EVENTS:
+        return own
+    return max(own, float(floor() if callable(floor) else floor))
+
+
+def error_free_trials(limit, confidence, dispersion=1.0) -> int:
+    """The least n whose error-free count proves a ratio under ``limit``: 1 - (1 - confidence)^(D / n) below it, D the dispersion
+    of the errors it would have had (:func:`clustered_interval`), 1 for independent ones.
+
+    Examples
+    --------
+    >>> error_free_trials(1e-3, 0.99), error_free_trials(1e-3, 0.99, 2.0)
+    (4603, 9206)
+    """
+    return int(math.floor(max(float(dispersion), 1.0) * math.log(1.0 - float(confidence)) / math.log1p(-float(limit)))) + 1
 
 
 def pam_ser_awgn(n_levels, cursor_v, sigma_v):

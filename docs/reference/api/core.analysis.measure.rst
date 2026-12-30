@@ -17,6 +17,8 @@ linkelf.core.analysis.measure
    error_clustering
    clustered_interval
    count_dispersion
+   verdict_dispersion
+   error_free_trials
    pam_ser_awgn
    symbol_delay
    alignment_correlation

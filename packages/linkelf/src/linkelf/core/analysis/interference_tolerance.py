@@ -54,7 +54,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from linkelf.core.analysis.measure import clustered_interval
+from linkelf.core.analysis.measure import clustered_interval, error_free_trials
 
 __all__ = ["Q3D", "Q4D", "FEC_SYMBOL_BITS", "ON_BOUND_DB", "NsdTemplate", "NsdCheck", "LossCheck", "ErrorRatioVerdict", "nsd_template",
            "nsd_mask", "nsd_average", "check_nsd", "channel_noise_rms", "highpass_power_fraction", "highpass_noise_rms",
@@ -623,8 +623,8 @@ def fec_symbol_errors(bit_errors, bits_per_symbol=FEC_SYMBOL_BITS) -> np.ndarray
 class ErrorRatioVerdict(NamedTuple):
     """A count of errors against a limit (:func:`error_ratio_verdict`): ``ratio`` (counted), ``bounds`` (one-sided Clopper-Pearson
     lower and upper at ``confidence``), ``limit``, ``verdict`` (``"pass"``, ``"fail"``, ``"not proven"``), ``errors``, ``n``, and
-    ``n_needed``: the trials an error-free run would need to prove a pass. ``dispersion``: the count's dispersion the bounds
-    were widened by, 1 for independent errors."""
+    ``n_needed``: the trials an error-free run would need to prove a pass, scaled by the dispersion. ``dispersion``: what the
+    bounds were widened by, 1 for independent errors."""
 
     ratio: float
     bounds: tuple
@@ -649,11 +649,9 @@ def error_ratio_verdict(errors, n, limit, *, confidence=0.99, dispersion=1.0) ->
     (a nominal 95 % interval covered the true ratio in 76 % of runs at a dispersion of 2.9). With ``dispersion`` above 1 the
     bounds are :func:`~linkelf.core.analysis.measure.clustered_interval`'s, so a count near the limit is "not proven" sooner.
 
-    A verdict from fewer than about 20 error events, or from none, is in effect binomial and not conservative where errors
-    propagate: a measured dispersion needs events to measure, an error-free run has none, and ``n_needed`` is
-    not scaled by any. With the true ratio at the limit and bursts of 2 errors on average an error-free run of ``n_needed``
-    trials occurs with probability 0.10, with bursts of 3.3 with 0.25, against the nominal 1 - ``confidence`` of 0.01; with 5
-    events expected a nominal 95 % interval covers in 91 to 92 % of runs. Read such a pass as "no error in n trials".
+    A run of fewer than about 20 error events, or of none, does not measure the dispersion of a link whose errors propagate: give
+    the link's own (:func:`~linkelf.core.analysis.measure.verdict_dispersion`). ``n_needed`` is scaled by
+    the dispersion given, as the bounds are.
 
     Parameters
     ----------
@@ -679,6 +677,8 @@ def error_ratio_verdict(errors, n, limit, *, confidence=0.99, dispersion=1.0) ->
     ('fail', 4603)
     >>> error_ratio_verdict(22, 10_000, 1e-3).verdict, error_ratio_verdict(22, 10_000, 1e-3, dispersion=3.0).verdict
     ('fail', 'not proven')
+    >>> error_ratio_verdict(0, 5000, 1e-3, dispersion=2.0).verdict, error_ratio_verdict(0, 5000, 1e-3, dispersion=2.0).n_needed
+    ('not proven', 9206)
     """
     k, n = int(errors), int(n)
     if n < 1 or not 0 <= k <= n:
@@ -692,5 +692,5 @@ def error_ratio_verdict(errors, n, limit, *, confidence=0.99, dispersion=1.0) ->
     d = max(float(dispersion), 1.0)
     lo, hi = clustered_interval(k, n, d, 2 * c - 1)
     verdict = "pass" if hi < lim else ("fail" if lo >= lim else "not proven")
-    need = int(math.floor(math.log(1.0 - c) / math.log1p(-lim))) + 1
+    need = error_free_trials(lim, c, d)
     return ErrorRatioVerdict(k / n, (lo, hi), lim, verdict, k, n, need, c, d)

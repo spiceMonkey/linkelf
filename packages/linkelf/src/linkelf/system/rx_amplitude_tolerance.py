@@ -548,6 +548,7 @@ def run_amplitude_tolerance(setup: AmplitudeSetup, *, receiver: Link | None = No
         ``precoding=True`` where the clause names none.
     """
     from linkelf.engines.timedomain.engine import TimeDomainEngine
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
 
     p = _profile(setup.profile)
     ip = JT.interference_profile(p)
@@ -563,15 +564,16 @@ def run_amplitude_tolerance(setup: AmplitudeSetup, *, receiver: Link | None = No
         link = link.with_settings(trained)
     conf = configure(link, *profiles)
     crit = dict(ip.value("error_criterion"))
-    if n_symbols is None:
-        need = RI.symbols_needed(ip, stimulus)         # what a proven pass of the pattern's criterion counts
-        n_symbols = (JT.FLOOR_SYMBOLS if need is None else need) + JT.DELAY_MARGIN_UI
     mode = "closed_loop" if link.routes else "open_loop"
+    floor = PropagationFloor(conf, stimulus, engine=engine, mode=mode, seed=seed)
+    if n_symbols is None:
+        need = RI.symbols_needed(ip, stimulus, floor=floor)         # what a proven pass of the pattern's criterion counts
+        n_symbols = (JT.FLOOR_SYMBOLS if need is None else need) + JT.DELAY_MARGIN_UI
     res = engine.run(conf, stimulus, int(n_symbols), seed=seed, mode=mode)
     decided, sent = JT._decided(res)
     verdict, crit_checks, criterion, held, needed = JT.judge_decisions(ip, decided, sent, pmd=pmd, confidence=confidence,
                                                                        stimulus=stimulus,
-                                                                       estimate=lambda: RI.decision_estimate(res, conf, sent))
+                                                                       estimate=lambda: RI.decision_estimate(res, conf, sent), floor=floor)
     checks = list(setup.checks) + list(crit_checks)
     if not setup.passed:
         verdict = "not proven"                         # the level asked, the channel or the generator's limit not met: no verdict

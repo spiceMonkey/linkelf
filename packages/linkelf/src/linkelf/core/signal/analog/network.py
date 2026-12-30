@@ -519,7 +519,8 @@ def impulse_of_response(h, f_hz, dt_s, rules=ResponseRules(), *, samples_per_ui=
     -------
     linkelf.core.operators.transforms.ImpulseResponse
         ``ir``, ``causality_correction_db``, ``truncation_db``, ``threshold_samples``, ``dropped_energy``, ``wrapped_samples``,
-        ``wrapped_abs_sum``, ``dropped_tail``.
+        ``wrapped_abs_sum``, ``dropped_tail``, ``unfolded_samples`` (with ``"fold"``: the samples at the record's end above the
+        threshold that could not be taken as a precursor).
 
     Examples
     --------

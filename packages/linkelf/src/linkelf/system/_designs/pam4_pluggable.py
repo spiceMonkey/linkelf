@@ -1216,15 +1216,18 @@ def _solved_at(conf: ConfiguredLink, p: Profile, ctle_index: int, loss_db: float
 
 @runs_already_tracked                     # a clause's stress, already tracked
 def _count(at: ConfiguredLink, p: Profile, n_symbols: int, seed: int, target: float, *, stimulus: Stimulus | None = None,
-           settle_ui: int | None = None, record=()):
-    """A time-domain count of ``at`` after the AC coupling has settled: ``(Count, result, settle)``."""
+           settle_ui: int | None = None, record=(), verdict: bool = False):
+    """A time-domain count of ``at`` after the AC coupling has settled: ``(Count, result, settle)``. ``verdict``: a count of few error
+    events takes the link's own dispersion."""
     from linkelf.engines.timedomain import TimeDomainEngine
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
     from linkelf.system._designs import _counted as C
 
     settle = _settle_ui(p) if settle_ui is None else int(settle_ui)
     r = TimeDomainEngine().run(at, Stimulus("random") if stimulus is None else stimulus, int(n_symbols) + settle, seed=int(seed),
                                skip_ui=settle, record=tuple(record))
-    return C.counted(r, target), r, settle
+    floor = PropagationFloor(at, stimulus, seed=int(seed), skip_ui=settle, mode="open_loop") if verdict else None
+    return C.counted(r, target, floor=floor), r, settle
 
 
 def _search(conf: ConfiguredLink, p: Profile, indices, *, solve=None) -> tuple[dict, dict]:
@@ -1335,7 +1338,7 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
     if settings is None:
         settings, search = _search(conf, p, _ctle_indices(conf, p))
     at = at_settings(conf, dict(settings))
-    c, r, settle = _count(at, p, n_symbols, seed, target, stimulus=stimulus, settle_ui=settle_ui, record=("dfe",))
+    c, r, settle = _count(at, p, n_symbols, seed, target, stimulus=stimulus, settle_ui=settle_ui, record=("dfe",), verdict=True)
     x, sent = C.slicer_samples(r, settle)
     dfe = at.link.blocks["dfe"]
     margin = C.slicer_margin(x, sent, dfe.levels_v, getattr(dfe, "thresholds_v", None))

@@ -34,12 +34,15 @@ frequency of the node's rate; :func:`density` says so in its warnings and the pl
 
 from __future__ import annotations
 
+import math
 import warnings as _warnings
 from dataclasses import dataclass, field
 from typing import Callable, Literal
 
 import numpy as np
 
+from linkelf.core.noise.phase_noise import SHARE_REPORTED
+from linkelf.core.operators.numeric import interp_polar
 from linkelf.core.types import NoiseSource
 from linkelf.warn import LinkElfWarning
 from linkelf.core.noise.jitter import (BoundedJitter, DualDirac, DutyCycle, FrequencyOffset, LaneSkew, PeriodicJitter,
@@ -47,7 +50,7 @@ from linkelf.core.noise.jitter import (BoundedJitter, DualDirac, DutyCycle, Freq
 
 __all__ = ["NOISE_UNITS", "Psd", "FlatDensity", "RmsBandwidth", "RmsShaped", "RmsAtNode", "TIMING_LEVELS",
            "DeclaredFilter", "Node", "NoiseDeclaration", "Transfer", "BlockNoise", "OwnNoise", "NoiseSet", "DensityResult",
-           "density", "refer", "slicer_rms", "to_noise_source", "NoiseDeclarationWarning"]
+           "density", "refer", "slicer_rms", "to_noise_source", "noise_table_note", "NoiseDeclarationWarning"]
 
 NoiseQuantity = Literal["voltage", "current", "timing"]
 
@@ -61,14 +64,14 @@ class NoiseDeclarationWarning(LinkElfWarning):
 
 
 def _curve(spec, f_hz):
-    """Values of a tabulated ``(f, y)`` pair (linear interpolation, 0 outside) or of a callable on ``f_hz``."""
+    """Values of a tabulated ``(f, y)`` pair or of a callable on ``f_hz``: real values linear between the points, a complex response
+    in magnitude and phase (rule 3); held below the first point, 0 above the last."""
     f_hz = np.asarray(f_hz, dtype=float)
     if callable(spec):
         return np.broadcast_to(np.asarray(spec(f_hz)), f_hz.shape)
     f_tab, y_tab = (np.asarray(a) for a in spec)
     if np.iscomplexobj(y_tab):
-        return (np.interp(f_hz, f_tab, y_tab.real, left=y_tab.real[0], right=0.0)
-                + 1j * np.interp(f_hz, f_tab, y_tab.imag, left=y_tab.imag[0], right=0.0))
+        return np.where(f_hz > np.asarray(f_tab, dtype=float)[-1], 0.0, interp_polar(f_hz, f_tab, y_tab))
     return np.interp(f_hz, np.asarray(f_tab, dtype=float), np.asarray(y_tab, dtype=float), left=float(y_tab[0]),
                      right=0.0)
 
@@ -251,6 +254,51 @@ class DensityResult:
     psd: np.ndarray
     unit: str
     warnings: tuple[str, ...] = ()
+
+
+def _tables(psd: Psd):
+    """The tabulated densities a :class:`Psd` holds: itself, or those of the parts its function sums."""
+    if psd.fn is None:
+        return ((np.asarray(psd.f_hz, dtype=float), np.asarray(psd.psd, dtype=float)),)
+    return tuple(t for p in getattr(psd.fn, "parts", ()) if isinstance(p, Psd) for t in _tables(p))
+
+
+def noise_table_note(what: str, psd, nyquist_hz: float) -> str | None:
+    """The warning for a noise table that ends inside the band: above its last point the density is read as 0, and were the end held
+    the part above it would be more than :data:`~linkelf.core.noise.phase_noise.SHARE_REPORTED` (a tenth) of the noise power; None
+    otherwise, and for a callable or a level that is not a table (rule 4).
+
+    Parameters
+    ----------
+    what : str
+        What the table is of, named at the start of the text.
+    psd : Psd, or any other level
+    nyquist_hz : float
+        The band's end.
+
+    Returns
+    -------
+    str or None
+
+    Examples
+    --------
+    >>> print(noise_table_note("tia.input_noise", Psd([0.0, 40e9], [1e-22, 1e-22]), 100e9))
+    tia.input_noise: its noise table ends at 40 GHz, inside the band (0 to 100 GHz), and is read as 0 above it: held at its end, that part would be 60% of the noise power. Give the table over the whole band, or end it at 0 where the noise ends
+    >>> noise_table_note("tia.input_noise", Psd([0.0, 40e9, 41e9], [1e-22, 1e-22, 0.0]), 100e9) is None
+    True
+    """
+    if not isinstance(psd, Psd) or not math.isfinite(nyquist_hz):
+        return None
+    for f, s in _tables(psd):
+        above = float(s[-1]) * (nyquist_hz - float(f[-1]))
+        if above <= 0:
+            continue
+        share = above / (above + float(s[0]) * float(f[0]) + float(np.trapezoid(s, f)))
+        if share > SHARE_REPORTED:
+            return (f"{what}: its noise table ends at {f[-1] / 1e9:.4g} GHz, inside the band (0 to {nyquist_hz / 1e9:.4g} GHz), and is "
+                    f"read as 0 above it: held at its end, that part would be {share:.0%} of the noise power. Give the table over the "
+                    "whole band, or end it at 0 where the noise ends")
+    return None
 
 
 def density(decl: NoiseDeclaration, f_hz, nyquist_hz: float) -> DensityResult:

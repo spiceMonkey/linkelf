@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from linkelf.core import constants
+
 __all__ = ["langevin_covariance", "rin_from_linear", "leaving_light", "shot_rin", "resistor_current_density"]
 
 
@@ -149,7 +151,7 @@ def shot_rin(power_w, wavelength_m) -> float:
     >>> round(10 * float(np.log10(shot_rin(1e-3, 1060e-9))), 1)
     -154.3
     """
-    return 2.0 * 6.626_070_15e-34 * 299_792_458.0 / float(wavelength_m) / float(power_w)
+    return 2.0 * constants.PLANCK_J_S * constants.SPEED_OF_LIGHT_M_S / float(wavelength_m) / float(power_w)
 
 
 def resistor_current_density(resistance_ohm, temperature_k) -> float:
@@ -160,4 +162,4 @@ def resistor_current_density(resistance_ohm, temperature_k) -> float:
     >>> round(resistor_current_density(50.0, 300.0) * 1e24, 1)
     165.7
     """
-    return 2.0 * 1.380_649e-23 * float(temperature_k) / float(resistance_ohm)
+    return 2.0 * constants.BOLTZMANN_J_PER_K * float(temperature_k) / float(resistance_ohm)

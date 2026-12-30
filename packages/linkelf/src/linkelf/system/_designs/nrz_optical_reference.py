@@ -526,17 +526,20 @@ def _solved(conf: ConfiguredLink, profile: Profile, ctle_index: int) -> dict:
 
 
 def _count(conf: ConfiguredLink, settings: Mapping, target: float, n_symbols: int, *, seed: int, loop: bool,
-           stimulus: Stimulus | None = None, record=(), settle_ui: int | None = None) -> tuple:
+           stimulus: Stimulus | None = None, record=(), settle_ui: int | None = None, verdict: bool = False) -> tuple:
     """A time-domain count at ``settings``, after ``settle_ui`` (default the loop's and the DFE's training and 20,000 UI more): the
-    loop out (a search's) or closed (``loop``). Returns ``(Count, result, settle_ui)``."""
+    loop out (a search's) or closed (``loop``). ``verdict``: a count of few error events takes the link's own dispersion.
+    Returns ``(Count, result, settle_ui)``."""
     from linkelf.engines.timedomain import TimeDomainEngine
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
 
     at = _at(conf, settings) if loop else _at(_without_loop(conf), {k: v for k, v in settings.items() if k.partition(".")[0] != CDR})
     trained = max(int(getattr(at.link.blocks.get(CDR), "train_ui", None) or 0), int(getattr(at.link.blocks.get("dfe"), "train_ui", None) or 0))
     settle = trained + _TD_AFTER_TRAINING if settle_ui is None else int(settle_ui)
     r = TimeDomainEngine().run(at, Stimulus("random") if stimulus is None else stimulus, int(n_symbols) + settle,
                                mode="closed_loop" if loop else "open_loop", seed=int(seed), skip_ui=settle, record=tuple(record))
-    return C.counted(r, target), r, settle
+    floor = PropagationFloor(at, stimulus, mode="closed_loop" if loop else "open_loop", seed=int(seed), skip_ui=settle) if verdict else None
+    return C.counted(r, target, floor=floor), r, settle
 
 
 def _search(conf: ConfiguredLink, profile: Profile, der_target: float) -> tuple[dict, dict]:
@@ -630,7 +633,7 @@ def _counted_run(conf, profile, settings, search, der_target, stimulus, n_symbol
                          "slicer margin reads: give a run's settings whole (such as another run's settings), or none for the search")
     at = _at(conf, settings)
     c, r, settle = _count(conf, settings, der_target, n_symbols, seed=seed, loop=True, stimulus=stimulus,
-                          record=("dfe", CDR, Probe("sampler", "timing")), settle_ui=settle_ui)
+                          record=("dfe", CDR, Probe("sampler", "timing")), settle_ui=settle_ui, verdict=True)
     t_first, timing = r.values.get("observed", {}).get("sampler", {}).get("timing", (0, np.zeros(0)))
     timing = np.asarray(timing, dtype=float)[max(int(settle) - int(t_first), 0):]
     x, sent = C.slicer_samples(r, settle)

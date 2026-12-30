@@ -42,6 +42,7 @@ Methods
    Block.walk
    Block.curve_problem
    Block.curve_stage
+   Block.curve_words
    Block.forward
    Block.init_state
    Block.quiet

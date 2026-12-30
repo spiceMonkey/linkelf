@@ -570,15 +570,15 @@ From the docstring: real silicon's pole and zero movement with the setting is th
 says so. A real circuit's step on a setting change has a settling time of its own, which is not modelled. With a circuit: its DC
 offset and mismatch, its process, voltage and temperature corners, inductive or active-inductor loads (shunt peaking), the devices'
 own capacitances beyond :math:`C_L` and ``c_in_f``, a tail's capacitance, the pair's compression of its own output-referred noise
-(the circuit's noise is added after the large-signal path; a ``with_curve`` output curve, which takes the block's whole output,
-does compress it), a passive network's compression, and a Live setting on a pair that compresses. Its power is an estimate,
+(an output-referred noise joins after the large-signal path and after a ``with_curve`` output curve), a passive network's compression, and a Live setting on a pair that compresses. Its power is an estimate,
 :math:`I_T V_{DD}` for the pair (the tail current from the supply;
 :meth:`~linkelf.core.signal.analog.ctle_circuit.SourceDegeneratedCtle.power_w`), not a figure any run reads.
 
 **Output compression** of a CTLE without a circuit is the block's transfer curve, on its output after the filter:
 ``ctle.with_curve(TransferCurve.compression(input_1db_v=..., source=...))`` gives y = L tanh(x / L) on what the filter makes, and a
 time-domain run applies it sample by sample (a steady 1 V through a curve whose 1 dB point is 0.3 V comes out at 0.474 V). The
-curve takes the block's whole output, its output-referred noise included. With no curve and no tail current the block is linear,
+curve takes what the filter makes, the input-referred noise with the signal, and the output-referred noise joins after it.
+With no curve and no tail current the block is linear,
 with no swing limit. Such a curve sits after the filter, where a pair's does not: for
 a pair, give its circuit a tail current.
 

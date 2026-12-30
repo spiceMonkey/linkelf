@@ -82,6 +82,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from linkelf.core import constants
 from linkelf.core.noise.optical.vcsel import langevin_covariance, leaving_light, resistor_current_density, rin_from_linear
 from linkelf.core.signal.optical.field import ELEMENTARY_CHARGE_C, SPEED_OF_LIGHT_M_S
 from linkelf.warn import LinkElfWarning
@@ -91,9 +92,9 @@ __all__ = ["VcselLaw", "VcselPort", "PortNetwork", "VcselSteady", "RateEquationL
 
 _Q = ELEMENTARY_CHARGE_C
 _C = SPEED_OF_LIGHT_M_S
-_H = 6.626_070_15e-34
-_K = 1.380_649e-23
-_M0 = 9.109_383_7015e-31
+_H = constants.PLANCK_J_S
+_K = constants.BOLTZMANN_J_PER_K
+_M0 = constants.ELECTRON_MASS_KG
 _ZERO_C = 273.15
 _TWO_PI = 2.0 * math.pi
 

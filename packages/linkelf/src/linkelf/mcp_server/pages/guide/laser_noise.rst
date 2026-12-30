@@ -27,15 +27,17 @@ reads each noise back from them. The function pages are :doc:`/api/core.noise.op
 The RIN
 -------
 
-``rin_db_per_hz`` takes four forms. A level in dB/Hz is white RIN over 0 to f_s / 2. A table ``(f_hz, dB/Hz)`` runs straight in dB
-against linear frequency between its points and is held beyond its ends, as it always has. A callable ``f_hz -> dB/Hz`` is read on
+``rin_db_per_hz`` takes four forms. A level in dB/Hz is white RIN over 0 to f_s / 2. A table ``(f_hz, dB/Hz)`` is read as a
+profile of the same points, straight in dB against log frequency, and is held beyond its ends (before it, a table ran
+straight against linear frequency, 40 % less noise between -155 dB/Hz at 1 GHz and -140 at 15 GHz). From a first point at 0 Hz it
+runs straight against frequency up to the second. A callable ``f_hz -> dB/Hz`` is read on
 the run's grid. A :class:`~linkelf.core.noise.optical.laser.RinProfile` is the RIN spectrum type. It is one-sided in dB/Hz, the same
 number as dBc/Hz, and it runs straight in dB against log frequency between its points, as a phase-noise profile does, so a
 relaxation-oscillation peak given by a few points keeps its shape and each segment is a power law. Its integrated RIN over a band,
 the variance of delta P / P_0 there, is in closed form (:meth:`~linkelf.core.noise.optical.laser.RinProfile.variance`,
 :meth:`~linkelf.core.noise.optical.laser.RinProfile.integrated_db`). A profile is built from points or read from a two-column table,
-text or JSON (:meth:`~linkelf.core.noise.optical.laser.RinProfile.from_file`). A level or a table draws the field it drew before,
-sample for sample.
+text or JSON (:meth:`~linkelf.core.noise.optical.laser.RinProfile.from_file`). A level draws the field it always drew, sample for
+sample.
 
 .. code-block:: python
 

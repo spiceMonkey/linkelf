@@ -86,14 +86,15 @@ from typing import NamedTuple
 
 import numpy as np
 
-from linkelf.warn import LinkElfWarning
+from linkelf.core import constants
+from linkelf.warn import TableRangeWarning
 
 __all__ = ["BOLTZMANN_EV_PER_K", "SILICON_INTRINSIC_PER_CM3", "LAWS", "PhaseTable", "PhaseShifter", "built_in_voltage",
            "depletion_coordinate", "arm_phase_rad", "arm_loss_db", "series_push_pull_split", "phase_shifter_v_pi",
            "depletion_mach_zehnder_transmission", "PhaseTableRangeWarning"]
 
 #: Boltzmann's constant in eV/K (exact in the SI since 2019): k T / q in volts at T
-BOLTZMANN_EV_PER_K = 8.617_333_262e-5
+BOLTZMANN_EV_PER_K = constants.BOLTZMANN_EV_PER_K
 #: silicon's intrinsic carrier density at 300 K, per cm^3 (the value device texts round to; Sze and Ng give 9.65e9)
 SILICON_INTRINSIC_PER_CM3 = 1.0e10
 #: the junction laws
@@ -102,7 +103,7 @@ LAWS = ("abrupt", "graded", "linear", "table")
 _SPLIT_ITERATIONS, _SPLIT_TOL_V = 60, 1e-15
 
 
-class PhaseTableRangeWarning(LinkElfWarning):
+class PhaseTableRangeWarning(TableRangeWarning):
     """A measured arm (``law="table"``) was read at a junction voltage outside its :class:`PhaseTable`'s voltages, where its
     phase, loss and charge are held at the table's end; a series pair's split is then solved on that held charge."""
 

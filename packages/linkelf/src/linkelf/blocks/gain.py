@@ -1,7 +1,8 @@
 """The VGA in the signal chain.
 
 :class:`Vga` is a building block, normally right after the TIA: gain with a range and a step, an optional
-bandwidth and its noise, and no compression: the ADC is what clips. Whether it is bypassed
+bandwidth and its noise, and no compression of its own: the ADC is what clips, unless a curve is
+given (:meth:`~linkelf.blocks.base.Block.with_curve`). Whether it is bypassed
 is a system configuration choice: ``bypass=True`` keeps the block, so the block names and the seeded
 streams of every other block stay as they were.
 
@@ -12,7 +13,7 @@ through path.
 from __future__ import annotations
 
 import dataclasses
-
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -26,6 +27,7 @@ from linkelf.core.types import Chunk, NoiseSource, SettingUpdate, TimeBase
 from linkelf.blocks.base import Knob, LinearView, ProcessResult
 from linkelf.blocks.network import SparamsOption
 from linkelf.blocks.stages import Filter, Source
+from linkelf.warn import TableRangeWarning
 
 __all__ = ["Vga"]
 
@@ -37,7 +39,8 @@ GAIN_MODES = ("off", "fixed", "live")
 class Vga(SparamsOption):
     """Variable gain amplifier on the waveform.
 
-    Chain inside the block: input noise, gain, bandwidth, output noise. There is no saturation.
+    Chain inside the block: input noise, gain, bandwidth, output noise. It saturates only with a curve in its slot
+    (:meth:`~linkelf.blocks.base.Block.with_curve`), which acts before the output noise joins (rule 1).
 
     ``gain_db`` is the requested gain; ``setting`` (:class:`~linkelf.core.signal.analog.vga.VgaGain`) holds what the
     limits ``gain_min_db``, ``gain_max_db`` and the step ``gain_step_db`` make of it, and
@@ -98,7 +101,7 @@ class Vga(SparamsOption):
     KNOBS = (Knob("gain_db", "value", "dB"),)
     observables = frozenset({"gain_db"})
     through_observables = {"gain_db": 0.0}
-    noise: tuple = field(init=False)
+    _noise: tuple = field(init=False, repr=False)
     setting: object = field(init=False)
     sos: object = field(init=False, repr=False)
     notes: tuple = field(init=False)
@@ -141,12 +144,16 @@ class Vga(SparamsOption):
             if d.referred != d.node.side:
                 raise ValueError(f"{self.name}: {d.source_id} joins at the {d.node.side} but is referred to the "
                                  f"{d.referred}; the gain changes, so refer it to the side where it joins")
+            text = NS.noise_table_note(d.source_id, d.level, fs / 2)
+            if text is not None:                       # a table that ends inside the band falls to 0 there (rule 4)
+                notes.append(text)
+                warnings.warn(text, TableRangeWarning, stacklevel=3)
             r = NS.density(d, grid, fs / 2)
             notes += r.warnings
             by_side[d.node.side].append(NoiseSource.voltage(d.source_id, f_hz=r.f_hz, psd_v2_per_hz=r.psd))
         self.notes = tuple(notes)
         self._sources = (tuple(by_side["input"]), tuple(by_side["output"]))
-        self.noise = () if self.bypass else self._output_referred(grid)
+        self._noise = () if self.bypass else self._output_referred(grid)
 
     def _output_referred(self, grid):
         g2 = float(vga_gain_linear(self.setting.gain_db)) ** 2
@@ -171,7 +178,7 @@ class Vga(SparamsOption):
         h = np.full(f_hz.shape, g, dtype=complex)
         if self.sos is not None:
             h = h * sos_response(self.sos, f_hz, 1 / self.timebase.dt_s)
-        return LinearView(f_hz=f_hz, h=h, noise=self.noise, note="the realized gain; no compression modelled")
+        return LinearView(f_hz=f_hz, h=h, noise=self._noise, note=f"the realized gain; {self.curve_words()}")
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         if timebase != self.timebase:
@@ -185,7 +192,7 @@ class Vga(SparamsOption):
                 "held": np.zeros(0), "held_start": 0, "gains": np.zeros(0), "gains_start": 0}
 
     def _amplify(self, x, gain_linear, state):
-        """Input noise, gain (a number or one value per sample), bandwidth, output noise."""
+        """Input noise, gain (a number or one value per sample), bandwidth, its curve where it has output noise too, output noise."""
         st = dict(state)
         y = np.asarray(x, dtype=float)
         if st["input"]:
@@ -194,10 +201,21 @@ class Vga(SparamsOption):
         y = y * gain_linear
         if self.sos is not None:
             y, st["filter"] = sos_chunk(self.sos, y, st["filter"])
+        if self._curve_inside:
+            y = self.transfer_curve.output(y)
         if st["output"]:
             st["output"], v = noise_read(st["output"], y.size)
             y = y + v
         return y, st
+
+    @property
+    def _curve_inside(self) -> bool:
+        """Whether :meth:`forward` applies the block's curve itself, before its output noise joins (rule 1)."""
+        curve = self.transfer_curve
+        return bool(self._sources[1] and self.sparams is None and curve is not None and not curve.is_linear)
+
+    def _running(self):
+        return self.forward if self._curve_inside and not self.bypass else super()._running()
 
     def forward(self, chunk: Chunk, state, settings: tuple[SettingUpdate, ...] = ()) -> ProcessResult:
         if chunk.kind != "waveform":

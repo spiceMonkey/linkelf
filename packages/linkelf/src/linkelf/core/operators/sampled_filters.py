@@ -23,6 +23,10 @@ Discretization methods (:data:`DISCRETIZATIONS`):
   aliases.
 - ``"zoh"``: step invariance (zero-order hold). Exact at the sample instants for an input that is
   constant between samples (the step test); it delays by half a sample and droops as sinc(f/fs).
+- ``"matched"``: every pole and zero placed at its own decay over one sample, z = exp(s T), and the gain at DC kept (the
+  matched-z form). A white noise through one pole keeps the analog pole's power (0.2 % below it at 0.75 f_baud and 32 samples per
+  UI, where the bilinear transform is 6.9 % below, the band above fs / 2 squeezed under it); a one-pole step is the analog one's
+  a sample ahead, and its delay half a sample less. For a noise that meets no filter after this one; before any filter the rules agree.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ from linkelf.core.operators.filters import zpk_response, zpk_to_sos
 __all__ = ["DISCRETIZATIONS", "discretize_zpk", "sos_response", "sos_df2_chunk", "sos_df2_switch", "DiscretizationError",
            "discretization_error", "analog_step_response"]
 
-DISCRETIZATIONS = ("bilinear", "prewarp", "impulse", "zoh")
+DISCRETIZATIONS = ("bilinear", "prewarp", "impulse", "zoh", "matched")
 """Discretization methods of :func:`discretize_zpk`."""
 
 
@@ -100,6 +104,20 @@ def _ss_to_sos(ad, bd, c, d):
     return sos
 
 
+def _matched_sos(zpk, fs_hz):
+    """The matched-z sections: poles and zeros at exp(s / fs), the DC gain kept."""
+    zeros, poles, gain = zpk
+    zeros, poles = np.asarray(zeros, dtype=complex), np.asarray(poles, dtype=complex)
+    if zeros.size > poles.size:
+        raise ValueError("an improper filter (more zeros than poles) has no matched form")
+    if np.any(zeros == 0) or np.any(poles == 0):
+        raise ValueError("the matched form keeps the gain at DC, and this filter has a zero or a pole there")
+    z_d, p_d = np.exp(zeros / fs_hz), np.exp(poles / fs_hz)
+    dc = float(np.real(gain * np.prod(-zeros) / np.prod(-poles)))
+    k = dc * float(np.real(np.prod(1 - p_d) / np.prod(1 - z_d)))
+    return signal.zpk2sos(np.r_[z_d, np.zeros(poles.size - zeros.size)], p_d, k)
+
+
 def discretize_zpk(zpk, fs_hz, method="bilinear", *, f_match_hz=None):
     """Second-order sections that filter samples at ``fs_hz`` like the analog filter ``zpk``.
 
@@ -110,7 +128,7 @@ def discretize_zpk(zpk, fs_hz, method="bilinear", *, f_match_hz=None):
         :func:`~linkelf.core.operators.filters.butterworth_zpk`, :func:`~linkelf.core.operators.filters.bessel_thomson_zpk`).
     fs_hz : float
         Sample rate in Hz (``samples_per_ui * f_baud``).
-    method : {"bilinear", "prewarp", "impulse", "zoh"}, default "bilinear"
+    method : {"bilinear", "prewarp", "impulse", "zoh", "matched"}, default "bilinear"
         See the module description and Notes.
     f_match_hz : float, optional
         ``"prewarp"`` only: the frequency at which the response is exact (below fs / 2).
@@ -131,7 +149,8 @@ def discretize_zpk(zpk, fs_hz, method="bilinear", *, f_match_hz=None):
     invariance is x[n+1] = e^(AT) x[n] + e^(AT) B T u[n], y[n] = C x[n] + (D + C B T / 2) u[n];
     step invariance is :func:`scipy.signal.cont2discrete` with ``"zoh"``. Zeros come from the
     generalized eigenvalues of the system pencil (polished by Newton steps), the gain from the
-    response at z = 1.
+    response at z = 1. ``"matched"`` places poles and zeros at z = exp(s T), a zero at infinity at z = 0 (no delay), and takes the
+    gain from the analog response at DC; a filter that passes nothing at DC is refused.
 
     The bilinear transform is trapezoidal integration: it reads the input as linear between
     samples. Its response to a sampled step therefore equals the analog response to a one-sample
@@ -160,6 +179,8 @@ def discretize_zpk(zpk, fs_hz, method="bilinear", *, f_match_hz=None):
             raise ValueError("prewarp needs 0 < f_match_hz < fs_hz / 2")
         x = np.pi * f_match_hz / fs_hz
         return zpk_to_sos(zpk, fs_hz * x / np.tan(x))
+    if method == "matched":
+        return _matched_sos(zpk, fs_hz)
     a, b, c, d = _normalized_ss(zpk, 1.0 / fs_hz)
     if method == "impulse":
         ad = linalg.expm(a)

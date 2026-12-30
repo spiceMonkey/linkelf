@@ -101,6 +101,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from linkelf.core import constants
 from linkelf.core.operators.filters import Zpk
 from linkelf.core.signal.analog.circuit_contract import UnrealizableResponse
 from linkelf.core.signal.analog.tia_contract import TiaCircuit, TiaLoading, TiaResponse
@@ -1332,9 +1333,6 @@ def loop_for_post(bandwidth_hz: float, post=None, *, q: float | None = None, pea
 
 # ------------------------------------------------------------------ devices from the process
 
-_BOLTZMANN = 1.380649e-23
-
-
 class AmplifierBeyondProcessWarning(LinkElfWarning):
     """A TIA's core amplifier asks for a gain-bandwidth product A0 f_A above what one stage of the process gives, alpha f_T:
     a one-pole core beyond the process is not a circuit. Warned, not refused, where the TIA is built from its response
@@ -1649,7 +1647,7 @@ class MultiStageTia:
         a_core, r_f = float(fit.circuit.a0), float(fit.circuit.r_f_ohm)
         # the load resistor: the loop's A0 = g_m / (g_ds + G_L + 1 / R_F), R_F loading the core's output as much as its own r_o
         g_l = 0.0 if bare else g_m / a_core - g_m / a0 - 1.0 / r_f
-        kt4 = 4 * _BOLTZMANN * float(die.temperature_k)
+        kt4 = 4 * constants.BOLTZMANN_J_PER_K * float(die.temperature_k)
         # the core's channel noise from the die over its whole input, e_n^2 = X 4 k T gamma_noise / (omega_T C_in) (X the excess,
         # noise_excess), written as 4 k T / (2 pi f_T,eff C_in) with f_T,eff = f_T / (gamma_noise X); and its load's,
         # 4 k T G_L / g_m^2 (Eq. 4.8 single-ended; R_F's own is the loop's)

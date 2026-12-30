@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from linkelf.blocks.base import Block, Knob, LinearView, ProcessResult
-from linkelf.blocks.stages import Filter, TransferCurve
+from linkelf.blocks.stages import Filter, Source, TransferCurve
 from linkelf.core.signal.optical.microring import (RingRates, add_drop_rates, micro_ring_new, micro_ring_read,
                                                    ring_add_drop_transmission)
 from linkelf.core.signal.optical.polarization import rotation_jones
@@ -411,7 +411,9 @@ class Reflections(_OpticalPower, Block):
         return out
 
     def stages(self) -> tuple:
-        return Filter("copies", self.forward), TransferCurve.linear()
+        pairs = tuple(self.pairs[k] for k in self._applied())
+        declared = (Source("reflections", what="interference", declares=pairs),) if pairs else ()     # added by the next stage's code
+        return (*declared, Filter("copies", self.forward), TransferCurve.linear())
 
     def init_state(self, timebase: TimeBase, rng: np.random.Generator):
         _check_grid(self.name, self.timebase, timebase)

@@ -38,7 +38,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from linkelf.core.analysis.measure import clustered_interval
+from linkelf.core.analysis.measure import MIN_VERDICT_EVENTS, clustered_interval
 
 __all__ = ["SerTrial", "ser_verdict", "ser_trial", "JtolPoint", "jtol_point", "JtolCurve", "jtol_sweep",
            "jtol_linear"]
@@ -101,16 +101,15 @@ def ser_verdict(errors, n, target, alpha, *, dispersion=1.0):
 
 
 def _counts(c):
-    """A run's count as ``(errors, n, dispersion)``: an ``ErrorCount``, ``(errors, n)``, or ``(errors, n, dispersion)``."""
+    """A run's count as ``(errors, n, dispersion, events)``: an ``ErrorCount``, ``(errors, n)``, ``(errors, n, dispersion)`` or all
+    four; the events are the errors where they are not given."""
     if hasattr(c, "symbol_errors"):
-        return int(c.symbol_errors), int(c.n_symbols), 1.0
-    if len(c) == 3:
-        return int(c[0]), int(c[1]), max(float(c[2]), 1.0)
-    e, n = c
-    return int(e), int(n), 1.0
+        c = (c.symbol_errors, c.n_symbols)
+    e, n = int(c[0]), int(c[1])
+    return e, n, max(float(c[2]), 1.0) if len(c) > 2 else 1.0, int(c[3]) if len(c) > 3 else e
 
 
-def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95):
+def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95, floor=None):
     """Run batches at one amplitude until the stopping rule decides, or ``max_batches`` have run.
 
     Parameters
@@ -119,11 +118,15 @@ def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95):
         ``run(amplitude, batch) -> ErrorCount`` (symbol errors are counted; give ``(errors, n)`` for
         bits or another rate). ``(errors, n, dispersion)``: a count with its dispersion, pooled over the
         batches by their errors and given to :func:`ser_verdict`; without one the errors are taken as independent.
+        ``(errors, n, dispersion, events)``: with its error events, which ``floor`` needs.
     amplitude : float
     target : float
     max_batches : int, default 8
     confidence : float, default 0.95
         Each look uses one-sided alpha = (1 - confidence) / max_batches.
+    floor : float or callable, optional
+        The link's dispersion, or a function of nothing giving it, taken where it is above the count's and the batches so far hold
+        fewer than :data:`~linkelf.core.analysis.measure.MIN_VERDICT_EVENTS` error events.
 
     Returns
     -------
@@ -136,13 +139,15 @@ def ser_trial(run, amplitude, *, target, max_batches=8, confidence=0.95):
     ('pass', True, 1)
     """
     alpha = (1 - float(confidence)) / int(max_batches)
-    e = n = 0
+    e = n = events = 0
     spread = 0.0                                              # sum of each batch's dispersion times its errors
     lo, hi = 0.0, 1.0
     for b in range(int(max_batches)):
-        de, dn, dd = _counts(run(amplitude, b))
-        e, n, spread = e + de, n + dn, spread + dd * de
+        de, dn, dd, dk = _counts(run(amplitude, b))
+        e, n, spread, events = e + de, n + dn, spread + dd * de, events + dk
         d = spread / e if e else 1.0
+        if floor is not None and events < MIN_VERDICT_EVENTS:
+            d = max(d, float(floor() if callable(floor) else floor))
         lo, hi = clustered_interval(e, n, d, confidence=1 - 2 * alpha) if n else (0.0, 1.0)
         v = ser_verdict(e, n, target, alpha, dispersion=d)
         if v is not None:
@@ -205,7 +210,7 @@ def jtol_point(run, f_hz, *, target, start, min_amplitude, max_amplitude, rtol=0
     (0.299, True, False)
     """
     def trial(a):
-        return ser_trial(lambda amp, b: run(f_hz, amp, b), a, target=target, max_batches=max_batches,
+        return ser_trial(lambda amp, b: run(f_hz, amp, b), a, target=target, max_batches=max_batches, floor=getattr(run, "floor", None),
                          confidence=confidence)
 
     injected = getattr(run, "jitter_mode", None)

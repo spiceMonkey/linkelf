@@ -31,7 +31,7 @@ import numpy as np
 from linkelf.blocks.link import Link
 from linkelf.blocks.clock import ClockRecovery
 from linkelf.blocks.clock.base import _require_live
-from linkelf.blocks.receiver import DecisionFeedback, Sampler
+from linkelf.blocks.receiver import DecisionFeedback, MlseDetector, Sampler
 from linkelf.blocks.transmitter import JitterDoubleCountWarning
 from linkelf.core.operators import distributions as P
 from linkelf.core.types import Stimulus
@@ -321,14 +321,15 @@ def _light_source(link: Link) -> str:
 
 
 def _at_power(at: ConfiguredLink, x_db: float) -> ConfiguredLink:
-    """The link with the light's power moved by ``x_db`` and the slicer's levels and thresholds with it, as a photocurrent scales: the
-    link at its settings otherwise (any link with one source of light and a slicer that holds its levels)."""
+    """The link with the light's power moved by ``x_db`` and the slicer's levels and thresholds with it, as a photocurrent scales, or a
+    sequence detector's levels: the link at its settings otherwise (any link with one source of light and a block that decides at the
+    levels it holds)."""
     k = 10.0 ** (x_db / 10.0)
     src = _light_source(at.link)
     blocks = dict(at.link.blocks)
     blocks[src] = dataclasses.replace(blocks[src], power_dbm=float(blocks[src].power_dbm) + float(x_db))
     for n, b in at.link.blocks.items():
-        if isinstance(b, DecisionFeedback):
+        if isinstance(b, (DecisionFeedback, MlseDetector)):
             change = {"levels_v": tuple(float(v) * k for v in np.ravel(b.levels_v))}
             if getattr(b, "thresholds_v", None) is not None:
                 change["thresholds_v"] = tuple(float(v) * k for v in np.ravel(b.thresholds_v))
@@ -409,8 +410,8 @@ def optical_sensitivity(conf: ConfiguredLink, engine=None, *, settings: Mapping[
     **How the power moves.** A design profile says how its receiver follows: the pluggables take the loss in their fiber's
     attenuation and solve their receiver again at each trial, as a module's host receiver holds its ADC's swing to the signal it gets;
     the optical NRZ reference link moves its laser's power with its slicer's levels. Any other link moves the power of its one source
-    of light (a block with ``power_dbm``), and its slicer's levels and thresholds with the photocurrent, at the settings it holds or
-    is given, each trial counted after the engine's own settling skip. Either is one real scalar on the optical field, so a fiber's
+    of light (a block with ``power_dbm``), and its slicer's levels and thresholds, or its sequence detector's levels, with the
+    photocurrent, at the settings it holds or is given, each trial counted after the engine's own settling skip. Either is one real scalar on the optical field, so a fiber's
     dispersion and a laser's relative noise stay as they are, and a photodiode's shot noise follows the light.
 
     Parameters
@@ -930,7 +931,13 @@ def _sj_run(at: ConfiguredLink, stimulus: Stimulus, engine, *, periods: float, m
     amplitude; the loop started at its lock as the sinusoid leaves the signal at the first UI (its ``phase0_ui`` moved by the
     sinusoid's value there, as :func:`~linkelf.system.rx_jitter_tolerance.jitter_tolerance_link` starts a clause's loops: a loop left a
     sinusoid's peak from its lock can slip a whole UI on its way in); the closed-loop run counts at least ``periods`` periods and
-    ``min_symbols`` UI after ``skip_ui``, seed ``seed`` plus the batch."""
+    ``min_symbols`` UI after ``skip_ui``, seed ``seed`` plus the batch. Where the receiver's errors propagate the run gives the count
+    with its dispersion and events, and ``run.floor`` the link's own for few of them, measured once without the sinusoid;
+    else the count alone, errors independent."""
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
+
+    floor = PropagationFloor(at, stimulus, engine=engine, mode="closed_loop", seed=int(seed), skip_ui=int(skip_ui))
+    clustered = floor.needed
     f_b = 1.0 / at.link.blocks[names.tx].timebase.ui_s
     reach = float(at.link.blocks[names.tx].max_offset_ui)
 
@@ -947,9 +954,13 @@ def _sj_run(at: ConfiguredLink, stimulus: Stimulus, engine, *, periods: float, m
         n = int(max(float(periods) * f_b / float(f_hz), float(min_symbols))) + int(skip_ui)
         r = engine.run(lk, stimulus, n, mode="closed_loop", seed=int(seed) + int(batch), skip_ui=int(skip_ui))
         run.last = r
-        return r.values["errors"]
+        count, spread = r.values["errors"], r.values.get("error_clustering")
+        if clustered and spread is not None:
+            return int(count.symbol_errors), int(count.n_symbols), float(spread.dispersion), int(spread.events)
+        return count
 
     run.last = None
+    run.floor = floor if clustered else None
     run.jitter_mode = str(at.link.blocks[names.tx].jitter_mode)
     return run
 

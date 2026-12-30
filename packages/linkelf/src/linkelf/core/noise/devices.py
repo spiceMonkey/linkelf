@@ -37,7 +37,7 @@ from typing import NamedTuple
 import numpy as np
 
 from linkelf.core.noise import declarations as NS
-from linkelf.core.noise.pll import BOLTZMANN
+from linkelf.core.constants import BOLTZMANN_J_PER_K as BOLTZMANN
 from linkelf.core.signal.optical.field import ELEMENTARY_CHARGE_C
 
 __all__ = ["vga_noise", "tx_noise_rms_v", "injected_noise_flat", "injected_noise_highpass", "QuantizationNoise",

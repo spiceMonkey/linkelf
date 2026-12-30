@@ -100,11 +100,6 @@ Knobs
      - ``None``
      - :class:`~linkelf.core.signal.ams.converter.ConverterErrors`; level errors need a whole ``n_bits``, one per level
      - The part's level errors and its lanes' offsets and gains. None, or a part with no error: the ideal DAC, to the bit.
-   * - ``noise``
-     - —
-     - derived
-     - —
-     - The quantization source, empty when bypassed.
    * - ``quantizer``
      - —
      - derived
@@ -231,7 +226,7 @@ Example
 >>> r.out.values.tolist(), r.out.start, r.observables["dac_clipped"]
 ([-1.5, 0.5, 0.5], 3, 1)
 >>> tx = PamTransmitter("tx", tb, ffe_taps=(-0.1, 0.8, -0.1), dac=TxDac("dac", tb, n_bits=6, full_scale_v=1.0))
->>> tx.dac_on, [s.source_id for s in tx.noise]
+>>> tx.dac_on, [s.source_id for s in tx.linear([1e9]).noise]
 (True, ['dac.quantization'])
 
 A drawn part of four lanes, its gains spread by 1 %, read with a coherent sine: the SNDR is the mean gain squared over the gains'

@@ -32,6 +32,7 @@ class FIRBlock(Block):
     KNOBS = (Knob("taps", "taps"),)
 
     def __post_init__(self):
+        self._refuse_noise()
         self.taps = np.asarray(self.taps, dtype=float)
 
     # linear view

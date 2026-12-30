@@ -380,10 +380,12 @@ def solve_receiver(conf: ConfiguredLink, p: Profile, *, alpha: float, precoding:
 
 def _count(conf: ConfiguredLink, p: Profile, n_symbols: int, seed: int):
     from linkelf.engines.timedomain import TimeDomainEngine
+    from linkelf.engines.timedomain.error_propagation import PropagationFloor
     from linkelf.system._designs import _counted as C
 
     r = TimeDomainEngine().run(conf, Stimulus("random"), int(n_symbols) + settle_ui(p), seed=int(seed), skip_ui=settle_ui(p))
-    return C.counted(r, _num(p, "DER_0")), r
+    floor = PropagationFloor(conf, seed=int(seed), skip_ui=settle_ui(p), mode="open_loop")
+    return C.counted(r, _num(p, "DER_0"), floor=floor), r
 
 
 def point(profile: Profile | None = None, *, corner: str = "nominal", detector: str = "dfe", alpha: float | None = None,
@@ -475,7 +477,9 @@ def _build(profile: Profile, *, corner: str = "nominal", part: str = "link", det
 
 def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[str, object] | None = None, n_symbols: int = 300_000,
          seed: int = 1):
-    """The link's run in the time-domain engine against ``DER_0``: the receiver solved when ``settings`` is None, then counted."""
+    """The link's run in the time-domain engine against ``DER_0``: the receiver solved when ``settings`` is None, then counted. The link
+    is built again at the settings, from the profile and the options read off ``conf``'s link: its detector, target and precoding, its
+    laser's noise and its clocks' random jitter, each on or off."""
     from linkelf.system.run import SystemResult
 
     if engine.name != "time_domain":
@@ -485,8 +489,10 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
     last = conf.link.blocks[det]
     alpha = float(last.taps[0])
     pre = bool(conf.link.blocks["decoder"].enabled)
+    noisy = conf.link.blocks["laser"].rin_db_per_hz is not None
+    jitter = any(conf.link.blocks[n].jitter_rj_ui > 0 for n in ("tx", "sampler"))
     s = dict(settings) if settings is not None else solve_receiver(conf, p, alpha=alpha, precoding=pre)
-    at = configure(cpx_400g_link(p, detector=det, alpha=alpha, precoding=pre, settings=s), p)
+    at = configure(cpx_400g_link(p, detector=det, alpha=alpha, precoding=pre, settings=s, laser_noise=noisy, jitter=jitter), p)
     c, r = _count(at, p, n_symbols, seed)
     values = {"target": _num(p, "DER_0"), "bit_errors": c.errors, "n_bits": c.n, "ber": c.ber, "interval": c.interval,
               "statement": c.text, "error_ratio": c.verdict, "slicer_snr_db": s.get("slicer_snr_db", math.nan),
@@ -499,5 +505,6 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
 BUILDER = Builder("cpx_400g", _build, corners=tuple(CORNERS), parts=("link", "transmitter"),
                   variants={"link": {"detector": "dfe", "alpha": None, "precoding": None, "laser_noise": True, "jitter": False},
                             "transmitter": {"samples_per_ui": None, "laser_noise": True, "jitter": False}},
-                  run=_run, run_options=("n_symbols", "seed"), tdecq_setup=tdecq_setup, rebuilt_with=("detector", "alpha", "precoding"),
+                  run=_run, run_options=("n_symbols", "seed"), tdecq_setup=tdecq_setup,
+                  rebuilt_with=("detector", "alpha", "precoding", "laser_noise", "jitter"),
                   run_settings=("sampler.phase_samples", "ffe.taps", "levels_v"))

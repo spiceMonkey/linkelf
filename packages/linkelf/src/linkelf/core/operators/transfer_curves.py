@@ -1,7 +1,7 @@
 """Memoryless transfer curves y = f(x): tabulated points and a fitted compression model.
 
 A block's :class:`~linkelf.blocks.stages.TransferCurve` holds a curve in one of three forms: linear (y = x,
-the default of every analog block, its gain staying in its filter), analytic (a callable from the device's physics, such
+the default of an analog block outside a network section, its gain staying in its filter), analytic (a callable from the device's physics, such
 as a modulator's transmission or a photodiode's square law), or characterized (measured or simulated points, or a model
 fitted to a data-sheet figure, with its source recorded). This module holds the characterized forms, as plain data that
 a link's spec can write and read back:

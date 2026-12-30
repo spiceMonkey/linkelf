@@ -20,7 +20,8 @@ A block's state is one object, so one stage of a block runs today, and the time-
 
 An S-parameter block has no transfer function of its own, so a :class:`Filter` that holds one cascades with its
 neighbours and converts once. Every other :class:`Filter` is one-way and ends a network section, as a
-transfer curve does, since a curve has no S-parameters. For that reason the blocks of a section list no curve.
+transfer curve does, since a curve has no S-parameters. For that reason the pieces of a
+section, linear by construction, list no curve, and every other analog block has one.
 
 Examples
 --------
@@ -43,6 +44,7 @@ import numpy as np
 
 from linkelf.core.operators.filters import Zpk, zpk_response
 from linkelf.core.operators.lut import Lut2d
+from linkelf.core.operators.numeric import interp_polar
 from linkelf.core.operators.transfer_curves import (SATURATION_TOLERANCE, CurvePoints, TanhCompression, TanhSaturation,
                                                    saturation_fit)
 from linkelf.core.types import Response
@@ -128,8 +130,7 @@ class Filter(Stage):
             zpks = (self.form,) if isinstance(self.form, Zpk) else self.form
             return np.prod([zpk_response(f_hz, z) for z in zpks], axis=0)
         if name == "table":
-            t = np.interp(f_hz, self.form.f_hz, self.form.values.real)
-            return t + 1j * np.interp(f_hz, self.form.f_hz, self.form.values.imag)
+            return interp_polar(f_hz, self.form.f_hz, self.form.values)
         if name == "lut":
             raise ValueError(f"{self.name or 'this filter'}: a 2D LUT has a frequency response only as the linear FFE its block gives")
         raise ValueError(f"{self.name or 'this filter'}: S-parameters have no transfer function by themselves; "
@@ -140,9 +141,9 @@ class Filter(Stage):
 class TransferCurve(Stage):
     """Output as a function of input, y = curve(x), static: the curve of the filter, curve, filter.
 
-    Every block on a signal path supplies one, in one of three forms:
+    Every block on a signal path supplies one but the pieces of a network section, linear by construction (rule 9), in one of three forms:
 
-    - ``"linear"``: y = x, the default of every analog block (:meth:`linear`); the block's gain stays in its filter;
+    - ``"linear"``: y = x, an analog block's default (:meth:`linear`); the block's gain stays in its filter;
     - ``"analytic"``: a callable from the device's physics: a modulator's transmission, a photodetector's square law;
     - ``"characterized"``: measured or simulated points (:meth:`from_points`) or the fitted saturation model, y = L (tanh(u) + b
       tanh(u)^2), u = g x / L, from whichever figures are stated: the output swing, the 1 dB point, the third-order intercept, a
@@ -205,7 +206,7 @@ class TransferCurve(Stage):
 
     @classmethod
     def linear(cls, name: str = "linear", *, takes: str = "", gives: str = "") -> "TransferCurve":
-        """The identity, y = x: what every analog block supplies by default."""
+        """The identity, y = x: what an analog block supplies by default."""
         return cls(name, takes=takes, gives=gives)
 
     @classmethod
@@ -359,16 +360,19 @@ class Source(Stage):
 
     Parameters
     ----------
-    what : {"noise", "jitter", "symbols", "field"}
-        ``"field"``: an optical source, a laser, whose field enters the path.
+    what : {"noise", "jitter", "interference", "symbols", "field"}
+        ``"field"``: an optical source, a laser, whose field enters the path. ``"interference"``: copies of the signal itself that
+        the block adds, a reflection's (rule 8). It is no noise, so no engine reads it as one; it is declared
+        because :meth:`~linkelf.blocks.base.Block.quiet` takes it away with the noise.
     declares : tuple
         For noise and jitter, the block's declarations (:class:`~linkelf.core.types.NoiseSource`,
         :class:`~linkelf.core.noise.declarations.NoiseDeclaration` or
         :class:`~linkelf.core.noise.declarations.BlockNoise`); for an optical block, its optical noise
-        (:class:`~linkelf.blocks.optical.OpticalNoise`). Each engine realizes them its own way.
+        (:class:`~linkelf.blocks.optical.OpticalNoise`). Each engine realizes them its own way. For interference, the pairs of
+        reflections whose copies are applied (:class:`~linkelf.blocks.optical.ReflectionPair`).
     """
 
-    what: Literal["noise", "jitter", "symbols", "field"] = "noise"
+    what: Literal["noise", "jitter", "interference", "symbols", "field"] = "noise"
     declares: tuple = field(default=(), compare=False)
 
 

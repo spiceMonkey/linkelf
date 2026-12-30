@@ -173,7 +173,7 @@ the response later by their span, so the span is lengthened until what the respo
 tolerance of the main cursor at most; a span found and the same span given back as a number are the same pulse and the same
 measure. A path whose response has ended within its FIRs'
 span keeps that span and its pulse, to the bit; a slow shelf, a high-pass a few hundred UI long or a delay lengthen it (a CTLE's
-shelf at f_b / 400 to about 400 UI, a high-pass of 128 UI to about 880, a delay of 60 UI to about 130), and a response too long
+shelf at f_b / 400 to about 400 UI, a high-pass of 128 UI to about 880), and a response too long
 for :data:`~linkelf.blocks.paths.PULSE_SPAN_LIMIT_UI` is cut there and said. ``span_ui`` sets it: a number of UI, as given, with a
 warning where that leaves more than the tolerance; ``"firs"``, the FIRs' own span, which says nothing of what it leaves out
 unless that is as large as the pulse itself (a delay longer than the span, which folds back into it) or could not be measured
@@ -386,7 +386,7 @@ from linkelf.blocks.paths import (PULSE_TOLERANCE, Path, PulseSpan, _clock_block
                                   _span_said, _spanned, _voltage_sources,
                                   after_sampler, before_sampler, carried_psd, clock_spectra, clock_tones, is_sampler, jitter_levels, lead_of, main_tap,
                                   nonlinear_blocks, path_stages, rational_response, receiver_spectrum, rx_ffe, sampling_instant,
-                                  tap_jitter_rms_v, tap_jitter_spectrum, transmitter, tx_spectrum)
+                                  tap_jitter_rms_v, tap_jitter_spectrum, transmitter, tx_spectrum, _outside_pulse)
 from linkelf.blocks.stages import Decision, Filter, Source
 from linkelf.blocks.transmitter import PamTransmitter
 from linkelf.core.methods import TextSwitches
@@ -3427,7 +3427,7 @@ def walk(conf, *, par: Parameters | None = None, placement: str = "slicer", der_
     if cdr is not None and not sheet and math.hypot(float(rj_ui), float(dd_ui)) < _NO_JITTER_UI:
         _raise_jitter_not_taken([_loop_jitter_left_out(cdr, cdr.phase_detector.name == "bb")])
     if not 0 <= cursor < pulse.size:
-        raise ValueError(f"the sampling instant is sample {cursor}, outside a pulse of {pulse.size}")
+        raise ValueError(_outside_pulse(cursor, pulse.size, spans[0]))
     eq = [CD.ffe_on_pulse(rxffe.taps, rxffe.cursor, M, w[1], circular=q.circular_ffe) if rxffe is not None else w[1] for w in walked]
     sbr = eq[0]
     A_s = abs(float(par.signal.rlm) * sbr[cursor] / (L - 1))

@@ -74,9 +74,6 @@ class Builder:
     reading : bool
         The design's target is judged by its run's own reading, bit by bit (``values["reading"]``), not by the straight line of Q
         through counted points, which leaves out the noise that grows with the light.
-    verdict_of : callable, optional
-        ``verdict_of(margin_db) -> str``: with :attr:`reading`, the verdict the reading's margin gives, where the run's own verdict is
-        its count's alone. None: the run's verdict is the reading's already.
     """
 
     name: str
@@ -95,7 +92,6 @@ class Builder:
     rebuilt_with: tuple | None = None
     run_settings: tuple | None = None
     reading: bool = False
-    verdict_of: Callable | None = None
 
 
 def builder_of(profile) -> Builder | None:

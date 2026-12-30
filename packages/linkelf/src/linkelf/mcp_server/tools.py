@@ -397,7 +397,7 @@ _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter
                         "tx_jitter": {"type": "boolean", "description": "the pluggables and nrz-200g-mrm-cpo: the transmitter's jitter "
                                       "(default on)."},
                         "laser_noise": {"type": "boolean", "description": "the pluggables and nrz-200g-mrm-cpo: the laser's RIN and phase noise "
-                                        "(default on); pam4-400g-cpx-dr-tfln's transmitter: the laser's RIN (default on)."},
+                                        "(default on); pam4-400g-cpx-dr-tfln: the laser's RIN (default on)."},
                         "ctle_index": {"type": ["integer", "null"], "description": "the pluggables: the CTLE's DC gain, an index "
                                        "into the profile's g_DC; default the gain nearest -6 dB."},
                         "dispersion": {"type": ["string", "null"], "enum": ["min", "max", None], "description": "pam4-200g-siph-pluggable: "
@@ -421,8 +421,8 @@ _DESIGN_OPTIONS = _obj({"part": {"type": "string", "enum": ["link", "transmitter
                                   "the DFE's held tap or the MLSD's target (default the profile's dfe_alpha, 1.0)."},
                         "precoding": {"type": ["boolean", "null"], "description": "pam4-400g-cpx-dr-tfln's link: the precoding (default: on "
                                       "where alpha is the profile's precoding_alpha_min or more)."},
-                        "jitter": {"type": "boolean", "description": "pam4-400g-cpx-dr-tfln's transmitter: its random jitter beyond its SNR "
-                                   "(default off)."},
+                        "jitter": {"type": "boolean", "description": "pam4-400g-cpx-dr-tfln: the transmitter's random jitter beyond its SNR "
+                                   "and, on the link end to end, the sampler's clock's (default off)."},
                         "level_table": {"type": "boolean", "description": "the pluggables' transmitter: its level table "
                                         "(default on)."},
                         "neighbours": {"type": "boolean", "description": "nrz-200g-mrm-cpo's link: the group's other three lanes as "
@@ -1325,7 +1325,7 @@ TOOLS = (
              "(statistical: the bit error ratio from the distribution at the slicer; time_domain: errors counted with their 99 % "
              "interval; n_symbols, seed, pattern; an optical design runs in time_domain only; nrz-32g-vcsel-npo-mmf and nrz-4g-micro-led-npo "
              "are judged by their run's own reading of the target, bit by bit, which gives their margin and sensitivity), sensitivity (the "
-             "other optical designs, time_domain: receiver sensitivity in OMA and power margin, counted; pam4-400g-cpx-dr-tfln with its DFE; on "
+             "other optical designs, time_domain: receiver sensitivity in OMA and power margin, counted; on "
              "nrz-200g-mrm-cpo against its interface's limit), tdecq (a PAM4 pluggable's transmitter, time_domain; "
              "pam4-400g-cpx-dr-tfln's as an exploration figure), tdec (the NRZ micro-ring design's transmitter, "
              "time_domain: TDEC, OMA - TDEC, OMA, extinction ratio, transition time, overshoot and RIN_OMA, each against its "

@@ -21,6 +21,7 @@ import numpy as np
 from linkelf.blocks import DecisionFeedback, ImagingFiber, LaserDriver, Link, MicroLed, MultimodeFiber, NoiseAdder, OpticalAttenuator, PamTransmitter, Sampler, Tia
 from linkelf.blocks.linear import AcCoupling, SlowCorner
 from linkelf.blocks.network import network_norton
+from linkelf.core.constants import ELEMENTARY_CHARGE_C
 from linkelf.core.noise.devices import front_end_noise
 from linkelf.core.operators.distributions import pam_levels
 from linkelf.core.signal.analog.circuit_contract import UnrealizableResponse
@@ -47,7 +48,7 @@ from linkelf.system.receiver_power import decision_power
 
 __all__: list[str] = []
 
-_Q_C = 1.602176634e-19
+_Q_C = ELEMENTARY_CHARGE_C
 _AC_OHM = 100.0
 #: what a TIA's input devices are searched over, beyond its fixed wiring
 _TIA_C_IN = (*np.geomspace(0.3e-15, 40e-15, 15), 60e-15, 90e-15, 130e-15, 200e-15)
@@ -584,7 +585,8 @@ def _count_at_power(conf: ConfiguredLink, settings: Mapping, profile: Profile, e
 
 
 def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[str, object] | None = None, n_symbols: int = 200_000, seed: int = 1):
-    """The lane's run in the time-domain engine against ``DER_0``: read for its phase and threshold where ``settings`` is None, and counted at its own power. A target no count reaches is the reading's to judge."""
+    """The lane's run in the time-domain engine against ``DER_0``: read for its phase and threshold where ``settings`` is None, and counted at its own power. The verdict is then
+    the reading's (:func:`~linkelf.system._designs.vcsel_npo.verdict_of`), but for a count that proves a fail; at ``settings`` given nothing is read, and it is the count's."""
     from linkelf.system.run import SystemResult
 
     if engine.name != "time_domain":
@@ -599,7 +601,11 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
     at = configure(micro_led_npo_link(p, settings=settings), p)
     c, r_td = _count(at, p, n_symbols, seed, target)
     values.update({"target": target, "bit_errors": c.errors, "n_bits": c.n, "ber": c.ber, "interval": c.interval, "statement": c.text, "error_ratio": c.verdict, "power": light(p)._asdict(), "power_w": power_parts(p)})
-    return SystemResult(values, {}, r_td.provenance, settings=settings, link=at, verdict=c.verdict.verdict, target=target, search={})
+    verdict = c.verdict.verdict
+    if "reading" in values:
+        values["verdict_basis"] = "the reading, bit by bit, at the lane's own received power"
+        verdict = "fail" if verdict == "fail" else verdict_of(r.margin_db)
+    return SystemResult(values, {}, r_td.provenance, settings=settings, link=at, verdict=verdict, target=target, search={})
 
 
 def _build(profile: Profile, *, corner: str | None = "nominal", part: str = "link", ac: bool = True) -> Link:
@@ -612,4 +618,4 @@ def _found(conf: ConfiguredLink, profile: Profile) -> dict:
 
 #: the design's builder, which its profile names (:attr:`Profile.builder <linkelf.profiles.base.Profile.builder>`)
 BUILDER = Builder("micro_led_npo", _build, corners=tuple(CORNERS), variants={"link": {"ac": True}}, run=_run, run_options=("n_symbols", "seed"), settings=_found, count_at_power=_count_at_power,
-                  rebuilt_with=(), run_settings=(), reading=True, verdict_of=verdict_of)     # given settings, its run counts and does not read
+                  rebuilt_with=(), run_settings=(), reading=True)     # given settings, its run counts and does not read

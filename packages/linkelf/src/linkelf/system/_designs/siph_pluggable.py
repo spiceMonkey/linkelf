@@ -92,6 +92,7 @@ from linkelf.blocks import (AdcQuantizer, BoardNetwork, Coupler, Ctle, CwLaser, 
 from linkelf.blocks.analog import CtleStage
 from linkelf.blocks.linear import AcCoupling, SlowCorner
 from linkelf.blocks.stages import TransferCurve
+from linkelf.core.constants import SPEED_OF_LIGHT_M_S
 from linkelf.core.analysis.tx_characterization import linearity
 from linkelf.core.operators.filters import bessel_thomson_3db_zpk, zpk_response
 from linkelf.core.operators.transfer_curves import tanh_limit_from_thd
@@ -521,7 +522,7 @@ def siph_pluggable_calibration(profile: Profile | None = None, *, corner: str = 
                           "on_chip_loss_db": float(mzm.on_chip_loss_db), "extinction_ratio_db": _num(p, "mzm_extinction_ratio_db"),
                           "chirp_alpha": float(2 * p0 * dphi / dp), "chirp_alpha_balanced": alpha_balanced,
                           "quadrature_loss_db": float(-10 * np.log10(p0))},
-            "electrode": {"z_c_ohm_diff": float(2 * abs(z_c)), "index_at_nyquist": float(gamma.imag * 299792458.0 / (2 * math.pi * f_n)),
+            "electrode": {"z_c_ohm_diff": float(2 * abs(z_c)), "index_at_nyquist": float(gamma.imag * SPEED_OF_LIGHT_M_S / (2 * math.pi * f_n)),
                           "loss_db_per_mm_at_nyquist": float(20 * np.log10(math.e) * gamma.real / 1e3),
                           "eo_3db_hz": f3(alone), "chain_3db_hz": f3(chain), "dc_transfer": float(t.dc_transfer),
                           "fir_lead_samples": int(mzm.electrode.delay_samples), "fir_taps": int(mzm.electrode.taps.size)},
@@ -625,7 +626,8 @@ def _run(conf: ConfiguredLink, engine, profile: Profile, *, settings: Mapping[st
     if settings is None:
         settings, search = _search(conf, p, _P._ctle_indices(conf, p))
     at = at_settings(conf, dict(settings))
-    c, r, settle = _P._count(at, p, n_symbols, seed, target, stimulus=stimulus, settle_ui=settle_ui, record=("dfe",))
+    c, r, settle = _P._count(at, p, n_symbols, seed, target, stimulus=stimulus, settle_ui=settle_ui, record=("dfe",),
+                             verdict=True)
     x, sent = C.slicer_samples(r, settle)
     dfe = at.link.blocks["dfe"]
     margin = C.slicer_margin(x, sent, dfe.levels_v, getattr(dfe, "thresholds_v", None))

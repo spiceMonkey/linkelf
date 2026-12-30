@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from linkelf.core import constants
 from linkelf.core.signal.optical.field import ELEMENTARY_CHARGE_C, SPEED_OF_LIGHT_M_S, field_power_w
 
 __all__ = ["quantum_responsivity_a_per_w", "photocurrent_a", "PLANCK_J_S", "TRANSIT_FORMS", "UNIFORM_TRANSIT_F3DB_TAU",
@@ -107,7 +108,7 @@ def photocurrent_a(field, responsivity_a_per_w, *, dark_current_a=0.0):
 
 
 #: Planck constant, J s (exact in the SI since 2019)
-PLANCK_J_S = 6.626_070_15e-34
+PLANCK_J_S = constants.PLANCK_J_S
 
 
 # ------------------------------------------------------------------ the equivalent circuit

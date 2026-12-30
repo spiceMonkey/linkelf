@@ -35,7 +35,7 @@ def _drive_port(name: str, p, k, peaking_h) -> VcselPort:
         return VcselPort(c_f=c_drv, peaking_h=float(peaking_h), series_ohm=r_s, series_h=l_s, pad_f=c_laser)
     if not isinstance(p, TxPort):
         raise ValueError(f"{name}: a drive_port is a TxPort, not {type(p).__name__}")
-    if p.path is not None or p.z_ohm is not None or p.edge is not None:
+    if p.sparams is not None or p.z_ohm is not None or p.edge is not None:
         raise ValueError(f"{name}: a drive_port is a resistance and a capacitance (r_ohm, c_f), solved with the laser: not a file, an impedance function or an edge")
     if not (p.r_ohm is not None and 0 < p.r_ohm < math.inf):
         raise ValueError(f"{name}: a drive_port needs a finite r_ohm above 0; an ideal current source is no port at all")
